@@ -22,6 +22,8 @@ which is what `anycast-rp` in `pimd.conf` implements; `rfc3618.txt` is MSDP, whi
 implement (its own cross-references to "section 13" and "section 15" mean sec. 10 and sec. 11),
 `rfc3446.txt` anycast RP over MSDP, and `rfc4611.txt` the MSDP deployment BCP, where the peer-RPF
 relaxations for a network without BGP are.
+Two are not about PIM: `rfc1122.txt` (sec. 3.2.1.3) and `rfc6890.txt` are the address rules behind
+`inet_valid_host()`, and neither says anything about an RP in particular.
 
 ## Build
 
