@@ -781,6 +781,11 @@ defines the RP for a given group, or range of groups.  The argument can
 be either a unicast address or a multicast group, with an optional group
 address and netmask.  With no group the RP is for all of 224.0.0.0/4; a
 group given without a length is a /16.
+.Pp
+An address that is no unicast host address, one in 127.0.0.0/8 included,
+is ignored with a warning in the log, even on a router with no neighbors:
+use an address of one of the router's interfaces instead.
+.Pp
 .Sy Note:
 all static RP's are announced with priority 1 (second highest, see above).
 .It Cm crp-accept-from Ar address Ns / Ns Ar len | Ar address Cm masklen Ar len

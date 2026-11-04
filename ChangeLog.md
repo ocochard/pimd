@@ -3,6 +3,16 @@ This pimd is maintained at <https://github.com/ocochard/pimd>, a fork of
 below, `#93` say, is an issue of the tracker pimd was forked from; an
 issue of this repository is written out in full.
 
+[UNRELEASED][]
+--------------
+
+### Fixes
+- An `rp-address` that is no unicast host address, `127.0.0.1` say, was
+  dropped with nothing logged, so pimd started and answered `pimctl` with
+  no RP for those groups.  It is still refused, as it has been since
+  3.0.0, but now with a warning naming the line.  This is what hung
+  FreeBSD's `sys/netinet/ip_mroute.py`, which configures that address.
+
 [v3.4.0][] - 2026-10-16
 -----------------------
 

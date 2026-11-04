@@ -29,8 +29,12 @@ char s4[MAX_INET_BUF_LEN];
  * {subnet,-1}.)
  *
  * 127/8 is rejected here, and not only as a subnet below: RFC 1122,
- * section 3.2.1.3, bans such an address from appearing outside a host, so
- * it can never be a neighbor, an RP, a BSR, or a source pimd forwards.
+ * section 3.2.1.3, bans such an address from appearing outside a host, and
+ * RFC 6890 marks it invalid in a datagram that transits two devices, so pimd
+ * takes none as a neighbor, an RP, a BSR, or a source it forwards.  For an RP
+ * on a router with no neighbors nothing would reach the wire and no RFC
+ * forbids it; refusing that too is this daemon's choice, since it cannot
+ * know that it will stay alone.
  */
 int inet_valid_host(uint32_t naddr)
 {

@@ -2874,6 +2874,13 @@ static int parse_rp_address(char *s)
 	return FALSE;
     }
 
+    /* add_rp_grp_entry() would refuse it too, with nobody told, and the
+     * router would start with no RP for these groups. */
+    if (!inet_valid_host(local)) {
+	WARN("Ignoring rp-address %s, not a unicast host address", w);
+	return FALSE;
+    }
+
     /* next is group addr if exist */
     w = next_word(&s);
     if (!EQUAL(w, "")) {

@@ -1843,6 +1843,7 @@ AA_WAIT=${AA_WAIT:-60}
 
 STATICRP_ADDR=${STATICRP_ADDR:-10.0.23.2}
 STATICRP_WAIT=${STATICRP_WAIT:-180}
+STATICRP_REFUSED=${STATICRP_REFUSED:-127.0.0.1}
 
 # A PIM Register carrying nothing but the IP header of the packet it stands
 # for: the four byte PIM header and a 20 byte IPv4 header and its own four
@@ -3426,6 +3427,8 @@ write_configs() {
 		cat <<-EOF > "$WORKDIR/r3.conf"
 		# R3: the only router with an RP of its own configuration
 		rp-address $STATICRP_ADDR
+		# Refused, and step 2b asserts that it says so
+		rp-address $STATICRP_REFUSED 239.255.0.0/16
 		EOF
 		return
 	fi
@@ -7749,6 +7752,19 @@ check_static_rp() {
 	else
 		fail "r3 never installed $STATICRP_ADDR from rp-address, before any Bootstrap"
 		return 1
+	fi
+
+	# Step 2 is the control: the same file's other rp-address line is taken.
+	print "2b. A 127/8 rp-address is refused, and the log says so"
+	if has_rp r3 "$STATICRP_REFUSED"; then
+		fail "r3 holds $STATICRP_REFUSED as an RP, RFC 1122 sec. 3.2.1.3"
+	else
+		ok "r3 holds no RP at $STATICRP_REFUSED"
+	fi
+	if ${SUDO} grep -q "Ignoring rp-address $STATICRP_REFUSED" "$WORKDIR/r3.log" 2>/dev/null; then
+		ok "r3 logged the rp-address line it ignored"
+	else
+		fail "r3 dropped rp-address $STATICRP_REFUSED with nothing in its log"
 	fi
 
 	print "3. And then learns the BSR's RP beside it"
