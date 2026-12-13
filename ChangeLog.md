@@ -12,6 +12,11 @@ issue of this repository is written out in full.
   no RP for those groups.  It is still refused, as it has been since
   3.0.0, but now with a warning naming the line.  This is what hung
   FreeBSD's `sys/netinet/ip_mroute.py`, which configures that address.
+- On Linux, a pimd built with AddressSanitizer could have its unprivileged
+  half killed by the seccomp filter on a clean stop, and then exit with
+  status 1: the sanitizer runtime takes its alternate signal stack down on
+  the way out, and `sigaltstack` was not on the list.  Seen now and then
+  in the `privsep` scenario of the weekly sanitizer lab.
 
 [v3.4.0][] - 2026-10-16
 -----------------------

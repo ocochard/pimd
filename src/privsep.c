@@ -985,9 +985,13 @@ static int sandbox_seccomp(void)
 	SC_ALLOW(uname),
 
 	/* Signals, and going away.  gettid and tgkill are abort()'s, so that
-	 * a child that does die dies with a core and not on a filter. */
+	 * a child that does die dies with a core and not on a filter.
+	 * sigaltstack is the sanitizers': their runtime installs an alternate
+	 * signal stack before main() and takes it down on the way out, which
+	 * killed the child of a clean stop in the ASan lab, now and then. */
 	SC_ALLOW(gettid),
 	SC_ALLOW(tgkill),
+	SC_ALLOW(sigaltstack),
 	SC_ALLOW(rt_sigreturn),
 	SC_ALLOW(rt_sigaction),
 	SC_ALLOW(rt_sigprocmask),
