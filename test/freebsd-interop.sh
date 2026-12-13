@@ -55,7 +55,7 @@
 #                   parsed by pimd.
 #                 - Register written by pimd, decapsulated by EOS.
 #                 - (*,G) Join written by pimd, believed by EOS.
-#               Takes about 3 minutes, most of it booting the VM.
+#               Takes about 2 minutes, most of it booting the VM.
 #
 #   pimd-rp     The roles reversed: R1 is the BSR and the RP, and the Arista
 #               is the first hop router and the last hop one.  That needs a
@@ -84,7 +84,7 @@
 #                   a stream, since a Register-Stop that EOS ignores shows
 #                   up as one register per data packet.
 #                 - (*,G) Join written by EOS, believed by pimd.
-#               Takes about 4 minutes.
+#               Takes about 2 minutes.
 #
 # The RP sits on R1 rather than R3 in pimd-rp on purpose: R1 is then the RP
 # for a source it is directly attached to, so the (ED4,G) traffic goes
@@ -163,7 +163,7 @@
 #               Assert_Override_Interval.  Those two were deviation M3 and
 #               are fixed; their reports stay as tripwires.
 #
-#               Takes about 14 minutes, most of it the last step, which
+#               Takes about 12 minutes, most of it the last step, which
 #               has to outlive Assert_Time (180s).
 #
 #   rpt-override
@@ -208,7 +208,7 @@
 #                   read off the capture to be R3's Join(S,G,rpt) and not
 #                   a periodic Join(*,G) that happened to fall in the
 #                   window.
-#               Takes about 6 minutes.
+#               Takes about 3 minutes.
 #
 #   anycast     Anycast-RP using PIM, RFC 4610, with the Arista one of the
 #               two members of the set: EOS implements it as "anycast-rp"
@@ -243,7 +243,7 @@
 #                   and a Null-Register test/pimsend sends from ED2 to
 #                   10.0.99.1 are copied by R3 to the Arista, which has to
 #                   hold the sources they name.
-#               Takes about 5 minutes, the controls waiting out streams
+#               Takes about 7 minutes, the controls waiting out streams
 #               that must not arrive.
 #
 # Which is also why this is not another scenario in lab.sh: that
