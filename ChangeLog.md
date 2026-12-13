@@ -17,6 +17,8 @@ issue of this repository is written out in full.
   trailing garbage after one, where the `phyint` options of the same names
   refuse anything outside 1-1024 and 1-255.  They now refuse it too, with
   a warning, and fall back to their defaults.
+- A distribution tarball lacked `test/cbmc/jp.c`, so `test/cbmc/run.sh`
+  could not run from one.
 - An `rp-address` that is no unicast host address, `127.0.0.1` say, was
   dropped with nothing logged, so pimd started and answered `pimctl` with
   no RP for those groups.  It is still refused, as it has been since

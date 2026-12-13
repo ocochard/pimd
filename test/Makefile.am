@@ -8,7 +8,7 @@ EXTRA_DIST         = README.md lab.sh lab-freebsd.sh lab-linux.sh	\
 		     frr-interop.sh freebsd-interop.sh veos-bhyve.sh	\
 		     coverage.sh cbmc/run.sh cbmc/autorp.c cbmc/pim.c	\
 		     cbmc/igmp.c cbmc/encode.c cbmc/text.c cbmc/assert.c	\
-		     cbmc/roundtrip.c					\
+		     cbmc/roundtrip.c cbmc/jp.c				\
 		     fuzz-corpus.sh fuzz/README.md			\
 		     fuzz/oss-fuzz/build.sh fuzz/oss-fuzz/project.yaml	\
 		     fuzz/oss-fuzz/Dockerfile
