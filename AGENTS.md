@@ -242,8 +242,9 @@ only one where a host floods a DR with groups, `local-sg-limit` capping the (S,G
 (steps 5 and 6: the flood refused at the limit, and the count given back by a reload). `-s SLOT` (0-31) puts every
 host-visible name the lab creates -- jails, epairs, bridges, interface group, work directory -- in a
 namespace of its own, so several labs run side by side, and `-j JOBS` runs that many scenarios at
-once, a slot each (measured on 16 cores: `-j 14 run all` 6m55s, against the half hour and more the scenarios add
-up to sequentially; `keepalive` alone is a floor of about 6 minutes). The addresses inside
+once, a slot each (measured on 16 cores, 2026-12-13: `-j 14 run all` 28m52s, against the 80 minutes the scenarios
+add up to sequentially; `crafted` alone is a floor of about 28 minutes, which any `-j` of 3 or more
+reaches). The addresses inside
 the jails are the same in every slot, `net.inet.ip.mcast.loop` is the one piece of host state they
 share, and they hold it between them under a lock in `/var/run/pimd-lab-mcastloop`, last one out
 restoring it -- `freebsd-interop.sh` counts in the same place. `shared-lan`,
