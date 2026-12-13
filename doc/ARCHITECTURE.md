@@ -292,7 +292,7 @@ classDiagram
     class srcentry_t {
         address
         incoming : vifi_t
-        upstream : pim_nbr_entry_t*
+        upstream : pim_nbr_entry_t neighbour
         metric, preference
         cand_rp : set when used as rpentry_t
     }
