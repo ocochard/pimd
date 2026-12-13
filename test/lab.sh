@@ -14344,6 +14344,15 @@ check_passive() {
 	sleep 3
 	box_run ed1 "$MPING" -s -i ${EP}101a -t 5 -c "$STREAM_PKTS" -w 90 "$GROUP" \
 		>"$WORKDIR/sender.log" 2>&1 || true
+	# The entry is read while the receiver is still joined: once it is
+	# killed its socket leaves the group, and r3 takes the entry down
+	# within milliseconds, which made this check a race it lost now and
+	# then on Linux.
+	if has_mfc r3 "$GROUP"; then
+		mfc=yes
+	else
+		mfc=no
+	fi
 	kill "$receiver" 2>/dev/null || true
 	replies=$(awk '/packets transmitted/ { print $4 }' "$WORKDIR/sender.log")
 	replies=${replies:-0}
@@ -14352,7 +14361,7 @@ check_passive() {
 	else
 		fail "only $replies replies through a passive interface, want >= $MIN_RECEIVED"
 	fi
-	if has_mfc r3 "$GROUP"; then
+	if [ "$mfc" = yes ]; then
 		ok "r3's kernel has the MFC entry for it"
 	else
 		fail "r3 has no MFC entry for $GROUP"
