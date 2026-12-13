@@ -26,17 +26,16 @@ Mini FAQ
 		CONFIG_IP_PIMSM_V2
 		CONFIG_IP_MROUTE
 
-  You *may* enable `CONFIG_IP_PIMSM_V1` as well, but it is likely not
-  required to interop with any active equipment anymore.  What may cause
-  you to have to recompile Linux in 2015 is the lack of multiple
-  multicast routing tables.  My Ubuntu 15.04 lists the following in its
-  `/boot/config-3.19.0-23-generic`:
-
-		# CONFIG_IP_MROUTE_MULTIPLE_TABLES is not set
+  `CONFIG_IP_PIMSM_V1` is not needed: pimd speaks PIM version 2 only.
+  `CONFIG_IP_MROUTE_MULTIPLE_TABLES` is needed only to run pimd with
+  `-t ID`, one instance per multicast routing table; pimd says so when
+  it is missing.  A current distribution kernel has all of these set,
+  Ubuntu 26.04's 7.0 kernel for one, so this is mostly a question for a
+  kernel you configure yourself.
 
   Also, make sure to check that NETLINK related settings are enabled,
-  because that is the interface pimd uses on Linux, not routing sockets
-  anymore.  Again, very likely to be default in 2015.
+  because that is the interface pimd uses on Linux for its unicast
+  routing lookups, not routing sockets.
 
   Make sure that those options are set to "y" to include the relevant
   code in the kernel; if you enable them as modules, then you may have
