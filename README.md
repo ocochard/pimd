@@ -46,9 +46,11 @@ work as-is out of the box on all major distributions.  NetBSD and
 DragonFly are supported as well, but do not receive the same amount of
 testing.
 
-pimd ships with a useful `pimctl` tool, compatible with all PIM daemons
-from the same family: pimd, pimd-dense, pim6sd. It can be a very helpful
-little tool when debugging and learning PIM setups.  The pimctl API is
+pimd ships with a useful `pimctl` tool, a very helpful little tool when
+debugging and learning PIM setups.  With no socket named it also tries
+those of pimd-dense (`pimdd`) and pim6sd, but the commands it documents,
+and the JSON of `pimctl -j`, are this pimd's: another daemon answers
+only those it implements itself.  The pimctl API is
 documented in the file `src/ipc.c`, in case you want to use `socat` to
 talk to pimd over its UNIX domain socket:
 
