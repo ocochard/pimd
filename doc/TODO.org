@@ -273,7 +273,7 @@ half that was measured and found cheap.
    - restart():
      * check the implementation
 
-** pim_proto.c
+** pim_register.c
    - pim_register():
      * IF THE BORDER BIT IS SET, THEN FORWARD THE WHOLE PACKET FROM USER SPACE
        AND AT THE SAME TIME IGNORE ANY CACHE_MISS SIGNALS FROM THE KERNEL.

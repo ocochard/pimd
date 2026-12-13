@@ -422,7 +422,7 @@ extern void	dump_ssm_ranges		(FILE *fp);
 extern int	register_accepted_from	(uint32_t addr);
 extern void	dump_reg_acl		(FILE *fp);
 extern void	dump_anycast_rp		(FILE *fp);
-/* The Candidate-RP group prefixes of pimd.conf, which src/pim_proto.c
+/* The Candidate-RP group prefixes of pimd.conf, which src/pim_bsr.c
  * builds one advertisement per priority out of: RFC 5059 sec. 4.2 gives
  * a whole message one Priority, and sec. 4.1 has the BSR keep one per RP
  * per group range. */
@@ -644,31 +644,50 @@ extern void	send_pim		(char *buf, uint32_t src, uint32_t dst, int type, size_t l
 extern void	send_pim_unicast	(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src, uint32_t dst, int type, size_t len);
 
 /* pim_proto.c */
-extern uint32_t	rpt_prune_entries;
-extern uint32_t	register_sg_entries;
 extern int	receive_pim_hello	(uint32_t src, uint32_t dst, char *msg, size_t len);
 extern int	send_pim_hello		(struct uvif *v, uint16_t holdtime);
 extern void	delete_pim_nbr		(pim_nbr_entry_t *nbr_delete);
+extern uint32_t	jp_override_timeout	(vifi_t vifi);
+extern void	hello_before_send	(vifi_t vifi);
+extern uint32_t	prune_pending_delay	(vifi_t vifi);
+extern uint8_t	*pim_body_writer	(struct pim_writer *w);
+extern int	pim_body_overrun	(const char *what);
+
+/* pim_register.c */
+extern uint32_t	register_sg_entries;
 extern int	receive_pim_register	(uint32_t src, uint32_t dst, uint8_t ttl, char *msg, size_t len);
 extern int	send_pim_null_register	(mrtentry_t *r);
 extern int	receive_pim_register_stop (uint32_t src, uint32_t dst, char *msg, size_t len);
 extern int	send_pim_register	(char *pkt, size_t len);
+
+/* pim_jp_proto.c */
+extern uint32_t	rpt_prune_entries;
 extern int	receive_pim_join_prune	(uint32_t src, uint32_t dst, char *msg, size_t len);
 extern int	join_or_prune		(mrtentry_t *mrtentry_ptr, pim_nbr_entry_t *upstream_router);
-extern int	receive_pim_assert	(uint32_t src, uint32_t dst, char *msg, size_t len);
-extern int	send_pim_assert		(uint32_t source, uint32_t group, vifi_t vifi, mrtentry_t *mrtentry_ptr);
-extern void	send_pim_assert_cancel	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern void	send_prune_echo		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
-extern int	assert_winner_is_me	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
-extern int	assert_lost_on		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
-extern int	lost_assert		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
-extern int	lost_assert_rpt		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
-extern int	age_asserts		(mrtentry_t *mrtentry_ptr, int timers_only);
 extern void     send_pim_join           (pim_nbr_entry_t *pim_nbr, mrtentry_t *mrt, uint16_t flags, uint16_t holdtime);
 extern void     send_pim_prune          (pim_nbr_entry_t *pim_nbr, mrtentry_t *mrt, uint16_t flags, uint16_t holdtime);
 extern int	add_jp_entry		(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, uint32_t group, uint8_t grp_msklen,
                                          uint32_t source, uint8_t src_msklen,  uint16_t addr_flags, uint8_t join_prune);
 extern void	pack_and_send_jp_message (pim_nbr_entry_t *pim_nbr);
+extern void	return_jp_working_buff	(pim_nbr_entry_t *pim_nbr);
+
+/* pim_assert_proto.c */
+extern int	receive_pim_assert	(uint32_t src, uint32_t dst, char *msg, size_t len);
+extern int	send_pim_assert		(uint32_t source, uint32_t group, vifi_t vifi, mrtentry_t *mrtentry_ptr);
+extern void	send_pim_assert_cancel	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
+extern int	assert_winner_is_me	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
+extern int	assert_lost_on		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
+extern int	lost_assert		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
+extern int	lost_assert_rpt		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
+extern int	age_asserts		(mrtentry_t *mrtentry_ptr, int timers_only);
+extern int	assert_clear		(mrtentry_t *mrt, vifi_t vifi);
+extern void	assert_neighbor_gone	(vifi_t vifi, uint32_t addr, const char *why);
+extern void	assert_vif_gone		(mrtentry_t *mrt, vifi_t vifi);
+extern int	assert_iif_moved	(mrtentry_t *mrt, vifi_t old_iif);
+extern pim_nbr_entry_t *assert_rpf_prime(mrtentry_t *mrt, pim_nbr_entry_t *mrib);
+
+/* pim_bsr.c */
 extern int	receive_pim_cand_rp_adv	(uint32_t src, uint32_t dst, char *msg, size_t len);
 extern int	receive_pim_bootstrap	(uint32_t src, uint32_t dst, char *msg, size_t len);
 extern int	send_pim_cand_rp_adv	(void);
@@ -696,9 +715,6 @@ extern int	source_resolve		(srcentry_t *src);
 extern int	prune_desired_rpt	(mrtentry_t *mrtentry_ptr);
 extern void	process_kernel_call	(ssize_t recvlen);
 extern int	delete_vif_from_mrt	(vifi_t vifi);
-extern void	assert_vif_gone		(mrtentry_t *mrt, vifi_t vifi);
-extern int	assert_iif_moved	(mrtentry_t *mrt, vifi_t old_iif);
-extern pim_nbr_entry_t *assert_rpf_prime(mrtentry_t *mrt, pim_nbr_entry_t *mrib);
 extern void	update_sptbit		(mrtentry_t *mrt, vifi_t iif);
 extern void	wc_join_gone		(mrtentry_t *wc, vifi_t vifi);
 extern void	prune_old_upstream	(mrtentry_t *mrt, pim_nbr_entry_t *old, uint16_t flags);

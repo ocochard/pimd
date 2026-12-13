@@ -17,7 +17,7 @@
  *
  *
  * Every Assert election pimd holds comes down to the comparison here, and
- * the state machines of src/pim_proto.c around it decide what to do with
+ * the state machines of src/pim_assert_proto.c around it decide what to do with
  * the answer.  It includes libc and pimd.h and nothing else of the
  * daemon's, so that test/cbmc/assert.c can prove it alone against the
  * order sec. 4.6.3 writes down.
@@ -184,7 +184,7 @@ int assert_decide(const struct assert_view *v)
 	     * itself and so keep the (*,G) machine out of the message,
 	     * leaving RPF'(*,G) and the whole group's Joins on the router
 	     * that had lost.  RPF'(S,G,rpt) is RPF'(*,G), sec. 4.1.5, and
-	     * src/pim_proto.c carries the (*,G)'s over to it. */
+	     * src/pim_assert_proto.c carries the (*,G)'s over to it. */
 	    if (!v->wc)
 		return ASSERT_ACT_NONE;
 	} else if (v->wc) {

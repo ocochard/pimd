@@ -753,7 +753,7 @@ static int usage(int rc)
 /*
  * The header checksum, in place.  A Register is checksummed over its header
  * only, RFC 7761 sec. 4.9.3, which is also how pimd verifies one
- * (src/pim_proto.c).  For that message -K is the inner header's checksum,
+ * (src/pim_register.c).  For that message -K is the inner header's checksum,
  * applied where that header is built: corrupting this one too would have
  * pim.c drop the message before receive_pim_register() ever looked at the
  * dummy header.

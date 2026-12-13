@@ -695,7 +695,7 @@ int jp_ds_apply(mrtentry_t *mrt, vifi_t vifi, struct jp_act act, uint16_t holdti
 
 /*
  * The Prune-Pending Timers of an entry that have run out by @now, see
- * jp_prune() in src/pim_proto.c.  The interface leaves the joined set
+ * jp_prune() in src/pim_jp_proto.c.  The interface leaves the joined set
  * the way an expired Expiry Timer takes it out in age_routes(), and @next is
  * lowered to any timer still running.  Returns TRUE when the caller owes a
  * change_interfaces().
@@ -1288,13 +1288,13 @@ void calc_oifs(mrtentry_t *mrt, uint8_t *oifs_ptr)
      *       (+) joins(S,G) (+) pim_include(S,G) (-) lost_assert(S,G)
      *
      * prunes(S,G,rpt) is this entry's `rpt_pruned_oifs`, the Prune state of
-     * the downstream (S,G,rpt) machine in src/pim_proto.c, and it is taken
+     * the downstream (S,G,rpt) machine in src/pim_jp_proto.c, and it is taken
      * off joins(*,G) alone: not off pim_include(*,G), and not off joins(S,G),
      * which is where pimd used to put it by marking the interface in
      * `pruned_oifs`, taking a Join(S,G) some other router still wanted with
      * it.  lost_assert(*,G) is the (*,G) entry's own `asserted_oifs`,
      * subtracted from the inherited half alone.  The other two are this entry's, and
-     * lost_assert_rpt() (src/pim_proto.c) is which of them applies: until
+     * lost_assert_rpt() (src/pim_assert_proto.c) is which of them applies: until
      * SPTbit(S,G) is set sec. 4.2 forwards off inherited_olist(S,G,rpt) and
      * the answer is lost_assert(S,G,rpt), plain assert state, taking the
      * interface away wherever it came from.  Once it is set the olist is
@@ -1704,7 +1704,7 @@ int change_interfaces(mrtentry_t *mrt,
 /*
  * One entry's state on an interface that has gone out of service.  Every set
  * the interface can be in, every per-interface timer, and the Assert state
- * pim_proto.c keeps beside them; the incoming interface is deliberately left
+ * pim_assert_proto.c keeps beside them; the incoming interface is deliberately left
  * alone, see delete_vif_from_mrt() below.
  */
 static void delete_vif_from_mrtentry(mrtentry_t *mrt, vifi_t vifi)
@@ -1784,7 +1784,7 @@ int delete_vif_from_mrt(vifi_t vifi)
 
     /* Every mrtentry_t is either a group's grp_route or on its mrtlink, so
      * this pair of loops is the whole table -- the same walk
-     * assert_neighbor_gone() (src/pim_proto.c) makes, and the next pointers
+     * assert_neighbor_gone() (src/pim_assert_proto.c) makes, and the next pointers
      * are saved for its reason: change_interfaces() can delete the entry. */
     for (grp = grplist; grp; grp = grp_next) {
 	grp_next = grp->next;
@@ -2643,7 +2643,7 @@ static void jp_timer_expire_sg(mrtentry_t *mrt_srcs, rpentry_t *rp, int grp_acti
  *
  *  - PruneDesired(S,G,rpt) -> False in the Pruned state, a source we want
  *    again, at once;
- *  - the Override Timer, which rpt_see_prune() in src/pim_proto.c sets for
+ *  - the Override Timer, which rpt_see_prune() in src/pim_jp_proto.c sets for
  *    a neighbor's Prune we do not want, when it runs out.
  *
  * RPTJoinDesired(G) -> False is RPTNotJoined(G) and cancels both.  @next is

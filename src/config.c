@@ -1009,7 +1009,7 @@ static void validate_prefix_len(uint32_t *len)
 }
 
 /*
- * The Candidate-RP group prefixes, and the accessors src/pim_proto.c
+ * The Candidate-RP group prefixes, and the accessors src/pim_bsr.c
  * builds the advertisements out of.  Kept as a list rather than as the
  * one pre-built message this used to be, because the message a prefix
  * goes in depends on the priority beside it.
@@ -3510,7 +3510,7 @@ static int parse_igmp_query_interval(char *s)
  * @dflt: What it is when @s gives none, or none that is valid
  *
  * rpt-prune-limit, how many (S,G) entries neighbors' Prune(S,G,rpt) messages
- * may make this router hold, see rpt_prune_entry() in pim_proto.c, and
+ * may make this router hold, see rpt_prune_entry() in pim_jp_proto.c, and
  * local-sg-limit, how many data from directly connected sources may, see
  * local_sg_entry() in route.c.  Zero makes none.
  *

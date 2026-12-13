@@ -123,8 +123,8 @@ jobs:
     # finds something new is a signal and not a packager's problem.
     # -Wno-analyzer-too-complex is the exception: that one says the
     # analyser gave up on a function, which is worth knowing and is not a
-    # bug in the daemon, and pim_proto.c is exactly the size that provokes
-    # it.
+    # bug in the daemon, and the largest Join/Prune and Assert functions
+    # are exactly the size that provokes it.
     #
     # gcc only, clang having no -fanalyzer; the clang side of the same
     # question is scan-build, which is not here yet.

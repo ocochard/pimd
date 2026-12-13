@@ -2344,7 +2344,7 @@ assert_case_result() {
 		if [ -n "$al_pimd_asserted" ]; then
 			ok "$case_name: pimd recorded $AL_R3_LAN_IF as asserted, as the loser"
 		elif [ -n "$al_pimd_asserted_wc" ]; then
-			xfail "$case_name: pimd recorded the loss on its (*,G), not on the (S,G) machine the Arista's Assert belongs to (M14, src/pim_proto.c)"
+			xfail "$case_name: pimd recorded the loss on its (*,G), not on the (S,G) machine the Arista's Assert belongs to (M14, src/pim_assert_proto.c)"
 		else
 			fail "$case_name: pimd lost the LAN but never marked $AL_R3_LAN_IF asserted"
 			dprint "$(pimctl r3 show mrt detail)"
@@ -2519,7 +2519,7 @@ check_assert_lan() {
 # Sec. 4.6.4 has the winner send an Assert with an infinite metric when it
 # stops forwarding, so the losers return to NoInfo at once instead of
 # waiting out Assert_Time.  pimd now sends one too
-# (send_pim_assert_cancel(), src/pim_proto.c), but between two pimds an
+# (send_pim_assert_cancel(), src/pim_assert_proto.c), but between two pimds an
 # assert only ever resolves one way, so a *received* cancel still has no
 # other source than a foreign implementation.  EOS sends it, which is what
 # makes this reachable here at all.
@@ -2527,9 +2527,9 @@ check_assert_lan() {
 # This was the first half of deviation M3: pimd gated all downstream assert
 # processing on the interface still being in mrt->oifs, and losing removed
 # it, so the cancel could not be acted on.  The Loser state of sec. 4.6.1
-# now has its own transitions (src/pim_proto.c:3203), and a loser is no
+# now has its own transitions (src/pim_assert_proto.c), and a loser is no
 # longer required to hold a kernel cache to hear an assert at all
-# (src/pim_proto.c:3185), which was the gate behind it.  The report stays
+# (src/pim_assert_proto.c), which was the gate behind it.  The report stays
 # as the tripwire for both.
 check_assert_cancel() {
 	print "5. An AssertCancel from the Arista (RFC 7761 4.6.4)"
@@ -2592,7 +2592,7 @@ check_assert_cancel() {
 	if [ -z "$al_pimd_asserted$al_pimd_asserted_wc" ]; then
 		ok "pimd returned to NoInfo on $AL_R3_LAN_IF, as sec. 4.6.4 asks, rather than waiting out Assert_Time"
 	else
-		xfail "pimd ignored the AssertCancel and stayed the assert loser on $AL_R3_LAN_IF (M3 is back, src/pim_proto.c:3203)"
+		xfail "pimd ignored the AssertCancel and stayed the assert loser on $AL_R3_LAN_IF (M3 is back, src/pim_assert_proto.c)"
 		dprint "$(pimctl r3 show mrt detail)"
 	fi
 
@@ -2608,7 +2608,7 @@ check_assert_cancel() {
 # so at Assert_Time the Arista returned to NoInfo and started forwarding
 # again, and the LAN carried every packet twice until pimd noticed the
 # duplicate on the wrong interface and asserted afresh.  assert_won()
-# (src/pim_proto.c:2874) arms PIM_ASSERT_WINNER_TIMEOUT now and
+# (src/pim_assert_proto.c) arms PIM_ASSERT_WINNER_TIMEOUT now and
 # age_asserts() resends on it; the report stays as the tripwire.
 #
 # That last part is why this has to be sampled continuously rather than
@@ -2690,7 +2690,7 @@ check_assert_no_resend() {
 	elif [ -z "$resumed" ]; then
 		ok "the Arista never resumed in ${AL_ASSERT_TIME}s+, and still holds $GROUP"
 	else
-		xfail "the Arista resumed forwarding before Assert_Time was out, pimd never resent its Assert (M3 is back, src/pim_proto.c:2874)"
+		xfail "the Arista resumed forwarding before Assert_Time was out, pimd never resent its Assert (M3 is back, src/pim_assert_proto.c)"
 	fi
 
 	# And when.  The resend is due at Assert_Time - Assert_Override_Interval,
@@ -2804,7 +2804,7 @@ check() {
 	# ED2 joining makes R3 the last hop router for the group and sends a
 	# (*,G) Join up the shared tree.  The assertion is on the Arista's
 	# own mroute table: the oif can only be there because it believed a
-	# Join built by src/pim_proto.c.
+	# Join built by src/pim_jp_proto.c.
 	jbg ed2 "$MPING" -r -i "$ED2_IF" -t 5 -W 180 "$GROUP" \
 		>"$WORKDIR/receiver.log" 2>&1
 	receiver=$!

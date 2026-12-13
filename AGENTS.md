@@ -718,11 +718,14 @@ Layers, roughly bottom-up:
   formats an address with `INET_FMT(addr)` and a network with `NETNAME(addr, mask)` (`defs.h`), each
   into a buffer of its own that lives until the end of the enclosing block, so the pointer must not
   be kept past it.
-- **Protocol state machines.** `pim_proto.c` (the largest file) implements one
-  `receive_pim_*()`/`send_pim_*()` pair per message type: hello/DR election, register and
-  register-stop, join/prune (with the `build_jp_message_t` per-neighbor message builder and
-  `add_jp_entry()`), assert, bootstrap, and cand-RP-adv. `igmp_proto.c` handles IGMPv1/v2/v3
-  membership, querier election and per-group timers.
+- **Protocol state machines.** One file per PIM message family, each with its
+  `receive_pim_*()`/`send_pim_*()` pair: `pim_proto.c` Hello, neighbours and DR election, and the
+  helpers the others share; `pim_register.c` register and register-stop, with the Anycast-RP
+  copies; `pim_jp_proto.c` join/prune, with the `build_jp_message_t` per-neighbor message builder
+  and `add_jp_entry()`; `pim_assert_proto.c` assert; `pim_bsr.c` bootstrap and cand-RP-adv.  The
+  wire format is decoded in `pim_parse.c` and written through `pim_encode.c`, and the Join/Prune
+  and Assert machines decide in `pim_jp.c` and `pim_assert.c`, which read no global.
+  `igmp_proto.c` handles IGMPv1/v2/v3 membership, querier election and per-group timers.
 - **Multicast routing table.** `mrt.c` owns the entry graph: `srcentry_t` (source, or RP — same
   struct aliased as `rpentry_t`) and `grpentry_t` lists, each `mrtentry_t` linked into both a source
   list and a group list, with `MRTF_*` flags distinguishing (S,G), (\*,G), (\*,\*,RP) and kernel-cache
@@ -786,7 +789,9 @@ to audit or security-review C code here, instead of improvising a checklist.
 Apply its checklist to your own diff as well, unasked and whatever the task was called, whenever you
 write or edit:
 
-- `src/pim_proto.c`, `src/igmp_proto.c`, `src/trace.c`, `src/pim.c`, `src/igmp.c` — the files that
+- `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
+  `src/pim_bsr.c`, `src/igmp_proto.c`, `src/trace.c`, `src/pim.c`, `src/igmp.c`, `src/autorp.c`,
+  and the decoders `src/pim_parse.c`, `src/igmp_parse.c`, `src/autorp_parse.c` — the files that
   walk attacker-supplied network buffers, and every `receive_*()` in them;
 - anywhere else that does pointer arithmetic over a received buffer, sizes an allocation, or copies
   into a fixed-size one.
@@ -798,13 +803,13 @@ security work. The file being touched is the trigger, not the framing of the req
 
 Four rules this tree wants at the point of writing, ahead of any wider review:
 
-- **Bound before parsing.** A `receive_*()` that reads past the header checks the message length
-  first, the way `PIM_JOIN_PRUNE_MINLEN`, `PIM_BOOTSTRAP_MINLEN`, `PIM_CAND_RP_ADV_MINLEN` and
-  `PIM_ASSERT_MINLEN` do. Spell the constant as the fields being read rather than as a number, so it
-  stays right when the parser changes.
+- **Bound before parsing.** A decoder that reads past the header checks the message length
+  first, the way the decoders of `src/pim_parse.c` use `PIM_JOIN_PRUNE_MINLEN`,
+  `PIM_BOOTSTRAP_MINLEN`, `PIM_CAND_RP_ADV_MINLEN` and `PIM_ASSERT_MINLEN`. Spell the constant as
+  the fields being read rather than as a number, so it stays right when the parser changes.
 - **A length off the wire bounds nothing by itself.** Lengths and counts taken from a packet are
   attacker input: check them against what is left of the buffer before trusting them, as the group
-  loop in `receive_pim_join_prune()` does. Bounds derived from a packet's own header are precisely
+  loop of `pim_parse_jp()` does. Bounds derived from a packet's own header are precisely
   the "unconstrained length" the prompt says to treat as a vulnerability.
 - **Copy with the wrappers.** Use `strlcpy()`/`strlcat()`/`strtonum()` from `lib/` rather than
   introducing new bounded copies, and report through `logit()`.
@@ -874,7 +879,7 @@ plan: a body written by an encoder of `src/pim_encode.c` -- Register-Stop, Asser
 Candidate-RP-Advertisement, Hello, Join/Prune, Bootstrap, every message pimd builds but a data
 Register, which is a copy -- behind a PIM header of any four bytes, into a buffer of exactly
 its length, and read back by the decoder of `src/pim_parse.c`, every field of it, for every value.
-The builders of `src/pim_proto.c` and `src/rp.c` call those encoders, so it is the message on the
+The builders of `src/pim_*.c` and `src/rp.c` call those encoders, so it is the message on the
 wire that is proven; Auto-RP's announcement and mapping go through three encoders of the same
 file and are read back by `src/autorp_parse.c`, two RP blocks of fixed shape per proof, since
 counts left nondeterministic made every offset symbolic and one such proof took 6m41s where the
@@ -889,7 +894,7 @@ event in and an action out -- `jp_ds_decide()` for the (\*,G) and (S,G) table, `
 for the (S,G,rpt) one with its two transient states, `jp_et_after()` and `rpt_et_after()` for the two
 machines' Expiry Timers, the second where
 D3 (M35) lived -- proven against Figures 2 to 4 written out cell by cell; every site of the three
-machines in `src/pim_proto.c` and `src/route.c` goes through it, the state read off the entry and
+machines in `src/pim_jp_proto.c` and `src/route.c` goes through it, the state read off the entry and
 the action written back by `jp_ds_state()`/`jp_ds_apply()` and `rpt_ds_state()`/`rpt_ds_apply()`.
 Which bits of the entry hold a state is decided in `src/pim_jp.c` too, by `jp_ds_read()`/`jp_ds_write()`
 and `rpt_ds_read()`/`rpt_ds_write()` over one interface's bits, and `proof_ds_bits` and

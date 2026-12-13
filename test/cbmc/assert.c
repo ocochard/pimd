@@ -42,7 +42,7 @@
  * never considered acceptable if its metric is infinite", and "never
  * considered inferior if my_assert_metric is infinite".  Two infinite
  * metrics compare by address here, and it is up to the state machines in
- * src/pim_proto.c not to ask.
+ * src/pim_assert_proto.c not to ask.
  */
 
 #include <stdint.h>

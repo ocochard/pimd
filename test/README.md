@@ -370,8 +370,8 @@ This is the only test that puts a second implementation on the wire.
 Everything else here has pimd at both ends of every exchange, which
 answers "does pimd still do what it did yesterday" and never "does pimd
 do what the RFC says".  Bootstrap and Candidate-RP-Advertisement are the
-worst case: `src/pim_proto.c` both writes and reads them, and nothing
-else ever has.
+worst case: pimd both writes them (`src/pim_encode.c`) and reads them
+(`src/pim_parse.c`), and nothing else ever has.
 
 Two pimd routers run in vnet jails and an Arista vEOS runs under bhyve
 between them, over host bridges — one end of each middle link is a bhyve
@@ -601,7 +601,7 @@ Which suite sees what
 | Auto-RP against another implementation | no | no | `autorp` | no |
 | A foreign implementation    | no | no | yes | yes |
 
-A change to `src/pim_proto.c` or `src/route.c` wants the lab on both
+A change to the PIM files (`src/pim_*.c`) or `src/route.c` wants the lab on both
 systems.  A change to how a message is *encoded* —
 Bootstrap, Candidate-RP-Advertisement, Join/Prune, Register, Assert — wants
 an interoperability lab too, because those are the only ones that can tell

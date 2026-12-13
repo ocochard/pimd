@@ -905,7 +905,7 @@ struct rpt_ds_bits rpt_ds_write(int state);
 /* A mask length wider than the address shifts by a negative amount, which
  * is undefined behavior rather than a wrong answer (C11 6.5.7p3, SEI CERT
  * INT34-C).  Every mask length that reaches this from a received message is
- * a byte the sender chose, so the parsers in pim_proto.c refuse one above
+ * a byte the sender chose, so the parsers in pim_parse.c refuse one above
  * PIM_MAX_MSKLEN before converting it; the clamp here is what keeps a call
  * site that forgets defined, and it converts to the all-ones mask such a
  * length asks for rather than to the count modulo 32 the hardware would

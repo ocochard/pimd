@@ -16,7 +16,9 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
  *
- * The decoding halves of the receive_pim_*() of src/pim_proto.c, the
+ * The decoding halves of the receive_pim_*() of src/pim_proto.c and the
+ * files split out of it (src/pim_register.c, src/pim_jp_proto.c,
+ * src/pim_assert_proto.c, src/pim_bsr.c), the
  * formats of RFC 7761 sec. 4.9.  This file includes libc and pimd.h and
  * nothing else of the daemon's, deliberately: test/cbmc/pim.c compiles it
  * alone and proves it reads nothing outside the buffer, and a dependency on

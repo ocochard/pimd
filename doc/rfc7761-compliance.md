@@ -111,7 +111,7 @@ packet.  Past that the length went unmentioned.  Two reads stood on it: the
 `struct igmpmsg` read there is the same 20 bytes only because the kernel
 header lays it out that way and says so, "note the convenient similarity to
 an IP packet"; and an `IGMPMSG_WHOLEPKT` upcall reached `send_pim_register()`
-(`src/pim_proto.c`) with a pointer past that header, where the encapsulated IP
+(`src/pim_register.c`) with a pointer past that header, where the encapsulated IP
 header was read, and then copied into the Register, for the `ntohs(ip->ip_len)`
 it claims about itself.  A header claiming more than the kernel delivered
 would have had the DR unicast the bytes that followed it in `igmp_recv_buf` to
@@ -212,11 +212,11 @@ Fourteen entries this section held are fixed.  M3, the assert winner state,
 and M5, the kernel cache an assert used to be gated on, went together: the
 assert state is now per interface -- winner address, winner metric and
 Assert Timer per (S,G,I) and (\*,G,I), in `struct assert_state`
-(`src/mrt.h`), with Actions A1 to A6 in `src/pim_proto.c` -- so the winner
+(`src/mrt.h`), with Actions A1 to A6 in `src/pim_assert_proto.c` -- so the winner
 resends before the losers time out, an AssertCancel is both sent and acted
 on, and a dead winner is forgotten at its GenID or its Neighbor Liveness
 Timer instead of at `Assert_Time`.  M11 followed them: `assert_machine()`
-(`src/pim_proto.c`) is one run of one machine, and `receive_pim_assert()`
+(`src/pim_assert_proto.c`) is one run of one machine, and `receive_pim_assert()`
 runs the (S,G) one of sec. 4.6.1 first and the (\*,G) one of sec. 4.6.2
 only where that one held no state and did not move, each on its own entry.
 Which machine may take a message is the RPT bit's answer now, not the
@@ -267,7 +267,7 @@ needed to reach the shortest path tree and win the re-election.
 `lost_assert()` is sec. 4.6.5's macro as written now, with no SPTbit gate on
 the term the Note under it says exists for exactly that phase, and
 `lost_assert_rpt()` beside it is the one `calc_oifs()` subtracts; the upstream
-machine of sec. 4.5.5 in `join_or_prune()` (`src/pim_proto.c`) reads
+machine of sec. 4.5.5 in `join_or_prune()` (`src/pim_jp_proto.c`) reads
 `JoinDesired(S,G)` rather than the forwarding olist.  One conservative corner
 is left: `JoinDesired(S,G)`'s second half, `inherited_olist(S,G)` while the
 Keepalive Timer runs, is still `calc_oifs()`, so its source-specific term
@@ -386,7 +386,7 @@ there outlived the route that made the winner RPF', for up to its Assert
 Timer, and was read as a loss on what had become a downstream interface:
 measured, a router with a member on the interface it had just left kept
 that interface out of its outgoing list, two runs out of two.
-`assert_iif_moved()` (`src/pim_proto.c`) is the
+`assert_iif_moved()` (`src/pim_assert_proto.c`) is the
 transition now, called from all four once `incoming` has moved.  Found by
 mapping sec. 4.6 against the code transition by transition
 (`aidd_docs/plans/assert-machines-map.md`, untracked).  *Test: step 9 of `assert-recover` moves the
@@ -1017,7 +1017,7 @@ no Join(S,G) from r1 in 140 s (one came before the fix).*
 M56 is D7c of the same map.  Sec. 4.5.1 takes an interface to NoInfo on a
 Prune(\*,G), at once where nobody is left to override it; the (\*,G)
 downstream machine has no Pruned state.  `receive_pim_join_prune()`
-(`src/pim_proto.c`) set the interface in the (\*,G)'s `pruned_oifs` on that
+(`src/pim_jp_proto.c`) set the interface in the (\*,G)'s `pruned_oifs` on that
 path, which the Prune-Pending path beside it never did, and the bit stayed
 until the next Join(\*,G).  Forwarding follows `joined_oifs`, so only `show
 mrt detail` showed it.  *Test: `crafted` step 7zb in `test/lab.sh`: ED1, r1's
@@ -1029,7 +1029,7 @@ M57 is U13 of the same map, of which `crafted` step 7u was the tripwire.
 Losing an (S,G) Assert on RPF_interface(S) while joined sets SPTbit, Actions
 A6 of sec. 4.6.1, and where RPF'(\*,G) is another router PruneDesired(S,G,rpt)
 goes true with it, which sec. 4.5.7, Figure 7, answers with a Prune(S,G,rpt)
-there and then.  `assert_machine()` (`src/pim_proto.c`) fired the Join Timer
+there and then.  `assert_machine()` (`src/pim_assert_proto.c`) fired the Join Timer
 only when the winner moved RPF'(S,G), so where the routing table's upstream
 won, the Prune waited for the next Join(\*,G), up to t_periodic.  The timer
 is fired when the Assert sets the bit now.  *Test: `crafted` step 7zd in
@@ -1039,7 +1039,7 @@ Prune(S,G,rpt) has to reach the link within 5 s (none came before the fix).*
 
 M58 is D4 of the same map, fixed defensively.  Sec. 4.5.2 makes a
 PruneEcho(S,G) "simply a Prune(S,G)", and `send_prune_echo()`
-(`src/pim_proto.c`) set the RPT bit on it for an (S,G) entry flagged
+(`src/pim_jp_proto.c`) set the RPT bit on it for an (S,G) entry flagged
 MRTF_RP, which would have made it an (S,G,rpt) Prune, a message of another
 machine with no echo in the RFC.  *Test: none: no path gives an (S,G)RPbit
 entry Join(S,G) state that then times out to an echo, and a `crafted` attempt
@@ -1047,7 +1047,7 @@ on 2026-10-10 did not reach it.*
 
 M59 is finding 9c of the Assert map, fixed defensively.  Sec. 4.6.1 leaves
 RPF_interface(S) out of CouldAssert(S,G,I), and `assert_machine()`
-(`src/pim_proto.c`) classed any interface in the entry's `oifs` as the
+(`src/pim_assert_proto.c`) classed any interface in the entry's `oifs` as the
 downstream half before it asked whether it was the incoming one.
 `calc_oifs()` (`src/route.c`) never takes the incoming interface out --
 `k_chg_mfc()` (`src/kern.c`) clears it from the array it is handed, which is
@@ -1058,7 +1058,7 @@ entry programmed within two seconds, the iif cleared with it.*
 
 M60, fixed: sec. 4.5.7 sends Prune(S,G) to RPF'(S,G) when JoinDesired(S,G)
 becomes false in the Joined state, with no exception for the RP.
-`join_or_prune()` (`src/pim_proto.c`) answered nothing for an (S,G) at the
+`join_or_prune()` (`src/pim_jp_proto.c`) answered nothing for an (S,G) at the
 RP, citing the end of RFC 2362 sec. 3.3.2, which is about Register-Stops
 and says no such thing, so an RP that had joined toward a source and then
 lost its receivers left the source sent to it until the upstream's
@@ -1080,7 +1080,7 @@ on the LAN still wanted, a Join(S,G,rpt) matched no branch, and pimd never
 sent one, so no router could override another's Prune(S,G,rpt) or take back
 its own.  The downstream machine is `rpt_pruned_oifs` and `rpt_pp_oifs` on
 the (S,G) entry now (`src/mrt.h`), with an Expiry and a Prune-Pending Timer per
-interface: `rpt_prune()` and `rpt_noinfo()` in `src/pim_proto.c` are its
+interface: `rpt_prune()` and `rpt_noinfo()` in `src/pim_jp_proto.c` are its
 transitions, PruneTmp and Prune-Pending-Tmp are resolved at the end of the
 group set that carried the Join(\*,G), and `calc_oifs()` (`src/route.c`)
 subtracts the Prune state from what the entry inherits from `joins(*,G)` and
@@ -1156,7 +1156,7 @@ kernel that answers neither.  Two routers on a LAN whose routing tables disagree
 about the cost of reaching the source, or the RP, now elect on that rather than
 on their addresses, and an election follows a route change while it runs:
 sec. 4.6.1 leaves the Loser state when "my metric becomes better than the assert
-winner's metric", which `age_asserts()` (`src/pim_proto.c`) evaluates once per
+winner's metric", which `age_asserts()` (`src/pim_assert_proto.c`) evaluates once per
 pass because the number can now move without pimd doing anything.
 
 The preference is the configured one, `uv_local_pref`, 101 unless `distance`
@@ -1540,7 +1540,7 @@ after it.
 
 "Whose shared tree is up" is a weaker condition than it sounds, and the
 scenario named below is what showed it.  A group nobody has joined is not
-safe: `send_pim_register()` (`src/pim_proto.c`) fires the Join/Prune
+safe: `send_pim_register()` (`src/pim_register.c`) fires the Join/Prune
 timer of the group entry as the DR registers, so the DR itself joins the
 tree it is registering to, and by the time the second Register arrives the
 RP has a (\*,G) for the inner packets to land on.  Measured on the lab, an
@@ -1607,7 +1607,7 @@ Three ways in, in order of how close the attacker has to be:
   first, which on a LAN is not an obstacle.  One kind of message in this
   bullet is bounded: a Prune(S,G,rpt) for a source pimd holds no (S,G) for,
   received or overheard upstream, makes one that lasts as long as the
-  sender's HoldTime, and `rpt_prune_entry()` (`src/pim_proto.c`) stops
+  sender's HoldTime, and `rpt_prune_entry()` (`src/pim_jp_proto.c`) stops
   making them past `rpt-prune-limit`, default 1024.  A Join(S,G) or Join(\*,G)
   is not.
 - A Hello from an address never seen before allocates a neighbor entry that
@@ -1642,13 +1642,13 @@ Checked, no action
 
 - **The Border bit is already compliant.**  Sec. 4.9.3 deprecates it: set 0 on
   transmission, ignore on reception, which is what the code does.  The
-  TODO that sat above `receive_pim_register()` (`src/pim_proto.c`),
+  TODO that sat above `receive_pim_register()` (`src/pim_register.c`),
   describing RFC 2362 PMBR behaviour with no code behind it, is deleted,
   (\*,\*,RP) and PMBR being gone from this tree.  *Check: sec. 4.9.3, `doc/rfc7761.txt:6233`.*
 - **Register-Stop rate limiting is not an RFC requirement.**  Sec. 4.4.2
   prescribes one Register-Stop per qualifying Register and no rate limit; the
   DR's suppression timer is the pacing mechanism, and the TODO that asked
-  for one above `send_pim_register_stop()` (`src/pim_proto.c`) is deleted.
+  for one above `send_pim_register_stop()` (`src/pim_register.c`) is deleted.
   Its security dimension is real but belongs to V3.  *Check: sec. 4.4.2,
   `doc/rfc7761.txt:2364` for the pseudocode and `:2402` for its Note (\*).*
 - **(\*,\*,RP) group sets are skipped, which is what RFC 7761 wants.**  Both
@@ -1678,7 +1678,7 @@ Checked, no action
   state — whether it still contains its own iif depends on which caller last ran
   — and two "did this arrive on an oif?" tests read it
   (`assert_on_data()` in `src/route.c`, `assert_machine()` in
-  `src/pim_proto.c`).  *Check: sec. 4.2, `doc/rfc7761.txt:1425`, where
+  `src/pim_assert_proto.c`).  *Check: sec. 4.2, `doc/rfc7761.txt:1425`, where
   `oiflist = oiflist (-) iif` is a step of the forwarding rules and not part
   of the olist macros of sec. 4.1.5, `:1131`.*
 - **`lost_assert()` is already enforced for local members.**  `calc_oifs()`
@@ -1705,7 +1705,7 @@ Checked, no action
   different lengths are nested as bit sets, and a permutation leaves a subset
   a subset, so the order survives it.  It is also invoked where the
   section says it must be, on every Join/Prune received
-  (`receive_pim_join_prune()`, `src/pim_proto.c`, through `rp_match()`), and
+  (`receive_pim_join_prune()`, `src/pim_jp_proto.c`, through `rp_match()`), and
   a Join(\*,G) naming a different RP than the mapping gives is dropped
   there.  *Check: sec. 4.7.1, `doc/rfc7761.txt:5534` and `:5568`.*
 - **The hash function is the spec's, and so is the mask it defaults to.**
@@ -1729,13 +1729,13 @@ Checked, no action
   paths that could put them there: the Bootstrap builder skips a prefix in the
   range (`create_pim_bootstrap_message()`, `src/rp.c`), and a BSR refuses a
   Candidate-RP-Advertisement for one (`receive_pim_cand_rp_adv()`,
-  `src/pim_proto.c`).  On the receive side the RP set may hold whatever a
+  `src/pim_bsr.c`).  On the receive side the RP set may hold whatever a
   Bootstrap says of the range -- a 224.0.0.0/4 covers it -- and
   `rp_grp_match()` (`src/rp.c`) answers none for any SSM group all the same,
   which is S1's fix.
 - **Rules one and two of sec. 4.8.1 are kept.**  `join_or_prune()` returns no
   action for a (\*,G) in the SSM range (`join_or_prune()` in
-  `src/pim_proto.c`, both of its arms) and the periodic builder skips any
+  `src/pim_jp_proto.c`, both of its arms) and the periodic builder skips any
   entry of such a group that is not (S,G) (`route_timers_run()`,
   `src/route.c`), so no (\*,G) Join/Prune is sent for one; nor is an (S,G,rpt)
   message, which both machines send only beside a (\*,G) and
@@ -1755,13 +1755,13 @@ Checked, no action
   `PIM_REGISTER` and only for it (`src/pim.c`), and asks a receiver
   to also accept one computed over the whole message, which
   `receive_pim_register()` does by trying the short form first and the long
-  one after (`src/pim_proto.c`).  The `send_pim()` path carries a
+  one after (`src/pim_register.c`).  The `send_pim()` path carries a
   TODO about excluding the encapsulated packet; it is stale, no Register
   goes through that function.  *Check: sec. 4.9.3, `doc/rfc7761.txt:6225`.*
 - **The dummy header of a Null-Register matches sec. 4.9.3's table field for
   field.**  Version 4, header length 5, fragment offset and More Fragments
   zero, total length 20, protocol 103, header checksum computed
-  (`build_null_register()`, `src/pim_proto.c`, through
+  (`build_null_register()`, `src/pim_register.c`, through
   `pim_encode_null_register()` in `src/pim_encode.c`).  I1 was the one
   field that did not, and it is fixed.  What the receiver does with the
   table is F6.  *Check: sec. 4.9.3, `doc/rfc7761.txt:6253`.*
@@ -1778,7 +1778,7 @@ Checked, no action
   and type are IPv4 native, the group and source mask lengths are 32
   (`SINGLE_GRP_MSKLEN`, `SINGLE_SRC_MSKLEN`), the reserved byte carrying B and
   Z is zero, the S bit is set on every source entry ("Mandatory for PIMv2",
-  `add_jp_entry()` in `src/pim_proto.c`), and a (\*,G) entry carries WC and
+  `add_jp_entry()` in `src/pim_jp_proto.c`), and a (\*,G) entry carries WC and
   RPT together with the RP as its source address, which is sec. 4.9.5.1's
   definition of one.  The entries above are about reading these fields, not
   writing them.  *Check: sec. 4.9.1, `doc/rfc7761.txt:5978` for the S bit,
@@ -1787,7 +1787,7 @@ Checked, no action
   break.**  A group set carrying a (\*,G) Join is not split across messages,
   and where more (S,G,rpt) Prunes are pending than one message can hold, the
   numerically smallest are the ones sent (`jp_prune_keep_smallest()`, reached
-  from `add_jp_entry()`, `src/pim_proto.c`).  That was M9.
+  from `add_jp_entry()`, `src/pim_jp_proto.c`).  That was M9.
   *Check: sec. 4.9.5.2, `doc/rfc7761.txt:6703`.*
 - **A Hello with an option pimd does not know is still a Hello.**
   `parse_pim_hello()` (`src/pim_proto.c`) steps over an unknown option by

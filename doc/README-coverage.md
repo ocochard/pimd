@@ -118,7 +118,9 @@ The top of that table, and what it settles:
 
   - `src/pim_proto.c`: 642 lines, 77.7%, and still the largest block in the
     table.  This is the one worth reading the ranges of, being the file
-    every attacker-supplied PIM message is parsed in.  About a hundred of
+    every attacker-supplied PIM message was parsed in (it has since been
+    split by message family: `pim_register.c`, `pim_jp_proto.c`,
+    `pim_assert_proto.c` and `pim_bsr.c`).  About a hundred of
     those lines cannot be reached at all: they are the (\*,\*,RP) handling
     RFC 7761 removed, working on an entry `create_mrtentry()` never makes,
     and `doc/rfc7761-compliance.md` and `doc/TODO.org` say so with the
@@ -197,7 +199,7 @@ nobody drives or one large error path.
 Sorted by unreached lines is not sorted by what matters, and nothing in the
 table can be: a line's weight is what a wrong one would cost, which gcov
 does not know.  Read it in that order by hand -- the parsers first
-(`pim_proto.c`, `igmp_proto.c`, `trace.c`, `config.c`, which read what a
+(`pim_*.c`, `igmp_proto.c`, `trace.c`, `config.c`, which read what a
 neighbour or an operator supplies), then the kernel and socket error paths
 (`kern.c`, `routesock.c`, `netlink.c`), and last the output code, where
 `debug.c`'s 343 lines sit and where a wrong line misaligns a column.

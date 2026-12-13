@@ -14,7 +14,7 @@ Mini FAQ
   Some older routers checksummed the whole message instead, which RFC
   7761 sec. 4.9.3 says should be accepted as well, for exactly this
   reason.  pimd sends the first form and accepts either one, see the
-  checksum test in `receive_pim_register()`, `src/pim_proto.c`.
+  checksum test in `receive_pim_register()`, `src/pim_register.c`.
 
 * Q: Do I need to re-configure my Linux kernel to run pimd?
 

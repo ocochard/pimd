@@ -17,9 +17,10 @@
  *
  *
  * These are the parsers that matter: the seven receive_pim_*() of
- * src/pim_proto.c walk a buffer somebody else filled in, on a router that
+ * src/pim_proto.c and the files split out of it by message family walk a
+ * buffer somebody else filled in, on a router that
  * has to answer PIM from anyone who can reach it.  It is where the bug
- * fixed in src/pim_proto.c was -- receive_pim_assert() parsing 26 bytes out
+ * fixed in src/pim_assert_proto.c was -- receive_pim_assert() parsing 26 bytes out
  * of a message src/pim.c guarantees four of -- and where V1 of
  * doc/rfc7761-compliance.md was, an unbounded parse in
  * receive_pim_register_stop().  Two things already put wrong messages in
@@ -130,7 +131,7 @@
  * A PIM message longer than this is padding as far as the parsers are
  * concerned: the longest one that says anything is a Join/Prune or a
  * Bootstrap with every group set it can hold, and libFuzzer spends its time
- * in memcpy() rather than in pim_proto.c.
+ * in memcpy() rather than in the parsers.
  */
 #define FUZZ_MAX_SIZE	4096
 

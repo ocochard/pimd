@@ -133,7 +133,7 @@
 #               and it used to go to the kernel even for an address on one
 #               of its own subnets; a route to a connected subnet carries
 #               no gateway, so the answer came back with no RPF neighbour,
-#               and receive_pim_bootstrap() (src/pim_proto.c) drops a
+#               and receive_pim_bootstrap() (src/pim_bsr.c) drops a
 #               Bootstrap whose RPF neighbour is 0.0.0.0.  The router next
 #               to the BSR was then the one router in the domain that never
 #               learned the RP set, so it could not send the (*,G) Join its
@@ -200,7 +200,7 @@
 #               the second forwarder has to come from PIM: R5 wants the group
 #               for ED2 and its RPF neighbour is R3, so its Join names R3 as
 #               the upstream router, and receive_pim_join_prune()
-#               (src/pim_proto.c) only lets the router named in a Join add
+#               (src/pim_jp_proto.c) only lets the router named in a Join add
 #               the oif - the rest of the LAN uses it for suppression.
 #
 #               R3 and R4 then both forward onto br1, each sees the other's
@@ -248,7 +248,7 @@
 #
 #               pimd used to get it wrong, and the scenario carried this
 #               file's only live xfail() for it: send_pim_assert() and
-#               receive_pim_assert() (src/pim_proto.c) both took the RPT
+#               receive_pim_assert() (src/pim_assert_proto.c) both took the RPT
 #               bit straight from MRTF_RP on the entry they were
 #               forwarding off, and MRTF_RP is only ever set from an
 #               explicit (S,G,rpt) Join/Prune or when an entry's iif
@@ -692,7 +692,7 @@
 #
 #               Which address the filter matches is the subtle part and
 #               the reason for the prefixes chosen.  send_pim_register()
-#               (src/pim_proto.c) sources the Register from the VIF the
+#               (src/pim_register.c) sources the Register from the VIF the
 #               source is directly connected to, so R1 registers from
 #               10.0.1.1 on the sender's LAN, not from the 10.0.12.1 that
 #               the RP has in its own neighbour table.  Matching the
@@ -952,7 +952,7 @@
 # assert election in four -j 4 runs out of four while passing alone in
 # every slot, and it was right to: R3 never set SPTbit for the source,
 # so it asserted as an RPT forwarder, the two MRTF_SPT guards in
-# assert_machine() (src/pim_proto.c) had each router decline the other's
+# assert_machine() (src/pim_assert_proto.c) had each router decline the other's
 # Assert, and the LAN kept two forwarders for good.  The pool is simply
 # what left a router the Assert loser on its own RPF interface often
 # enough to get there; a sequential run never provoked it.  Fixed in
@@ -1622,7 +1622,7 @@ SL_DR_ADDR_DEFAULT=$SL_DR_ADDR
 # assert-recover: the DR's two addresses, and which is which matters.  The
 # renumbering has to move it *down*.
 #
-# age_asserts() (src/pim_proto.c) re-runs the comparison that ages a loser
+# age_asserts() (src/pim_assert_proto.c) re-runs the comparison that ages a loser
 # out once per pass, and a router that misreads its own winner state as
 # loser state is carrying its own old metric as the winner's: the two tie
 # on preference and on metric, and the address settles it.  Renumbered
@@ -2063,7 +2063,7 @@ CRAFT_PRIO=${CRAFT_PRIO:-200}
 CRAFT_FAR_SRC=${CRAFT_FAR_SRC:-10.0.3.10}
 
 # crafted step 2b, the two lengths a message is cut to.  $CRAFT_SHORT_JP is
-# below PIM_JOIN_PRUNE_MINLEN (src/pim_proto.c), which is 14 -- the header,
+# below PIM_JOIN_PRUNE_MINLEN (src/pimd.h), which is 14 -- the header,
 # the encoded upstream address and the four bytes after it -- and even, so
 # that pimsend and pimd sum the same bytes the same way.  $CRAFT_SHORT_HDR
 # is below the four byte PIM header itself, which is pim.c's test to make
@@ -2073,7 +2073,7 @@ CRAFT_SHORT_HDR=${CRAFT_SHORT_HDR:-2}
 
 # crafted step 4b: the group and mask length that make a group set a
 # (*,*,RP) one, 224.0.0.0/4 -- CLASSD_PREFIX and STAR_STAR_RP_MSKLEN in
-# src/pim_proto.c.  RFC 7761 removed the entry kind, so nothing here can
+# src/defs.h.  RFC 7761 removed the entry kind, so nothing here can
 # act on one; the step is about the parser walking it safely.
 CRAFT_PMBR_GROUP=${CRAFT_PMBR_GROUP:-224.0.0.0}
 CRAFT_PMBR_MSKLEN=${CRAFT_PMBR_MSKLEN:-4}
@@ -2267,7 +2267,7 @@ CRAFT_RP_WAIT=${CRAFT_RP_WAIT:-180}
 #
 # $REGF_DENY covers R1's address on the link to the RP and not the one it
 # registers from, and picking it that way is the point.  send_pim_register()
-# (src/pim_proto.c) sources the Register from the VIF the *source* is
+# (src/pim_register.c) sources the Register from the VIF the *source* is
 # directly connected to, so what the RP matches against its list is
 # $REGF_SENDER, on the sender's LAN, and not the 10.0.12.1 that the
 # neighbour table of every router on the path shows.  An operator who reads
@@ -2518,7 +2518,7 @@ set_scenario() {
 
 	# What crafted asserts on is what the Join/Prune parser refuses, and
 	# every one of those lines sits behind IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
-	# (src/pim_proto.c) -- as does the one that says a well-formed Join
+	# (src/pim_jp_proto.c) -- as does the one that says a well-formed Join
 	# was accepted, so without this the scenario's positive control fails
 	# beside its negative ones and says nothing about either.  The rest of
 	# the file does not ask for pim_jp, which is the noisiest subsystem
@@ -2865,7 +2865,7 @@ routes() {
 	shared-lan|shared-lan-spt|assert-recover|igmp-compat)
 		# R5 reaches the source and the RP through R3, which is what
 		# makes this scenario work: its Join names R3 as the upstream
-		# router, and receive_pim_join_prune() (src/pim_proto.c) only
+		# router, and receive_pim_join_prune() (src/pim_jp_proto.c) only
 		# lets the router named in the Join add the oif, everyone else
 		# on the LAN uses it for suppression.  R3 therefore forwards
 		# because of R5's Join and R4 because of ED3's IGMP report,
@@ -3497,7 +3497,7 @@ write_configs() {
 		# reason rp-lasthop cuts it, and here it decides an
 		# assertion rather than a measurement.  Once the RP accepts
 		# the Register it answers from the MRTF_WC arm of
-		# receive_pim_register() (src/pim_proto.c), which sends a
+		# receive_pim_register() (src/pim_register.c), which sends a
 		# Register-Stop only for an empty oif list -- and the list
 		# is not empty, the DR having joined the shared tree as it
 		# registered.  What does send one is the MRTF_SPT arm, so
@@ -3541,7 +3541,7 @@ write_configs() {
 		# kernel even for a destination on a subnet of its own.  A
 		# route to a connected subnet carries no gateway, so the
 		# answer came back with no RPF neighbour, and
-		# receive_pim_bootstrap() (src/pim_proto.c) drops a Bootstrap
+		# receive_pim_bootstrap() (src/pim_bsr.c) drops a Bootstrap
 		# whose RPF neighbour is 0.0.0.0.  The router next to the BSR
 		# was then the one router in the domain that never learned
 		# the RP set.
@@ -3639,7 +3639,7 @@ write_configs() {
 		#   group->rpaddr == my_cand_rp_address, so R3 encapsulates
 		#   its own receiver's traffic towards itself.
 		#
-		#   join_or_prune() (src/pim_proto.c) returns PIM_ACTION_PRUNE
+		#   join_or_prune() (src/pim_jp_proto.c) returns PIM_ACTION_PRUNE
 		#   instead of PIM_ACTION_NOTHING for an (S,G) with an empty
 		#   oif list at the RP, i.e. the RP prunes the source it just
 		#   joined.
@@ -3718,7 +3718,7 @@ write_configs() {
 		# the winner is decided by which router switched first rather
 		# than by the address.  Held on the shared tree both advertise
 		# the same preference and metric and compare_metrics()
-		# (src/pim_proto.c) falls through to the address, which does
+		# (src/pim_assert.c) falls through to the address, which does
 		# not change between runs.
 		#
 		# Both contenders also take the assert preference from the
@@ -4979,7 +4979,7 @@ check_assert_preference() {
 # would answer a plain grep.
 #
 # "restarted" and not the other half of Actions A5: assert_forget_winner()
-# (src/pim_proto.c) is reached by both "Current Winner's GenID Changes"
+# (src/pim_assert_proto.c) is reached by both "Current Winner's GenID Changes"
 # and "NLT Expires" and says which, and only the first of those is what
 # this step sets up.  Matching either would pass on a pimd that has no
 # GenID handling at all, since a neighbour deleted for any reason lands in
@@ -5677,7 +5677,7 @@ regf_send() {
 # be had.  The RP holds entries for the group whether it accepted the
 # Register or refused it, because the kernel decapsulates first -- and a
 # shared tree is waiting for the inner packets even with nobody listening,
-# send_pim_register() (src/pim_proto.c) firing the Join/Prune timer of the
+# send_pim_register() (src/pim_register.c) firing the Join/Prune timer of the
 # group entry as it registers, so the DR joins the tree it registers to.
 # Assertion 7 asserts that state rather than working around it: it is A3,
 # and a kernel that ever filtered before decapsulating should fail there and
@@ -5766,7 +5766,7 @@ check_register_filter() {
 
 	print "6. And the RP answers nothing"
 	# Withheld on purpose: answering a sender outside the list tells a
-	# forger it found the RP, see receive_pim_register() (src/pim_proto.c).
+	# forger it found the RP, see receive_pim_register() (src/pim_register.c).
 	if logged r1 "Received PIM_REGISTER_STOP"; then
 		fail "r1 got a Register-Stop, the RP answered a sender it had refused"
 	else
@@ -5852,7 +5852,7 @@ check_register_filter() {
 	fi
 	# The DR acting on it, which is what tells a Register-Stop that arrived
 	# from one that was merely logged, and the mirror of assertion 3:
-	# suppress_register() (src/pim_proto.c) prunes PIMREG_VIF, so the vif
+	# suppress_register() (src/pim_register.c) prunes PIMREG_VIF, so the vif
 	# that was in the oif list while the RP refused leaves it once the RP
 	# answers.  Asked while the stream still runs, and of the oif list and
 	# not of the Register-Suppression timer beside it: that timer is at
@@ -8009,7 +8009,7 @@ craft_step_2c() {
 	# RFC 7761 sec. 4.6.2 lets the (*,G) Assert machine have a message only
 	# where the (S,G) machine held no state and did not move, and an (S,G)
 	# machine that loses keeps its Loser state on an (S,G) entry of its own,
-	# which assert_machine() (src/pim_proto.c) creates for the purpose.
+	# which assert_machine() (src/pim_assert_proto.c) creates for the purpose.
 	# Where it cannot -- no unicast route to S, no RP for the group, an
 	# (S,G) refused by one of the limits -- it used to answer "not mine",
 	# and the (*,G) machine then recorded that one source's loss as the
@@ -8146,7 +8146,7 @@ craft_step_4b() {
 	# experience, along with the PMBR the entry kind existed for.  This
 	# tree still carries the receive side of it -- a group set whose group
 	# is 224.0.0.0 with a mask length of 4 is read as one, CLASSD_PREFIX
-	# and STAR_STAR_RP_MSKLEN in src/pim_proto.c -- and nothing can act on
+	# and STAR_STAR_RP_MSKLEN in src/defs.h -- and nothing can act on
 	# it: create_mrtentry() (src/mrt.c) returns NULL for flags that are
 	# neither MRTF_SG nor MRTF_WC, so rpentry->mrtlink, the entry all
 	# those branches work on, is never set and everything past
@@ -8420,7 +8420,7 @@ craft_step_7b() {
 	# RPF'(*,G) -- where the Joins of the whole group go -- to its winner.
 	# An Assert without the bit is about one source's shortest path tree and
 	# is the (S,G) machine's, AssertTrackingDesired(S,G,I)'s last clause.
-	# assert_machine() (src/pim_proto.c) gated the bit on its RPF-interface
+	# assert_machine() (src/pim_assert_proto.c) gated the bit on its RPF-interface
 	# branch for entries without MRTF_RP only, and the (*,G) entry carries
 	# it, so with no (S,G) entry to take the message first, an Assert for
 	# any source handed the whole group's upstream to its sender.  Step 5's
@@ -8676,7 +8676,7 @@ craft_step_7u() {
 	# an Assert on RPF_interface(S) while joined both sets SPTbit, Actions
 	# A6 of sec. 4.6.1, and moves RPF'(S,G) to the winner, away from
 	# RPF'(*,G) -- PruneDesired(S,G,rpt)'s two conditions at once.  The
-	# Assert path of receive_pim_assert() (src/pim_proto.c) set the bit
+	# Assert path of receive_pim_assert() (src/pim_assert_proto.c) set the bit
 	# and left the Prune to the next periodic Join(*,G), up to t_periodic
 	# later; the data path fires the Join Timer.  Map finding U13.  ED1
 	# joins (*,G) and (S,G) for 7f's source, and step 5's neighbour on
@@ -8881,7 +8881,7 @@ craft_step_7y() {
 	# which it does not subtract.  A neighbour on the link r1 takes S from
 	# can have r1 as its RPF'(S) -- a static route, or metrics that
 	# disagree -- and then only r1's Join upstream brings S onto that
-	# link.  receive_pim_join_prune() (src/pim_proto.c) dropped a Join(S,G)
+	# link.  receive_pim_join_prune() (src/pim_jp_proto.c) dropped a Join(S,G)
 	# arriving on RPF_interface(S) outright.  Map finding D7b.  ED1 joins
 	# (S,G) for 7f's source on the LAN, r1's Join(S,G) to r2 the control;
 	# step 5's neighbour on r1's link to r2 does the same there.
@@ -8989,7 +8989,7 @@ craft_step_7zb() {
 	print "7zb. A Prune(*,G) from the only neighbour leaves the interface NoInfo, not Pruned"
 	# Sec. 4.5.1 has a (*,G) Prune take the interface to NoInfo, at once
 	# where nobody is left to override it: the (*,G) downstream machine has
-	# no Pruned state.  receive_pim_join_prune() (src/pim_proto.c) set the
+	# no Pruned state.  receive_pim_join_prune() (src/pim_jp_proto.c) set the
 	# interface in the (*,G)'s pruned_oifs on that path, which the
 	# Prune-Pending path beside it never did, and the bit stayed until the
 	# next Join(*,G).  Map finding D7c: forwarding follows joined_oifs, so
@@ -9031,7 +9031,7 @@ craft_step_7zd() {
 	# SPTbit, and PruneDesired(S,G,rpt) -- SPTbit with RPF'(*,G) !=
 	# RPF'(S,G) -- goes true, which sec. 4.5.7, Figure 7, answers with a
 	# Prune(S,G,rpt) there and then.  ASSERT_ACT_FOLLOW in assert_machine()
-	# (src/pim_proto.c) returned before any Join Timer fire when the
+	# (src/pim_assert_proto.c) returned before any Join Timer fire when the
 	# winner was already the upstream, so the Prune waited for the next
 	# Join(*,G), up to t_periodic.  Map finding U13, of which 7u was the
 	# tripwire.  Step 5's neighbour wins the (*,G) Assert, r1's (*,G)
@@ -9269,7 +9269,7 @@ craft_step_7l() {
 	# MRTF_RP, and a Join(S,G) from another neighbour left it there when
 	# the source and the RP are reached through the same interface:
 	# change_interfaces() (src/route.c) clears the flag only on a change
-	# of interface, and join_or_prune() (src/pim_proto.c) can answer only
+	# of interface, and join_or_prune() (src/pim_jp_proto.c) can answer only
 	# Prune or nothing for an entry carrying it.  The router went on
 	# pruning the source off the shared tree and never joined it, and the
 	# neighbour that asked for it got nothing.  Map finding U1.  r1
@@ -9394,7 +9394,7 @@ craft_step_7n() {
 	# in one group set, and it is what a new upstream -- after an RPF
 	# change, or a reboot -- first hears of the group.  Sec. 4.5.3 takes
 	# the Prune from NoInfo to Prune-Pending.  receive_pim_join_prune()
-	# (src/pim_proto.c) reads the Prunes of a set before its Joins and
+	# (src/pim_jp_proto.c) reads the Prunes of a set before its Joins and
 	# dropped a Prune(S,G,rpt) for a group with neither an (S,G) nor a
 	# (*,G) yet, which the Join after it then made: the source was
 	# forwarded until the next period.  Map finding D2, and the reason
@@ -9426,7 +9426,7 @@ craft_step_7o() {
 	print "7o. A shorter Prune(S,G,rpt) holdtime does not cut a longer one"
 	# Sec. 4.5.3, in the Prune state and the two transient ones: the
 	# Expiry Timer "is restarted and is then set to the maximum of its
-	# current value and the HoldTime".  rpt_prune() (src/pim_proto.c) set
+	# current value and the HoldTime".  rpt_prune() (src/pim_jp_proto.c) set
 	# it to the HoldTime outright, so a neighbour's Prune with a shorter
 	# one cut another's longer prune short, and a finite one ended a prune
 	# held with 0xffff.  Map finding D3.  The control is the expiry itself:
@@ -10414,7 +10414,7 @@ craft_step_13e() {
 
 craft_step_13g() {
 	# 13e's rule from the other branch of receive_pim_register()
-	# (src/pim_proto.c): the RP holding a (*,G) whose receivers have all
+	# (src/pim_register.c): the RP holding a (*,G) whose receivers have all
 	# gone.  It answered the Register with a Register-Stop and kept nothing,
 	# where sec. 4.4.2 starts KeepaliveTimer(S,G) with the Register-Stop
 	# -- the no-(*,G) branch beside it does, since M52 -- so a receiver
@@ -14097,7 +14097,7 @@ check_gif_tunnel() {
 	# RFC 7761 sec. 4.5.1 to 4.5.3: "on point-to-point links it is
 	# RECOMMENDED that for backwards compatibility PIM Join/Prune messages
 	# with an upstream neighbor address field of all zeros also be
-	# accepted".  receive_pim_join_prune() (src/pim_proto.c) read 0.0.0.0
+	# accepted".  receive_pim_join_prune() (src/pim_jp_proto.c) read 0.0.0.0
 	# as a message for another router, found no neighbour by that address
 	# and dropped the whole message.  Map finding D7a.  pimsend from r3's
 	# end of the tunnel joins ED1's source at r1 twice: addressed to r1,
@@ -14552,7 +14552,7 @@ check_bsr_elect() {
 	# limit that refused the first message would pass those assertions
 	# without meaning any of it.
 	# R2 is the BSR by now, and only the elected BSR takes a Cand-RP-Adv
-	# at all (receive_pim_cand_rp_adv(), src/pim_proto.c) -- which is the
+	# at all (receive_pim_cand_rp_adv(), src/pim_bsr.c) -- which is the
 	# other half of what makes this state a stranger's to create: it is
 	# addressed to whoever won the election, and ED1 can see who that is
 	# as easily as any router can.
@@ -15216,7 +15216,7 @@ check_shared_lan() {
 	# In shared-lan-spt R5's switch gives R3 real (S,G) state while R4
 	# still has only ED3's (*,G) leaf, so R3 must win with the *lower*
 	# address.  pimd did not do that before 4cb79f1: send_pim_assert() and
-	# receive_pim_assert() (src/pim_proto.c) took the RPT bit straight
+	# receive_pim_assert() (src/pim_assert_proto.c) took the RPT bit straight
 	# from MRTF_RP on whichever entry they were forwarding off, and
 	# MRTF_RP is only ever set from an explicit
 	# (S,G,rpt) Join/Prune or when an entry's iif changes to point at the

@@ -29,7 +29,8 @@ libpimd_a_SOURCES = autorp.c autorp.h autorp_parse.c				\
 		    igmp.c igmp_parse.c igmp_proto.c igmpv2.h igmpv3.h		\
 		    inet.c ipc.c kern.c mrt.c mrt.h pathnames.h		\
 		    pim.c pim_assert.c pim_encode.c pim_jp.c pim_parse.c	\
-		    pidfile.c pim_proto.c pimd.h privsep.c privsep.h queue.h	\
+		    pidfile.c pim_assert_proto.c pim_bsr.c pim_jp_proto.c	\
+		    pim_proto.c pim_register.c pimd.h privsep.c privsep.h queue.h	\
 		    route.c rp.c tempfile.c text.c text.h timer.c trace.c trace.h	\
 		    vif.c vif.h
 

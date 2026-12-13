@@ -20,7 +20,7 @@
  * The three per-interface machines a router keeps for what its downstream
  * neighbors ask of it, sec. 4.5.1 to 4.5.3, as a state and an event in and
  * an action out.  The routing table, the timers and the sends stay in
- * src/pim_proto.c and src/route.c, which read the state off an entry and
+ * src/pim_jp_proto.c and src/route.c, which read the state off an entry and
  * write the action back.  It includes libc and pimd.h and nothing else of
  * the daemon's, so that test/cbmc/jp.c can prove it alone against the
  * tables of the RFC, and the bits an entry keeps each state in with it.
