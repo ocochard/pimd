@@ -75,27 +75,30 @@ test/fuzz_config -max_len=4096 -max_total_time=900 work/          # a hunt
 test/fuzz_config -merge=1 -max_len=4096 minimized/ work/          # the useful part of it
 ```
 
-Measured on this tree: fifteen minutes of one process reached 743 edges of
-`config.c`, and `-merge=1` reduced what it kept to 175 files of 88K. Keep
+Measured on this tree: fifteen minutes of one process reached 905 edges of
+`config.c`, and `-merge=1` reduced what it kept to 1710 files of 4.8M. Keep
 that outside the repository unless something in it is worth asserting.
-`fuzz_pim` runs at some ten thousand executions a second under
+`fuzz_pim` runs at some eight and a half thousand executions a second under
 `-fsanitize=address,undefined` and `fuzz_igmp` at seven and a half, the
 difference being what a membership report sets in motion (measured over
-60k runs each, poisoning included -- it costs nothing worth naming). Their committed seeds reach 3368
-and 3261 edges on their own (clang 19, 2026-10-14) -- libFuzzer prints that as the `INITED` line,
+60k runs each, poisoning included -- it costs nothing worth naming). Their committed seeds reach 3047
+and 2977 edges on their own (clang 21, 2026-12-13) -- libFuzzer prints that as the `INITED` line,
 and it is the positive control for a corpus and for the router behind it: a
 harness whose state is wrong, or a seed refused before it is parsed, shows up
-as a number well below that and as nothing else. Three minutes of mutation
-from them on one worker reach about 4850 and 4100.
+as a number well below that and as nothing else. The count depends on the
+compiler as much as on the tree: clang 19 put the same seeds at 3368 and
+3261 on 2026-10-14, and clang 21 puts that commit at 3023 and 2957, so
+compare a number only with one from the same clang. Three minutes of
+mutation from them on one worker reach about 4400 and 3800.
 Most of that is the protocol code; the rest is the `config.c` the per-input
 reset parses again and the routing table underneath.
 
-`fuzz_ipc` runs at some fifty thousand executions a second, a connected
+`fuzz_ipc` runs at some sixty thousand executions a second, a connected
 socket and a reply per input included, and its `INITED` number is not
 comparable with the two above: it builds the router once, in
 `LLVMFuzzerInitialize()`, and libFuzzer resets the counters before the first
-input, so the 702 edges its seeds reach are `ipc.c` and the `show_*()`
-behind it and nothing else. A minute of mutation from them reaches 776.
+input, so the 758 edges its seeds reach are `ipc.c` and the `show_*()`
+behind it and nothing else. A minute of mutation from them reaches 866.
 
 The PIM corpus
 --------------
@@ -140,7 +143,7 @@ Join(S,G), a Join(\*,G), a Prune(S,G,rpt), an Assert and a Register for it
 (and `report-v2-norp.bin` a membership).  Before the RP range was narrowed
 to 239.0.0.0/8 for it, every non-SSM group had an RP and that code met no
 generated message: the change and the five seeds took `fuzz_pim` from 3209
-edges to 3368. A message
+edges to 3368 under clang 19. A message
 about anything else is still a useful input -- it is just one the fuzzer has
 to work harder from.
 
@@ -325,10 +328,11 @@ exist here at all: the buffers are `calloc()`ed, so every byte past the packet
 is a defined zero and a parser reading past a short message reads zeroes MSan
 has nothing to say about.
 
-Numbers, on this tree and with nothing found: the four corpora replay clean,
-and fifteen minutes on four workers per harness found nothing either.  The
-`INITED` counts are lower than the ASan/UBSan ones above -- 245, 753, 774 and
-294 against 473, 2656, 2836 and 702 -- and that is UBSan rather than anything
+Numbers, on this tree and with nothing found (clang 21, 2026-12-13): the five
+corpora replay clean, and fifteen minutes on four workers per harness found
+nothing either.  The `INITED` counts of `fuzz_config`, `fuzz_pim`, `fuzz_igmp`,
+`fuzz_ipc` and `fuzz_autorp` are lower than the ASan/UBSan ones -- 300, 903,
+894, 434 and 642 against 544, 3047, 2977, 758 and 2289 -- and that is UBSan rather than anything
 missing: its checks are branches and branches are edges, so compare a
 sanitizer's numbers with its own.
 
@@ -405,14 +409,16 @@ LIB_FUZZING_ENGINE="-fsanitize=fuzzer" OUT=/tmp/out \
 ```
 
 The verdict is the `INITED` line, not the exit status. Built that way and
-replayed over the committed seeds with `-runs=0`, the four reach 473, 2648,
-2828 and 702 edges, which is the same tree the recipe at the top of this file
-builds (473, 2656, 2836, 702 -- the few edges between them are the hardening
-flags this build drops). A number well below that is a build that lost the
+replayed over the committed seeds with `-runs=0`, the five reach 544, 3059,
+2996, 738 and 2300 edges (clang 21, 2026-12-13), which is the same tree the
+recipe at the top of this file builds (544, 3047, 2977, 758, 2289 -- the few
+edges between them are the hardening flags this build drops). A number well below that is a build that lost the
 instrumentation on the daemon's objects and kept it on the harness, which
 runs at full speed and looks healthy; the same `INITED` line is what says so.
-An OSS-Fuzz `address` build alone prints about a third of those, UBSan's
-checks being branches and branches being edges, so compare like with like.
+An OSS-Fuzz `address` build alone prints a third of those for the three
+packet harnesses and about half for `fuzz_config` and `fuzz_ipc` (291, 902,
+889, 358 and 638), UBSan's checks being branches and branches being edges,
+so compare like with like.
 
 With Docker, the fleet's own path:
 
