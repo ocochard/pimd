@@ -696,7 +696,7 @@ static int show_neighbor(FILE *fp, struct uvif *uv, pim_nbr_entry_t *n)
 
 	struct ipc_field row[] = {
 		IPC_STR("Interface",      -16, uv->uv_name),
-		IPC_STR("Address",        -15, inet_fmt(n->address, s1, sizeof(s1))),
+		IPC_STR("Address",        -15, INET_FMT(n->address)),
 		IPC_OPT("Priority",	   10, n->dr_prio_present, n->dr_prio),
 		IPC_STR("Mode",		   -9, !(uv->uv_flags & VIFF_DR) &&
 					       uv->uv_pim_neighbor_dr == n ? "DR" : ""),
@@ -712,7 +712,7 @@ static int show_neighbor(FILE *fp, struct uvif *uv, pim_nbr_entry_t *n)
 		for (uint16_t i = 0; i < n->nsecaddrs; i++) {
 			struct ipc_field sec[] = {
 				IPC_STR("Interface",	  -16, uv->uv_name),
-				IPC_STR("Address",	  -15, inet_fmt(n->secaddrs[i], s1, sizeof(s1))),
+				IPC_STR("Address",	  -15, INET_FMT(n->secaddrs[i])),
 				IPC_NA ("Priority",	   10),
 				IPC_STR("Mode",		   -9, "secondary"),
 				IPC_NA ("Uptime/Expires", -28),
@@ -769,11 +769,11 @@ static void show_interface(FILE *fp, struct uvif *uv)
 	struct ipc_field row[] = {
 		IPC_STR("Interface",   -16, uv->uv_name),
 		IPC_STR("State",	-8, ifstate(uv)),
-		IPC_STR("Address",     -15, inet_fmt(uv->uv_lcl_addr, s1, sizeof(s1))),
+		IPC_STR("Address",     -15, INET_FMT(uv->uv_lcl_addr)),
 		IPC_NUM("Priority",     10, uv->uv_dr_prio),
 		IPC_NUM("Hello",	 5, pim_timer_hello_interval),
 		IPC_NUM("Nbr",		 3, nbr_count(uv)),
-		IPC_STR("DR Address",  -15, inet_fmt(dr_addr(uv), s2, sizeof(s2))),
+		IPC_STR("DR Address",  -15, INET_FMT(dr_addr(uv))),
 		IPC_OPT("DR Priority",  11, known, prio),
 		IPC_END
 	};
@@ -804,9 +804,9 @@ static int show_summary(FILE *fp)
 		struct ipc_field row[] = {
 			IPC_STR("Interface",  -16, uv->uv_name),
 			IPC_STR("State",       -8, ifstate(uv)),
-			IPC_STR("Address",    -15, inet_fmt(uv->uv_lcl_addr, s1, sizeof(s1))),
+			IPC_STR("Address",    -15, INET_FMT(uv->uv_lcl_addr)),
 			IPC_NUM("Nbrs",		4, nbr_count(uv)),
-			IPC_STR("DR Address", -15, inet_fmt(dr_addr(uv), s2, sizeof(s2))),
+			IPC_STR("DR Address", -15, INET_FMT(dr_addr(uv))),
 			IPC_NUM("IGMP",		4, igmp_version(uv)),
 			IPC_STR("Querier",    -15, igmp_querier(uv, querier, sizeof(querier))),
 			IPC_NUM("Groups",	6, group_count(uv)),
@@ -872,8 +872,8 @@ static int show_rp(FILE *fp)
 				snprintf(htstr, sizeof(htstr), "%d", ht);
 
 			struct ipc_field row[] = {
-				IPC_STR("Group Address", -16, netname(grp->group_addr, grp->group_mask)),
-				IPC_STR("RP Address",	 -15, inet_fmt(rp_grp->rp->rpentry->address, s1, sizeof(s1))),
+				IPC_STR("Group Address", -16, NETNAME(grp->group_addr, grp->group_mask)),
+				IPC_STR("RP Address",	 -15, INET_FMT(rp_grp->rp->rpentry->address)),
 				IPC_NUM("Prio",		   4, rp_grp->priority),
 				IPC_STR("Holdtime",	   8, htstr),
 				IPC_STR("Type",		  -7, type),
@@ -910,8 +910,8 @@ static int show_crp(FILE *fp)
 			snprintf(buf, sizeof(buf), "%d", entry->adv_holdtime);
 
 		struct ipc_field row[] = {
-			IPC_STR("Group Address", -16, netname(grp->group_addr, grp->group_mask)),
-			IPC_STR("RP Address",	 -15, inet_fmt(entry->address, s1, sizeof(s1))),
+			IPC_STR("Group Address", -16, NETNAME(grp->group_addr, grp->group_mask)),
+			IPC_STR("RP Address",	 -15, INET_FMT(entry->address)),
 			IPC_NUM("Prio",		   4, rp_grp->priority),
 			IPC_STR("Holdtime",	   8, buf),
 			IPC_STR("Expires",	  -8, PIM_HELLO_HOLDTIME_FOREVER == rp_grp_holdtime(rp_grp)
@@ -927,7 +927,7 @@ static int show_crp(FILE *fp)
 
 	if (!json)
 		putc('\n', fp);
-	ipc_kv_str(fp, "Current BSR address", inet_fmt(curr_bsr_address, s1, sizeof(s1)));
+	ipc_kv_str(fp, "Current BSR address", INET_FMT(curr_bsr_address));
 
 	return 0;
 }
@@ -1028,7 +1028,7 @@ static void dump_route(FILE *fp, mrtentry_t *r)
 	 * routing table's neighbor, or the Assert winner on the incoming
 	 * interface while there is one */
 	fprintf(fp, "Upstream     : %s\n",
-		r->upstream ? inet_fmt(r->upstream->address, s1, sizeof(s1)) : "-");
+		r->upstream ? INET_FMT(r->upstream->address) : "-");
 
 	fprintf(fp, "\nTIMERS       :  Entry    JP    RS  VIFS:");
 	for (vifi = 0; vifi < numvifs; vifi++)
@@ -1068,11 +1068,11 @@ static int show_pim_mrt(FILE *fp)
 
 			struct ipc_field row[] = {
 				IPC_STR("Source",     -15, "ANY"),
-				IPC_STR("Group",      -15, inet_fmt(g->group, s1, sizeof(s1))),
+				IPC_STR("Group",      -15, INET_FMT(g->group)),
 				IPC_STR("RP Address", -15, IN_PIM_SSM_RANGE(g->group)
 					? "SSM"
 					: (g->active_rp_grp
-					   ? inet_fmt(g->rpaddr, s2, sizeof(s2))
+					   ? INET_FMT(g->rpaddr)
 					   : "none")),
 				IPC_STR("Flags",       -5, route_flags(r, flags, sizeof(flags))),
 				IPC_END
@@ -1087,12 +1087,12 @@ static int show_pim_mrt(FILE *fp)
 				number_of_cache_mirrors++;
 
 			struct ipc_field row[] = {
-				IPC_STR("Source",     -15, inet_fmt(r->source->address, s1, sizeof(s1))),
-				IPC_STR("Group",      -15, inet_fmt(g->group, s2, sizeof(s2))),
+				IPC_STR("Source",     -15, INET_FMT(r->source->address)),
+				IPC_STR("Group",      -15, INET_FMT(g->group)),
 				IPC_STR("RP Address", -15, IN_PIM_SSM_RANGE(g->group)
 					? "SSM"
 					: (g->active_rp_grp
-					   ? inet_fmt(g->rpaddr, s3, sizeof(s3))
+					   ? INET_FMT(g->rpaddr)
 					   : "none")),
 				IPC_STR("Flags",       -5, route_flags(r, flags, sizeof(flags))),
 				IPC_END
@@ -1155,8 +1155,8 @@ static u_int dump_mfc(FILE *fp, mrtentry_t *r)
 		have = !k_get_sg_cnt(udp_socket, kc->source, kc->group, &cnt);
 
 		struct ipc_field row[] = {
-			IPC_STR("Source", -15, inet_fmt(kc->source, s1, sizeof(s1))),
-			IPC_STR("Group",  -15, inet_fmt(kc->group, s2, sizeof(s2))),
+			IPC_STR("Source", -15, INET_FMT(kc->source)),
+			IPC_STR("Group",  -15, INET_FMT(kc->group)),
 			IPC_STR("Iif",	  -15, r->incoming < numvifs ? uvifs[r->incoming].uv_name : "---"),
 			IPC_OPT("Packets", 10, have, cnt.pktcnt),
 			IPC_OPT("Bytes",   10, have, cnt.bytecnt),
@@ -1217,19 +1217,19 @@ static int show_status(FILE *fp)
 	MASK_TO_MASKLEN(curr_bsr_hash_mask, len);
 
 	ipc_section(fp, "Elected BSR");
-	ipc_kv_str(fp, "Address", inet_fmt(curr_bsr_address, s1, sizeof(s1)));
+	ipc_kv_str(fp, "Address", INET_FMT(curr_bsr_address));
 	ipc_kv_str(fp, "Expiry Time", !pim_bootstrap_timer ? NULL : timetostr(pim_bootstrap_timer, NULL, 0));
 	ipc_kv_opt(fp, "Priority", curr_bsr_priority, curr_bsr_priority);
 	ipc_kv_num(fp, "Hash Mask Length", len);
 
 	ipc_section(fp, "Candidate BSR");
 	ipc_kv_str(fp, "State", CANDIDACY(cand_bsr_flag, cand_bsr_configured));
-	ipc_kv_str(fp, "Address", inet_fmt(my_bsr_address, s1, sizeof(s1)));
+	ipc_kv_str(fp, "Address", INET_FMT(my_bsr_address));
 	ipc_kv_opt(fp, "Priority", my_bsr_priority, my_bsr_priority);
 
 	ipc_section(fp, "Candidate RP");
 	ipc_kv_str(fp, "State", CANDIDACY(cand_rp_flag, cand_rp_configured));
-	ipc_kv_str(fp, "Address", inet_fmt(my_cand_rp_address, s1, sizeof(s1)));
+	ipc_kv_str(fp, "Address", INET_FMT(my_cand_rp_address));
 	ipc_kv_num(fp, "Priority", my_cand_rp_priority);
 	ipc_kv_secs(fp, "Holdtime", my_cand_rp_holdtime);
 
@@ -1316,9 +1316,9 @@ static int show_igmp_groups(FILE *fp)
 			do {
 				struct ipc_field row[] = {
 					IPC_STR("Interface",	 -16, uv->uv_name),
-					IPC_STR("Group",	 -15, inet_fmt(group->al_addr, s1, sizeof(s1))),
-					IPC_STR("Source",	 -15, source ? inet_fmt(source->al_addr, s2, sizeof(s2)) : "ANY"),
-					IPC_STR("Last Reported", -15, inet_fmt(group->al_reporter, s3, sizeof(s3))),
+					IPC_STR("Group",	 -15, INET_FMT(group->al_addr)),
+					IPC_STR("Source",	 -15, source ? INET_FMT(source->al_addr) : "ANY"),
+					IPC_STR("Last Reported", -15, INET_FMT(group->al_reporter)),
 					IPC_NUM("Timeout",	   7, source ? source->al_timer : group->al_timer),
 					IPC_NUM("Version",	   7, group->al_pv),
 					IPC_END
@@ -1338,6 +1338,7 @@ static int show_igmp_groups(FILE *fp)
 
 static int show_igmp_iface(FILE *fp)
 {
+	char querier[MAX_INET_BUF_LEN];
 	struct uvif *uv;
 	vifi_t vifi;
 
@@ -1353,7 +1354,7 @@ static int show_igmp_iface(FILE *fp)
 		struct ipc_field row[] = {
 			IPC_STR("Interface", -16, uv->uv_name),
 			IPC_STR("State",      -8, ifstate(uv)),
-			IPC_STR("Querier",   -15, igmp_querier(uv, s1, sizeof(s1))),
+			IPC_STR("Querier",   -15, igmp_querier(uv, querier, sizeof(querier))),
 			IPC_OPT("Timeout",     7, uv->uv_querier,
 				uv->uv_querier ? igmp_querier_timeout - uv->uv_querier->al_timer : 0),
 			IPC_NUM("Version",     7, igmp_version(uv)),

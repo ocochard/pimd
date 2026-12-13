@@ -676,13 +676,13 @@ init_vif_list:
 	if (do_vifs) {
 	    if (entry && !entry->enabled) {
 		logit(LOG_DEBUG, 0, "phyint %s (%s) disabled, skipping VIF",
-		      ifa->ifa_name, inet_fmt(addr, s1, sizeof(s1)));
+		      ifa->ifa_name, INET_FMT(addr));
 		continue;
 	    }
 	} else {
 	    if (!entry || !entry->ifa) {
 		logit(LOG_DEBUG, 0, "phyint %s (%s) disabled, skipping VIF",
-		      ifa->ifa_name, inet_fmt(addr, s1, sizeof(s1)));
+		      ifa->ifa_name, INET_FMT(addr));
 		continue;
 	    }
 	}
@@ -711,7 +711,7 @@ init_vif_list:
 	if (!valid) {
 	    if (!is_set(IFF_LOOPBACK, flags))
 		logit(LOG_WARNING, 0, "Ignoring %s, has invalid address %s and/or netmask %s",
-		      ifa->ifa_name, inet_fmt(addr, s1, sizeof(s1)), inet_fmt(mask, s2, sizeof(s2)));
+		      ifa->ifa_name, INET_FMT(addr), INET_FMT(mask));
 	    continue;
 	}
 
@@ -732,10 +732,10 @@ init_vif_list:
 		added = install_altnet(v, subnet, mask);
 		if (added > 0)
 		    logit(LOG_INFO, 0, "VIF #%u: Adding %s (%s) as altnet %s",
-			  vifi, v->uv_name, inet_fmt(addr, s1, sizeof(s1)), netname(subnet, mask));
+			  vifi, v->uv_name, INET_FMT(addr), NETNAME(subnet, mask));
 		else if (!added)
 		    logit(LOG_DEBUG, 0, "Ignoring %s (%s on subnet %s), vif#%u already has it",
-			  v->uv_name, inet_fmt(addr, s1, sizeof(s1)), netname(subnet, mask), vifi);
+			  v->uv_name, INET_FMT(addr), NETNAME(subnet, mask), vifi);
 		break;
 	    }
 
@@ -823,11 +823,11 @@ init_vif_list:
 
 	if (v->uv_flags & VIFF_POINT_TO_POINT) {
 	    logit(LOG_INFO, 0, "VIF #%u: Installing %s (%s -> %s) rate %d",
-		  numvifs, v->uv_name, inet_fmt(addr, s1, sizeof(s1)), inet_fmt(v->uv_rmt_addr, s2, sizeof(s2)),
+		  numvifs, v->uv_name, INET_FMT(addr), INET_FMT(v->uv_rmt_addr),
 		  v->uv_rate_limit);
 	} else {
 	    logit(LOG_INFO, 0, "VIF #%u: Installing %s (%s on subnet %s) rate %d",
-		  numvifs, v->uv_name, inet_fmt(addr, s1, sizeof(s1)), netname(subnet, mask),
+		  numvifs, v->uv_name, INET_FMT(addr), NETNAME(subnet, mask),
 		  v->uv_rate_limit);
 	}
 
@@ -1063,7 +1063,7 @@ static int add_crp_acl(struct crp_acl **list, const char *what, uint32_t addr, u
     acl = calloc(1, sizeof(*acl));
     if (!acl) {
 	logit(LOG_WARNING, 0, "Out of memory when adding %s %s/%u", what,
-	      inet_fmt(addr, s1, sizeof(s1)), masklen);
+	      INET_FMT(addr), masklen);
 	return FALSE;
     }
 
@@ -1075,7 +1075,7 @@ static int add_crp_acl(struct crp_acl **list, const char *what, uint32_t addr, u
     *list = acl;
 
     logit(LOG_INFO, 0, "Candidate-RP Advertisements: %s %s/%u", what,
-	  inet_fmt(acl->addr, s1, sizeof(s1)), masklen);
+	  INET_FMT(acl->addr), masklen);
 
     return TRUE;
 }
@@ -1101,7 +1101,7 @@ int cand_rp_accepted_from(uint32_t addr)
     if (!crp_from_said) {
 	logit(LOG_WARNING, 0, "Refusing Candidate-RP Advertisement from %s"
 	      " (crp-accept-from in %s says who may send one)",
-	      inet_fmt(addr, s1, sizeof(s1)), config_file);
+	      INET_FMT(addr), config_file);
 	crp_from_said = TRUE;
     }
 
@@ -1129,8 +1129,8 @@ int cand_rp_group_accepted(uint32_t src, uint32_t group, uint32_t masklen)
     if (!crp_group_said) {
 	logit(LOG_WARNING, 0, "Refusing group range %s/%u from %s"
 	      " (crp-accept-group in %s says which are taken)",
-	      inet_fmt(group, s1, sizeof(s1)), masklen,
-	      inet_fmt(src, s2, sizeof(s2)), config_file);
+	      INET_FMT(group), masklen,
+	      INET_FMT(src), config_file);
 	crp_group_said = TRUE;
     }
 
@@ -1232,7 +1232,7 @@ static int add_cand_rp_prefix(uint32_t group, uint32_t masklen, int priority, in
     pfx = calloc(1, sizeof(*pfx));
     if (!pfx) {
 	logit(LOG_WARNING, 0, "Out of memory when adding Cand-RP group prefix %s/%u",
-	      inet_fmt(group, s1, sizeof(s1)), masklen);
+	      INET_FMT(group), masklen);
 	return FALSE;
     }
 
@@ -1325,7 +1325,7 @@ static int add_ssm_range(uint32_t group, uint32_t masklen)
     range = calloc(1, sizeof(*range));
     if (!range) {
 	logit(LOG_WARNING, 0, "Out of memory when adding SSM range %s/%u",
-	      inet_fmt(group, s1, sizeof(s1)), masklen);
+	      INET_FMT(group), masklen);
 	return FALSE;
     }
 
@@ -1337,7 +1337,7 @@ static int add_ssm_range(uint32_t group, uint32_t masklen)
     ssm_list = range;
 
     logit(LOG_INFO, 0, "SSM group range %s/%u",
-	  inet_fmt(range->group, s1, sizeof(s1)), masklen);
+	  INET_FMT(range->group), masklen);
 
     return TRUE;
 }
@@ -1399,7 +1399,7 @@ void dump_cand_rp_prefixes(FILE *fp)
 	    char buf[32];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
-		     inet_fmt(pfx->group, s1, sizeof(s1)), pfx->masklen);
+		     INET_FMT(pfx->group), pfx->masklen);
 
 	    struct ipc_field row[] = {
 		IPC_STR("Range",     -18, buf),
@@ -1416,7 +1416,7 @@ void dump_cand_rp_prefixes(FILE *fp)
 
     fprintf(fp, "Cand-RP group ranges :");
     for (pfx = cand_rp_prefix_list; pfx; pfx = pfx->next)
-	fprintf(fp, " %s/%u (%u)", inet_fmt(pfx->group, s1, sizeof(s1)),
+	fprintf(fp, " %s/%u (%u)", INET_FMT(pfx->group),
 		pfx->masklen, pfx->priority);
     fprintf(fp, "\n");
 }
@@ -1433,7 +1433,7 @@ void dump_ssm_ranges(FILE *fp)
 	    char buf[32];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
-		     inet_fmt(range->group, s1, sizeof(s1)), range->masklen);
+		     INET_FMT(range->group), range->masklen);
 
 	    struct ipc_field row[] = {
 		IPC_STR("Range", -18, buf),
@@ -1449,7 +1449,7 @@ void dump_ssm_ranges(FILE *fp)
 
     fprintf(fp, "SSM group ranges     :");
     for (range = ssm_list; range; range = range->next)
-	fprintf(fp, " %s/%u", inet_fmt(range->group, s1, sizeof(s1)), range->masklen);
+	fprintf(fp, " %s/%u", INET_FMT(range->group), range->masklen);
     fprintf(fp, "\n");
 }
 
@@ -1490,7 +1490,7 @@ static int add_reg_acl(uint32_t addr, uint32_t masklen)
     acl = calloc(1, sizeof(*acl));
     if (!acl) {
 	logit(LOG_WARNING, 0, "Out of memory when adding register-accept-from %s/%u",
-	      inet_fmt(addr, s1, sizeof(s1)), masklen);
+	      INET_FMT(addr), masklen);
 	return FALSE;
     }
 
@@ -1502,7 +1502,7 @@ static int add_reg_acl(uint32_t addr, uint32_t masklen)
     reg_acl_list = acl;
 
     logit(LOG_INFO, 0, "Accepting Register messages from %s/%u",
-	  inet_fmt(acl->addr, s1, sizeof(s1)), masklen);
+	  INET_FMT(acl->addr), masklen);
 
     return TRUE;
 }
@@ -1556,7 +1556,7 @@ void dump_crp_acl(FILE *fp)
 		char buf[32];
 
 		snprintf(buf, sizeof(buf), "%s/%u",
-			 inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+			 INET_FMT(acl->addr), acl->masklen);
 
 		struct ipc_field row[] = {
 		    IPC_STR("Prefix", -18, buf),
@@ -1574,7 +1574,7 @@ void dump_crp_acl(FILE *fp)
 		char buf[32];
 
 		snprintf(buf, sizeof(buf), "%s/%u",
-			 inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+			 INET_FMT(acl->addr), acl->masklen);
 
 		struct ipc_field row[] = {
 		    IPC_STR("Range", -18, buf),
@@ -1592,14 +1592,14 @@ void dump_crp_acl(FILE *fp)
     if (crp_from_list) {
 	fprintf(fp, "Cand-RP accept list  :");
 	for (acl = crp_from_list; acl; acl = acl->next)
-	    fprintf(fp, " %s/%u", inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+	    fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
 	fprintf(fp, "\n");
     }
 
     if (crp_group_list) {
 	fprintf(fp, "Cand-RP group list   :");
 	for (acl = crp_group_list; acl; acl = acl->next)
-	    fprintf(fp, " %s/%u", inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+	    fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
 	fprintf(fp, "\n");
     }
 }
@@ -1617,7 +1617,7 @@ void dump_reg_acl(FILE *fp)
 	    char buf[32];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
-		     inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+		     INET_FMT(acl->addr), acl->masklen);
 
 	    struct ipc_field row[] = {
 		IPC_STR("Prefix", -18, buf),
@@ -1636,7 +1636,7 @@ void dump_reg_acl(FILE *fp)
 
     fprintf(fp, "Register accept list :");
     for (acl = reg_acl_list; acl; acl = acl->next)
-	fprintf(fp, " %s/%u", inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+	fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
     fprintf(fp, "\n");
 }
 
@@ -1670,8 +1670,8 @@ static int add_anycast_rp(uint32_t anycast, uint32_t member)
 	    continue;
 
 	if (arp->member == member) {
-	    WARN("anycast-rp %s %s given twice, ignoring", inet_fmt(anycast, s1, sizeof(s1)),
-		 inet_fmt(member, s2, sizeof(s2)));
+	    WARN("anycast-rp %s %s given twice, ignoring", INET_FMT(anycast),
+		 INET_FMT(member));
 	    return FALSE;
 	}
 	members++;
@@ -1683,7 +1683,7 @@ static int add_anycast_rp(uint32_t anycast, uint32_t member)
     }
 
     if (members >= ANYCAST_RP_MAX_MEMBERS) {
-	WARN("Too many members for anycast-rp %s, at most %d", inet_fmt(anycast, s1, sizeof(s1)),
+	WARN("Too many members for anycast-rp %s, at most %d", INET_FMT(anycast),
 	     ANYCAST_RP_MAX_MEMBERS);
 	return FALSE;
     }
@@ -1691,7 +1691,7 @@ static int add_anycast_rp(uint32_t anycast, uint32_t member)
     arp = calloc(1, sizeof(*arp));
     if (!arp) {
 	logit(LOG_WARNING, 0, "Out of memory when adding anycast-rp %s %s",
-	      inet_fmt(anycast, s1, sizeof(s1)), inet_fmt(member, s2, sizeof(s2)));
+	      INET_FMT(anycast), INET_FMT(member));
 	return FALSE;
     }
 
@@ -1701,7 +1701,7 @@ static int add_anycast_rp(uint32_t anycast, uint32_t member)
     *tail = arp;
 
     logit(LOG_INFO, 0, "Anycast-RP %s: member %s",
-	  inet_fmt(anycast, s1, sizeof(s1)), inet_fmt(member, s2, sizeof(s2)));
+	  INET_FMT(anycast), INET_FMT(member));
 
     return TRUE;
 }
@@ -1747,7 +1747,7 @@ static void check_anycast_rp(void)
 		if (!register_accepted_from(m->member))
 		    logit(LOG_WARNING, 0, "%s:%u - anycast-rp member %s is outside "
 			  "register-accept-from", config_file, m->lineno,
-			  inet_fmt(m->member, s1, sizeof(s1)));
+			  INET_FMT(m->member));
 		continue;
 	    }
 
@@ -1756,19 +1756,19 @@ static void check_anycast_rp(void)
 	    else
 		logit(LOG_WARNING, 0, "%s:%u - anycast-rp %s: %s and %s are both local, "
 		      "a router is one member", config_file, m->lineno,
-		      inet_fmt(arp->anycast, s1, sizeof(s1)), inet_fmt(local, s2, sizeof(s2)),
-		      inet_fmt(m->member, s3, sizeof(s3)));
+		      INET_FMT(arp->anycast), INET_FMT(local),
+		      INET_FMT(m->member));
 	}
 
 	if (nlocal == 0)
 	    logit(LOG_WARNING, 0, "%s:%u - anycast-rp %s: no member is local, "
 		  "no Register will be copied", config_file, arp->lineno,
-		  inet_fmt(arp->anycast, s1, sizeof(s1)));
+		  INET_FMT(arp->anycast));
 
 	if (local_address(arp->anycast) == NO_VIF)
 	    logit(LOG_WARNING, 0, "%s:%u - anycast-rp %s is not local, "
 		  "this router cannot be the RP for it", config_file, arp->lineno,
-		  inet_fmt(arp->anycast, s1, sizeof(s1)));
+		  INET_FMT(arp->anycast));
 
 	/* RFC 3446 sec. 3.1: the anycast address is not unique, so it must
 	 * not name the router.  A Cand-RP advertising it is what a member
@@ -1777,7 +1777,7 @@ static void check_anycast_rp(void)
 	if (cand_bsr_flag && my_bsr_address == arp->anycast)
 	    logit(LOG_WARNING, 0, "%s:%u - bsr-candidate %s is an anycast-rp address, "
 		  "use a unique one", config_file,
-		  arp->lineno, inet_fmt(arp->anycast, s1, sizeof(s1)));
+		  arp->lineno, INET_FMT(arp->anycast));
     }
 }
 
@@ -1922,8 +1922,8 @@ void dump_anycast_rp(FILE *fp)
 	ipc_table(fp, "Anycast-RP sets", "anycast_rp");
 	for (arp = anycast_rp_list; arp; arp = arp->next) {
 	    struct ipc_field row[] = {
-		IPC_STR("Anycast Address", -15, inet_fmt(arp->anycast, s1, sizeof(s1))),
-		IPC_STR("Member",	   -15, inet_fmt(arp->member, s2, sizeof(s2))),
+		IPC_STR("Anycast Address", -15, INET_FMT(arp->anycast)),
+		IPC_STR("Member",	   -15, INET_FMT(arp->member)),
 		IPC_STR("This Router",	   -11, local_address(arp->member) != NO_VIF ? "yes" : "no"),
 		IPC_NUM("Copies",	      6, arp->copies),
 		IPC_END
@@ -1940,15 +1940,15 @@ void dump_anycast_rp(FILE *fp)
 	if (!anycast_rp_first(arp))
 	    continue;
 
-	fprintf(fp, "Anycast-RP set       : %s, members", inet_fmt(arp->anycast, s1, sizeof(s1)));
+	fprintf(fp, "Anycast-RP set       : %s, members", INET_FMT(arp->anycast));
 	for (m = arp; m; m = m->next) {
 	    if (m->anycast != arp->anycast)
 		continue;
 
 	    if (local_address(m->member) != NO_VIF)
-		fprintf(fp, " %s (this router)", inet_fmt(m->member, s1, sizeof(s1)));
+		fprintf(fp, " %s (this router)", INET_FMT(m->member));
 	    else
-		fprintf(fp, " %s (%u copies)", inet_fmt(m->member, s1, sizeof(s1)), m->copies);
+		fprintf(fp, " %s (%u copies)", INET_FMT(m->member), m->copies);
 	}
 	fprintf(fp, "\n");
     }
@@ -2040,7 +2040,7 @@ static int parse_phyint(char *s)
 
 	    if (EQUAL(w, "altnet")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing ALTNET for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing ALTNET for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
@@ -2067,12 +2067,12 @@ static int parse_phyint(char *s)
 		t = s;
 		if (EQUAL((w = next_word(&s)), "masklen")) {
 		    if (EQUAL((w = next_word(&s)), "")) {
-			WARN("Missing ALTNET masklen for phyint %s", inet_fmt(local, s1, sizeof (s1)));
+			WARN("Missing ALTNET masklen for phyint %s", INET_FMT(local));
 			continue;
 		    }
 
 		    if (sscanf(w, "%u", &altnet_masklen) != 1) {
-			WARN("Invalid altnet masklen '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+			WARN("Invalid altnet masklen '%s' for phyint %s", w, INET_FMT(local));
 			continue;
 		    }
 		} else {
@@ -2088,7 +2088,7 @@ static int parse_phyint(char *s)
 		 */
 		if (altnet_masklen > 32) {
 		    WARN("Too large (%u) altnet masklen for phyint %s", altnet_masklen,
-			 inet_fmt(local, s1, sizeof(s1)));
+			 INET_FMT(local));
 		    continue;
 		}
 
@@ -2099,22 +2099,22 @@ static int parse_phyint(char *s)
 		}
 
 		if (altnet_addr & ~altnet_mask)
-		    WARN("Extra subnet %s/%d has host bits set", inet_fmt(altnet_addr, s1, sizeof(s1)), altnet_masklen);
+		    WARN("Extra subnet %s/%d has host bits set", INET_FMT(altnet_addr), altnet_masklen);
 
 		added = install_altnet(v, altnet_addr & altnet_mask, altnet_mask);
 		if (added < 0)
 		    return FALSE;
 
-		/* netname(), not the masklen off the line: it is zero whenever
+		/* NETNAME(), not the masklen off the line: it is zero whenever
 		 * the interface netmask was the one used */
-		logit(LOG_DEBUG, 0, "ALTNET: %s%s", netname(altnet_addr & altnet_mask, altnet_mask),
+		logit(LOG_DEBUG, 0, "ALTNET: %s%s", NETNAME(altnet_addr & altnet_mask, altnet_mask),
 		      added ? "" : ", already known");
 	    } /* altnet */
 
 	    /* scoped mcast groups/masklen */
 	    if (EQUAL(w, "scoped")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing SCOPED for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing SCOPED for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
@@ -2135,11 +2135,11 @@ static int parse_phyint(char *s)
 		t = s;
 		if (EQUAL((w = next_word(&s)), "masklen")) {
 		    if (EQUAL((w = next_word(&s)), "")) {
-			WARN("Missing SCOPED masklen for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+			WARN("Missing SCOPED masklen for phyint %s", INET_FMT(local));
 			continue;
 		    }
 		    if (sscanf(w, "%u", &scoped_masklen) != 1) {
-			WARN("Invalid scoped masklen '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+			WARN("Invalid scoped masklen '%s' for phyint %s", w, INET_FMT(local));
 			continue;
 		    }
 		} else {
@@ -2149,14 +2149,14 @@ static int parse_phyint(char *s)
 
 		/* Invalid config. VAL_TO_MASK() also requires len > 0 or shift op will fail. */
 		if (!scoped_masklen) {
-		    WARN("Too small (0) scoped masklen for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Too small (0) scoped masklen for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
 		/* And no more than 32, or it shifts by more than the type is wide. */
 		if (scoped_masklen > 32) {
 		    WARN("Too large (%u) scoped masklen for phyint %s", scoped_masklen,
-			 inet_fmt(local, s1, sizeof(s1)));
+			 INET_FMT(local));
 		    continue;
 		}
 
@@ -2167,11 +2167,11 @@ static int parse_phyint(char *s)
 		VAL_TO_MASK(v_acl->acl_mask, scoped_masklen);
 		v_acl->acl_addr = scoped_addr & v_acl->acl_mask;
 		if (scoped_addr & ~v_acl->acl_mask)
-		    WARN("Boundary spec %s/%d has host bits set", inet_fmt(scoped_addr, s1, sizeof(s1)), scoped_masklen);
+		    WARN("Boundary spec %s/%d has host bits set", INET_FMT(scoped_addr), scoped_masklen);
 
 		v_acl->acl_next = v->uv_acl;
 		v->uv_acl = v_acl;
-		logit(LOG_DEBUG, 0, "SCOPED %s/%x", inet_fmt(v_acl->acl_addr, s1, sizeof(s1)), v_acl->acl_mask);
+		logit(LOG_DEBUG, 0, "SCOPED %s/%x", INET_FMT(v_acl->acl_addr), v_acl->acl_mask);
 	    } /* scoped */
 
 	    /*
@@ -2192,7 +2192,7 @@ static int parse_phyint(char *s)
 
 		if (EQUAL((w = next_word(&s)), "")) {
 		    WARN("Missing igmp-accept-groups group for phyint %s",
-			 inet_fmt(local, s1, sizeof(s1)));
+			 INET_FMT(local));
 		    continue;
 		}
 
@@ -2208,7 +2208,7 @@ static int parse_phyint(char *s)
 		if (EQUAL((w = next_word(&s)), "masklen")) {
 		    if (EQUAL((w = next_word(&s)), "") || sscanf(w, "%u", &grp_masklen) != 1) {
 			WARN("Invalid igmp-accept-groups masklen for phyint %s",
-			     inet_fmt(local, s1, sizeof(s1)));
+			     INET_FMT(local));
 			continue;
 		    }
 		} else {
@@ -2220,7 +2220,7 @@ static int parse_phyint(char *s)
 		 */
 		if (grp_masklen < 1 || grp_masklen > 32) {
 		    WARN("Invalid (%u) igmp-accept-groups masklen for phyint %s",
-			 grp_masklen, inet_fmt(local, s1, sizeof(s1)));
+			 grp_masklen, INET_FMT(local));
 		    continue;
 		}
 
@@ -2236,7 +2236,7 @@ static int parse_phyint(char *s)
 		v->uv_grp_acl = v_acl;
 
 		logit(LOG_INFO, 0, "Accepting IGMP memberships on %s for %s/%u", v->uv_name,
-		      inet_fmt(v_acl->acl_addr, s1, sizeof(s1)), grp_masklen);
+		      INET_FMT(v_acl->acl_addr), grp_masklen);
 		continue;
 	    } /* igmp-accept-groups */
 
@@ -2259,7 +2259,7 @@ static int parse_phyint(char *s)
 		uint32_t acl_masklen = 0;
 
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing accept-nbr-from prefix for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing accept-nbr-from prefix for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
@@ -2274,7 +2274,7 @@ static int parse_phyint(char *s)
 		t = s;
 		if (EQUAL((w = next_word(&s)), "masklen")) {
 		    if (EQUAL((w = next_word(&s)), "") || sscanf(w, "%u", &acl_masklen) != 1) {
-			WARN("Invalid accept-nbr-from masklen for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+			WARN("Invalid accept-nbr-from masklen for phyint %s", INET_FMT(local));
 			continue;
 		    }
 		} else {
@@ -2289,7 +2289,7 @@ static int parse_phyint(char *s)
 		 */
 		if (acl_masklen > 32) {
 		    WARN("Too large (%u) accept-nbr-from masklen for phyint %s",
-			 acl_masklen, inet_fmt(local, s1, sizeof(s1)));
+			 acl_masklen, INET_FMT(local));
 		    continue;
 		}
 
@@ -2305,18 +2305,18 @@ static int parse_phyint(char *s)
 		v->uv_nbr_acl = pa;
 
 		logit(LOG_INFO, 0, "Accepting PIM on %s from %s/%u", v->uv_name,
-		      inet_fmt(pa->pa_subnet, s1, sizeof(s1)), acl_masklen);
+		      INET_FMT(pa->pa_subnet), acl_masklen);
 		continue;
 	    } /* accept-nbr-from */
 
 	    if (EQUAL(w, "ttl-threshold") || EQUAL(w, "threshold")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing threshold for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing threshold for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
 		if (sscanf(w, "%u%c", &n, &c) != 1 || n < 1 || n > 255 ) {
-		    WARN("Invalid threshold '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Invalid threshold '%s' for phyint %s", w, INET_FMT(local));
 		    continue;
 		}
 
@@ -2326,17 +2326,17 @@ static int parse_phyint(char *s)
 
 	    if (EQUAL(w, "distance") || EQUAL(w, "preference")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing distance value for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing distance value for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
 		if (sscanf(w, "%u%c", &n, &c) != 1 || n < 1 || n > 255 ) {
-		    WARN("Invalid distance value '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Invalid distance value '%s' for phyint %s", w, INET_FMT(local));
 		    continue;
 		}
 
 		IF_DEBUG(DEBUG_PIM_ASSERT)
-		    logit(LOG_DEBUG, 0, "Config setting default local preference on %s to %d", inet_fmt(local, s1, sizeof(s1)), n);
+		    logit(LOG_DEBUG, 0, "Config setting default local preference on %s to %d", INET_FMT(local), n);
 
 		v->uv_local_pref = n;
 		continue;
@@ -2344,17 +2344,17 @@ static int parse_phyint(char *s)
 
 	    if (EQUAL(w, "metric")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing metric value for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing metric value for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
 		if (sscanf(w, "%u%c", &n, &c) != 1 || n < 1 || n > 1024 ) {
-		    WARN("Invalid metric value '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Invalid metric value '%s' for phyint %s", w, INET_FMT(local));
 		    continue;
 		}
 
 		IF_DEBUG(DEBUG_PIM_ASSERT)
-		    logit(LOG_DEBUG, 0, "Setting default local metric on %s to %d", inet_fmt(local, s1, sizeof(s1)), n);
+		    logit(LOG_DEBUG, 0, "Setting default local metric on %s to %d", INET_FMT(local), n);
 
 		v->uv_local_metric = n;
 		continue;
@@ -2362,17 +2362,17 @@ static int parse_phyint(char *s)
 
 	    if (EQUAL(w, "dr-priority")) {
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing dr-priority value for phyint %s", inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Missing dr-priority value for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
 		if (sscanf(w, "%u%c", &n, &c) != 1 || n < 1 || n > 4294967294u) {
-		    WARN("Invalid dr-priority value '%s' for phyint %s", w, inet_fmt(local, s1, sizeof(s1)));
+		    WARN("Invalid dr-priority value '%s' for phyint %s", w, INET_FMT(local));
 		    continue;
 		}
 
 		IF_DEBUG(DEBUG_PIM_HELLO)
-		    logit(LOG_DEBUG, 0, "Setting dr-priority on %s to %d", inet_fmt(local, s1, sizeof(s1)), n);
+		    logit(LOG_DEBUG, 0, "Setting dr-priority on %s to %d", INET_FMT(local), n);
 
 		v->uv_dr_prio = n;
 		continue;
@@ -2382,7 +2382,7 @@ static int parse_phyint(char *s)
 	break;
     }
     if (vifi == numvifs) {
-	WARN("phyint %s is not a valid interface", inet_fmt(local, s1, sizeof(s1)));
+	WARN("phyint %s is not a valid interface", INET_FMT(local));
 	return FALSE;
     }
 
@@ -2469,7 +2469,7 @@ static int parse_rp_candidate(char *s)
 
     if (cand_rp_flag)
 	logit(LOG_INFO, 0, "Local Cand-RP address %s, priority %u, interval %u sec",
-	      inet_fmt(local, s1, sizeof(s1)), priority, time);
+	      INET_FMT(local), priority, time);
     else
 	logit(LOG_NOTICE, 0, "Cand-RP address '%s' has none of this router's"
 	      " addresses yet, waiting for it", cand_rp_spec.spec);
@@ -2512,7 +2512,7 @@ static int parse_group_prefix(char *s)
 
     group_addr = inet_parse(w, 4);
     if (!IN_MULTICAST(ntohl(group_addr))) {
-	WARN("Group address '%s' is not a valid multicast address", inet_fmt(group_addr, s1, sizeof(s1)));
+	WARN("Group address '%s' is not a valid multicast address", INET_FMT(group_addr));
 	return FALSE;
     }
 
@@ -2553,10 +2553,10 @@ static int parse_group_prefix(char *s)
 
     if (given)
 	logit(LOG_INFO, 0, "Adding Cand-RP group prefix %s/%d, priority %u",
-	      inet_fmt(group_addr, s1, sizeof(s1)), masklen, priority);
+	      INET_FMT(group_addr), masklen, priority);
     else
 	logit(LOG_INFO, 0, "Adding Cand-RP group prefix %s/%d",
-	      inet_fmt(group_addr, s1, sizeof(s1)), masklen);
+	      INET_FMT(group_addr), masklen);
 
     return TRUE;
 }
@@ -2602,7 +2602,7 @@ static int parse_ssm_range(char *s)
 
     group = inet_parse(w, 4);
     if (!IN_MULTICAST(ntohl(group))) {
-	WARN("Group address '%s' is not a valid multicast address", inet_fmt(group, s1, sizeof(s1)));
+	WARN("Group address '%s' is not a valid multicast address", INET_FMT(group));
 	return FALSE;
     }
 
@@ -2623,7 +2623,7 @@ static int parse_ssm_range(char *s)
     VAL_TO_MASK(mask, masklen < 24 ? masklen : 24);
     if ((group & mask) == (htonl(INADDR_UNSPEC_GROUP) & mask)) {
 	WARN("SSM range %s/%u overlaps the link-local groups 224.0.0.0/24",
-	     inet_fmt(group, s1, sizeof(s1)), masklen);
+	     INET_FMT(group), masklen);
 	return FALSE;
     }
 
@@ -2726,7 +2726,7 @@ static int parse_anycast_rp(char *s)
 
     w = next_word(&s);
     if (EQUAL(w, "")) {
-	WARN("Missing member address for anycast-rp %s", inet_fmt(anycast, s1, sizeof(s1)));
+	WARN("Missing member address for anycast-rp %s", INET_FMT(anycast));
 	return FALSE;
     }
 
@@ -2740,7 +2740,7 @@ static int parse_anycast_rp(char *s)
      * must be different from the anycast address. */
     if (member == anycast) {
 	WARN("anycast-rp member %s is the anycast address, a member needs a unique one",
-	     inet_fmt(member, s1, sizeof(s1)));
+	     INET_FMT(member));
 	return FALSE;
     }
 
@@ -2829,7 +2829,7 @@ static int parse_bsr_candidate(char *s)
     if (cand_bsr_flag)
 	logit(LOG_INFO, 0,
 	      "Local Cand-BSR address %s, priority %u, interval %u sec",
-	      inet_fmt(local, s1, sizeof(s1)), priority, time);
+	      INET_FMT(local), priority, time);
     else
 	logit(LOG_NOTICE, 0, "Cand-BSR address '%s' has none of this router's"
 	      " addresses yet, waiting for it", cand_bsr_spec.spec);
@@ -2888,7 +2888,7 @@ static int parse_rp_address(char *s)
 
 	group_addr = inet_parse(w, 4);
 	if (!IN_MULTICAST(ntohl(group_addr))) {
-	    WARN("%s is not a valid multicast address", inet_fmt(group_addr, s1, sizeof(s1)));
+	    WARN("%s is not a valid multicast address", INET_FMT(group_addr));
 	    return FALSE;
 	}
 
@@ -2923,7 +2923,7 @@ static int parse_rp_address(char *s)
     rph = calloc(1, sizeof(*rph));
     if (!rph) {
 	logit(LOG_WARNING, 0, "Out of memory when parsing rp-address %s",
-	      inet_fmt(local, s1, sizeof(s1)));
+	      INET_FMT(local));
 	return FALSE;
     }
 
@@ -2936,7 +2936,7 @@ static int parse_rp_address(char *s)
     g_rp_hold = rph;
 
     logit(LOG_INFO, 0, "Local static RP: %s, group %s/%d",
-	  inet_fmt(local, s1, sizeof(s1)), inet_fmt(group_addr, s2, sizeof(s2)), masklen);
+	  INET_FMT(local), INET_FMT(group_addr), masklen);
 
     return TRUE;
 }
@@ -3389,7 +3389,7 @@ static int parse_autorp(char *s)
 	if (addr != INADDR_ANY_N)
 	    logit(LOG_INFO, 0, "Auto-RP %s %s, interval %d, holdtime %d, scope %d",
 		  agent ? "mapping agent" : "announcing",
-		  inet_fmt(addr, s1, sizeof(s1)), interval, holdtime, ttl);
+		  INET_FMT(addr), interval, holdtime, ttl);
 	else
 	    logit(LOG_NOTICE, 0, "Auto-RP %s address '%s' has none of this router's"
 		  " addresses yet, waiting for it",
@@ -3441,7 +3441,7 @@ static int parse_autorp(char *s)
 	    return FALSE;
 
 	logit(LOG_INFO, 0, "Auto-RP announcing %s%s/%u", negative ? "no RP for " : "",
-	      inet_fmt(group, s1, sizeof(s1)), masklen);
+	      INET_FMT(group), masklen);
 
 	return TRUE;
     }
@@ -3850,11 +3850,11 @@ static void autorp_role_resolve(struct autorp_role *role,
 
     if (addr != INADDR_ANY_N)
 	logit(LOG_NOTICE, 0, "Auto-RP %s address is %s now, was %s", what,
-	      inet_fmt(addr, s1, sizeof(s1)),
-	      prev != INADDR_ANY_N ? inet_fmt(prev, s2, sizeof(s2)) : "unresolved");
+	      INET_FMT(addr),
+	      prev != INADDR_ANY_N ? INET_FMT(prev) : "unresolved");
     else
 	logit(LOG_NOTICE, 0, "Auto-RP %s address %s is gone, standing down", what,
-	      inet_fmt(prev, s1, sizeof(s1)));
+	      INET_FMT(prev));
 
     set(addr, role->interval, role->holdtime, role->ttl);
 }

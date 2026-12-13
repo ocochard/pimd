@@ -39,7 +39,6 @@ copy_unbounded = ("strcpy", "strcat", "sprintf", "vsprintf", "gets", "alloca")
 allocators = ("malloc", "calloc", "realloc", "strdup", "strndup")
 printf_like = ("printf", "vprintf")
 fprintf_like = ("fprintf", "dprintf", "vfprintf", "syslog")
-inet_fmt_like = ("inet_fmt",)
 vif_lookups = ("find_vif", "find_vif_direct", "find_vif_direct_local", "local_address")
 partial_io = ("write", "send", "sendmsg", "recvmsg")
 
@@ -416,52 +415,6 @@ report(p, "self_assign", "self-assignment")
 # --------------------------------------------------------------------
 # pimd's own idioms
 # --------------------------------------------------------------------
-
-# inet_fmt() and friends format into a caller-supplied static buffer, and
-# s1..s4 in inet.c are the ones every log line uses.  Two of them in one
-# call sharing a buffer print the same address twice: the second call has
-# overwritten the first before printf() reads either.
-#
-@inetfmt_alias@
-identifier buf =~ "^s[1-4]$";
-identifier other =~ "^s[1-4]$";
-identifier f;
-identifier g;
-identifier h;
-expression a, b;
-position p;
-@@
-h(..., f(a, buf, ...), ..., g(b, other, ...), ...)@p
-
-@script:python@
-p << inetfmt_alias.p;
-buf << inetfmt_alias.buf;
-other << inetfmt_alias.other;
-f << inetfmt_alias.f;
-g << inetfmt_alias.g;
-@@
-if buf == other and f in inet_fmt_like and g in inet_fmt_like:
-    report(p, "inetfmt_alias",
-           "static buffer %s formatted twice in one call, both read back the same" % buf)
-
-# inet_fmt(x, s1, sizeof(s2)): the length of a different buffer.
-@inetfmt_mismatch@
-identifier buf =~ "^s[1-4]$";
-identifier other =~ "^s[1-4]$";
-identifier f;
-expression a;
-position p;
-@@
-f@p(a, buf, sizeof(other))
-
-@script:python@
-p << inetfmt_mismatch.p;
-buf << inetfmt_mismatch.buf;
-other << inetfmt_mismatch.other;
-f << inetfmt_mismatch.f;
-@@
-if buf != other and f in inet_fmt_like:
-    report(p, "inetfmt_mismatch", "buffer %s sized with sizeof(%s)" % (buf, other))
 
 # "Bound before parsing": a PIM message handler that never compares its
 # len argument against anything.  PIM_JOIN_PRUNE_MINLEN,

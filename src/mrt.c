@@ -232,7 +232,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
     if (flags & (MRTF_SG | MRTF_WC)) {
 	if (!IN_MULTICAST(ntohl(group))) {
 	    logit(LOG_WARNING, 0, "%s: Not a multicast group address (%s) ...",
-		  __func__, inet_fmt(group, s1, sizeof(s1)));
+		  __func__, INET_FMT(group));
 	    return NULL;
 	}
     }
@@ -240,7 +240,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
     if (flags & MRTF_SG) {
 	if (!inet_valid_host(source) && !IN_PIM_SSM_RANGE(group)) {
 	    logit(LOG_WARNING, 0, "%s: Not a valid host (%s) ...",
-		  __func__, inet_fmt(source, s1, sizeof(s1)));
+		  __func__, INET_FMT(source));
 	    return NULL;
 	}
     }
@@ -249,7 +249,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
 	if (flags & (MRTF_SG | MRTF_WC)) {
 	    if (search_grplist(group, &grp) == FALSE) {
 		logit(LOG_DEBUG, 0 , "%s: Group %s not found, return NULL",
-		      __func__, inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(group));
 		return NULL;
 	    }
 
@@ -258,19 +258,19 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
 		if (search_grpmrtlink(grp, source, &mrt) == TRUE) {
 		    /* Exact (S,G) entry found */
 		    logit(LOG_DEBUG, 0 , "%s: exact (S,G) entry for (%s,%s) found",
-			  __func__, inet_fmt(source, s2, sizeof(s2)),
-			  inet_fmt(group, s1, sizeof(s1)));
+			  __func__, INET_FMT(source),
+			  INET_FMT(group));
 		    return mrt;
 		}
 
 		logit(LOG_DEBUG, 0 , "%s: (S,G) entry for (%s,%s) *not* found",
-		      __func__, inet_fmt(source, s2, sizeof(s2)), inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(source), INET_FMT(group));
 	    }
 
 	    /* No (S,G) entry. Return the (*,G) entry (if exist) */
 	    if ((flags & MRTF_WC) && grp->grp_route) {
 		logit(LOG_DEBUG, 0 , "%s: No (S,G) entry. Return the (*,G) for (*,%s) entry",
-		      __func__, inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(group));
 		return grp->grp_route;
 	    }
 	}
@@ -287,7 +287,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
 	if (!grp) {
 	    IF_DEBUG(DEBUG_MRT)
 		logit(LOG_DEBUG, 0, "%s: no group entry for %s, return NULL",
-		      __func__, inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(group));
 
 	    return NULL;
 	}
@@ -302,7 +302,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
 	    if (!rp_grp && (flags & (MRTF_WC | MRTF_RP))) {
 		IF_DEBUG(DEBUG_MRT)
 		    logit(LOG_DEBUG, 0, "%s: no RP for group %s, return NULL",
-			  __func__, inet_fmt(group, s1, sizeof(s1)));
+			  __func__, INET_FMT(group));
 
 		if (!grp->mrtlink && !grp->grp_route)
 		    /* New created grpentry. Delete it. */
@@ -346,7 +346,7 @@ rp_done:
 	if (!mrt_wc) {
 	    IF_DEBUG(DEBUG_MRT)
 		logit(LOG_DEBUG, 0, "%s: no (*,G) entry for (*,%s), return NULL",
-		      __func__, inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(group));
 
 	    if (!grp->mrtlink)
 		/* New created grpentry. Delete it. */
@@ -373,7 +373,7 @@ rp_done:
 	if (!src) {
 	    IF_DEBUG(DEBUG_MRT)
 		logit(LOG_DEBUG, 0, "%s: no source entry for %s, return NULL",
-		      __func__, inet_fmt(source, s2, sizeof(s2)));
+		      __func__, INET_FMT(source));
 
 	    /* TODO: XXX: The MRTF_NEW flag check may be misleading?? check */
 	    if ((!grp->grp_route || (grp->grp_route && (grp->grp_route->flags & MRTF_NEW)))
@@ -399,8 +399,8 @@ rp_done:
 	if (!mrt) {
 	    IF_DEBUG(DEBUG_MRT)
 		logit(LOG_DEBUG, 0, "%s: no (S,G) entry for (%s,%s), return NULL",
-		      __func__, inet_fmt(source, s2, sizeof(s2)),
-		      inet_fmt(group, s1, sizeof(s1)));
+		      __func__, INET_FMT(source),
+		      INET_FMT(group));
 
 	    if ((!grp->grp_route
 		 || (grp->grp_route && (grp->grp_route->flags & MRTF_NEW)))
@@ -671,7 +671,7 @@ static srcentry_t *create_srcentry(uint32_t source, int any)
     node = calloc(1, sizeof(srcentry_t));
     if (!node) {
 	logit(LOG_WARNING, 0, "Memory allocation error for srcentry %s",
-	      inet_fmt(source, s1, sizeof(s1)));
+	      INET_FMT(source));
 	return NULL;
     }
 
@@ -697,7 +697,7 @@ static srcentry_t *create_srcentry(uint32_t source, int any)
 
     IF_DEBUG(DEBUG_MFC) {
 	logit(LOG_DEBUG, 0, "create source entry, source %s",
-	      inet_fmt(source, s1, sizeof(s1)));
+	      INET_FMT(source));
     }
 
     return node;
@@ -717,7 +717,7 @@ static grpentry_t *create_grpentry(uint32_t group)
     node = calloc(1, sizeof(grpentry_t));
     if (!node) {
 	logit(LOG_WARNING, 0, "Memory allocation error for grpentry %s",
-	      inet_fmt(group, s1, sizeof(s1)));
+	      INET_FMT(group));
 	return NULL;
     }
 
@@ -743,7 +743,7 @@ static grpentry_t *create_grpentry(uint32_t group)
 	node->next->prev = node;
 
     IF_DEBUG(DEBUG_MFC) {
-	logit(LOG_DEBUG, 0, "create group entry, group %s", inet_fmt(group, s1, sizeof(s1)));
+	logit(LOG_DEBUG, 0, "create group entry, group %s", INET_FMT(group));
     }
 
     return node;
@@ -947,7 +947,7 @@ static mrtentry_t *create_mrtentry(srcentry_t *src, grpentry_t *grp, uint16_t fl
 	    /* Hmmm, search_grpmrtlink() didn't find the entry, but
 	     * search_srcmrtlink() did find it!  Shouldn't happen.  Panic! */
 	    logit(LOG_ERR, 0, "MRT inconsistency for src %s and grp %s\n",
-		  inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)));
+		  INET_FMT(source), INET_FMT(group));
 
 	    /* not reached but to make lint happy */
 	    return NULL;
@@ -1032,8 +1032,8 @@ void delete_single_kernel_cache(mrtentry_t *mrt, kernel_cache_t *node)
 
     IF_DEBUG(DEBUG_MFC) {
 	logit(LOG_DEBUG, 0, "Deleting MFC entry for source %s and group %s",
-	      inet_fmt(node->source, s1, sizeof(s1)),
-	      inet_fmt(node->group, s2, sizeof(s2)));
+	      INET_FMT(node->source),
+	      INET_FMT(node->group));
     }
 
     logit(LOG_DEBUG, 0, "delete_single_kernel_cache: SG");
@@ -1086,8 +1086,8 @@ void delete_single_kernel_cache_addr(mrtentry_t *mrt, uint32_t source, uint32_t 
 
     IF_DEBUG(DEBUG_MFC) {
 	logit(LOG_DEBUG, 0, "Deleting MFC entry for source %s and group %s",
-	      inet_fmt(node->source, s1, sizeof(s1)),
-	      inet_fmt(node->group, s2, sizeof(s2)));
+	      INET_FMT(node->source),
+	      INET_FMT(node->group));
     }
 
     logit(LOG_DEBUG, 0, "delete_single_kernel_cache_addr: SG");

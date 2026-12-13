@@ -299,7 +299,7 @@ static int init_reg_vif(void)
     v->uv_ifindex  = 0;
     v->uv_lcl_addr = uvifs[i].uv_lcl_addr;
     logit(LOG_DEBUG, 0, "VIF #0: Installing %s, using %s with ifaddr %s",
-	  v->uv_name, uvifs[i].uv_name, inet_fmt(v->uv_lcl_addr, s1, sizeof(s1)));
+	  v->uv_name, uvifs[i].uv_name, INET_FMT(v->uv_lcl_addr));
 
     total_interfaces++;
 
@@ -626,7 +626,7 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
     if (!inet_valid_host(addr)) {
 	IF_DEBUG(DEBUG_IF)
 	    logit(LOG_DEBUG, 0, "Ignoring %s on %s, not a valid host address",
-		  inet_fmt(addr, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(addr), v->uv_name);
 	return;
     }
 
@@ -642,8 +642,8 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
      */
     if (v->uv_flags & VIFF_DOWN) {
 	logit(LOG_NOTICE, 0, "VIF #%u: interface %s came back on %s, was %s",
-	      vifi, v->uv_name, inet_fmt(addr, s1, sizeof(s1)),
-	      inet_fmt(v->uv_lcl_addr, s2, sizeof(s2)));
+	      vifi, v->uv_name, INET_FMT(addr),
+	      INET_FMT(v->uv_lcl_addr));
 
 	v->uv_lcl_addr   = addr;
 	v->uv_subnet     = subnet;
@@ -657,8 +657,8 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
     }
 
     logit(LOG_NOTICE, 0, "VIF #%u: interface %s renumbered from %s to %s",
-	  vifi, v->uv_name, inet_fmt(v->uv_lcl_addr, s1, sizeof(s1)),
-	  inet_fmt(addr, s2, sizeof(s2)));
+	  vifi, v->uv_name, INET_FMT(v->uv_lcl_addr),
+	  INET_FMT(addr));
 
     /* Say goodbye while the old address is still the one we send from. */
     send_pim_hello(v, 0);
@@ -1222,7 +1222,7 @@ void age_vifs(void)
 		continue;
 
 	    logit(LOG_INFO, 0, "Delete PIM neighbor %s on %s (holdtime timeout)",
-		  inet_fmt(curr->address, s2, sizeof(s2)), v->uv_name);
+		  INET_FMT(curr->address), v->uv_name);
 
 	    delete_pim_nbr(curr);
 	}
@@ -1244,7 +1244,7 @@ void age_vifs(void)
 		 */
 		IF_DEBUG(DEBUG_IGMP) {
 		    logit(LOG_DEBUG, 0, "IGMP Querier %s timed out.",
-			  inet_fmt(v->uv_querier->al_addr, s1, sizeof(s1)));
+			  INET_FMT(v->uv_querier->al_addr));
 		}
 		free(v->uv_querier);
 		v->uv_querier = NULL;

@@ -149,7 +149,7 @@ void cand_bsr_address_set(uint32_t addr)
 	    return;
 
 	logit(LOG_NOTICE, 0, "Cand-BSR address %s is gone, standing down",
-	      inet_fmt(my_bsr_address, s1, sizeof(s1)));
+	      INET_FMT(my_bsr_address));
 	cand_bsr_flag = FALSE;
 	cand_bsr_stop();
 	my_bsr_address = INADDR_ANY_N;
@@ -158,8 +158,8 @@ void cand_bsr_address_set(uint32_t addr)
     }
 
     logit(LOG_NOTICE, 0, "Cand-BSR address is %s now, was %s",
-	  inet_fmt(addr, s1, sizeof(s1)),
-	  cand_bsr_flag ? inet_fmt(my_bsr_address, s2, sizeof(s2)) : "unresolved");
+	  INET_FMT(addr),
+	  cand_bsr_flag ? INET_FMT(my_bsr_address) : "unresolved");
 
     /* An address that moved under an election we are winning moves the
      * election with it: same router, same priority, new address, and a
@@ -198,7 +198,7 @@ void cand_rp_address_set(uint32_t addr)
 	    return;
 
 	logit(LOG_NOTICE, 0, "Cand-RP address %s is gone, standing down",
-	      inet_fmt(my_cand_rp_address, s1, sizeof(s1)));
+	      INET_FMT(my_cand_rp_address));
 	cand_rp_flag = FALSE;
 	my_cand_rp_address = INADDR_ANY_N;
 
@@ -206,8 +206,8 @@ void cand_rp_address_set(uint32_t addr)
     }
 
     logit(LOG_NOTICE, 0, "Cand-RP address is %s now, was %s",
-	  inet_fmt(addr, s1, sizeof(s1)),
-	  cand_rp_flag ? inet_fmt(my_cand_rp_address, s2, sizeof(s2)) : "unresolved");
+	  INET_FMT(addr),
+	  cand_rp_flag ? INET_FMT(my_cand_rp_address) : "unresolved");
 
     my_cand_rp_address = addr;
     cand_rp_flag       = TRUE;
@@ -422,7 +422,7 @@ static grp_mask_t *add_grp_mask(grp_mask_t **used_grp_mask_list, uint32_t group_
 	if (!rp_set_limit_said) {
 	    logit(LOG_WARNING, 0, "RP set limit of %u group ranges reached, refusing %s"
 		  " (rp-set-limit in %s raises it)", rp_set_limit,
-		  netname(group_addr, group_mask), config_file);
+		  NETNAME(group_addr, group_mask), config_file);
 	    rp_set_limit_said = TRUE;
 	}
 
@@ -631,8 +631,8 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
     if (mask_ptr->group_rp_number >= PIM_MAX_RP_PER_RANGE) {
 	if (!rp_per_range_said) {
 	    logit(LOG_WARNING, 0, "%s already has %u RPs, refusing %s: a Bootstrap counts them in a byte",
-		  netname(group_addr, group_mask), mask_ptr->group_rp_number,
-		  inet_fmt(rp_addr, s1, sizeof(s1)));
+		  NETNAME(group_addr, group_mask), mask_ptr->group_rp_number,
+		  INET_FMT(rp_addr));
 	    rp_per_range_said = TRUE;
 	}
 
@@ -691,7 +691,7 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 	uint32_t mask;
 	MASK_TO_MASKLEN(group_mask, mask);
 	logit(LOG_INFO, 0, "New RP candidate %s for group %s/%d, priority %d",
-	      inet_fmt(rp_addr, s1, sizeof(s1)), inet_fmt(group_addr, s2, sizeof(s2)), mask, rp_priority);
+	      INET_FMT(rp_addr), INET_FMT(group_addr), mask, rp_priority);
     }
 
     mask_ptr->group_rp_number++;
@@ -1363,7 +1363,7 @@ int create_pim_bootstrap_message(char *send_buff, size_t buflen)
 	    if (!bootstrap_truncated_said) {
 		logit(LOG_WARNING, 0, "RP set does not fit in one Bootstrap message,"
 		      " %zu bytes in and %s onwards left out", hdrs + pim_writer_used(&w, start),
-		      netname(mask_ptr->group_addr, mask_ptr->group_mask));
+		      NETNAME(mask_ptr->group_addr, mask_ptr->group_mask));
 		bootstrap_truncated_said = TRUE;
 	    }
 	    break;
@@ -1455,7 +1455,7 @@ void age_misc(void)
 	    if (!rp->origin) {
 		if (rp->group!=NULL) {
 		    logit(LOG_INFO, 0, "Delete RP group entry for group %s (holdtime timeout)",
-			  inet_fmt(rp->group->group_addr, s2, sizeof(s2)));
+			  INET_FMT(rp->group->group_addr));
 		}
 		delete_rp_grp_entry(&cand_rp_list, &grp_mask_list, rp);
 	    }

@@ -307,13 +307,13 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
     if (IN_LINK_LOCAL_RANGE(source)) {
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "k_req_incoming: link-local source %s is not routable",
-		  inet_fmt(source, s1, sizeof(s1)));
+		  INET_FMT(source));
 
 	return FALSE;
     }
 
     IF_DEBUG(DEBUG_RPF)
-	logit(LOG_DEBUG, 0, "k_req_incoming: ask path to %s", inet_fmt(rpf->source.s_addr, s1, sizeof(s1)));
+	logit(LOG_DEBUG, 0, "k_req_incoming: ask path to %s", INET_FMT(rpf->source.s_addr));
 
     /* Not just "did the read fail": everything below reads the header the
      * answer begins with, and the length handed to getmsg() is what is
@@ -335,7 +335,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	    logit(LOG_WARNING, 0, "Wrong netlink answer type: %d", n->nlmsg_type);
 	else IF_DEBUG(DEBUG_RPF | DEBUG_KERN)
 	    logit(LOG_DEBUG, errno, "Failed getting route for %s",
-		  inet_fmt(rpf->source.s_addr, s1, sizeof(s1)));
+		  INET_FMT(rpf->source.s_addr));
 
 	return FALSE;
     }
@@ -584,7 +584,7 @@ static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf)
 	uint32_t gw = *(uint32_t *)RTA_DATA(rta[RTA_GATEWAY]);
 
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, "netlink: gateway is %s", inet_fmt(gw, s1, sizeof(s1)));
+	    logit(LOG_DEBUG, 0, "netlink: gateway is %s", INET_FMT(gw));
 	rpf->rpfneighbor.s_addr = gw;
     } else {
 	rpf->rpfneighbor.s_addr = rpf->source.s_addr;

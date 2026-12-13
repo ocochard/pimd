@@ -203,12 +203,12 @@ void accept_igmp(int ifi, ssize_t recvlen)
 
 	case IGMP_PKT_BAD_HLEN:
 	    logit(LOG_WARNING, 0, "Received packet from %s with invalid IP header length %zu (%zd bytes)",
-		  inet_fmt(pkt.src, s1, sizeof(s1)), pkt.iphdrlen, recvlen);
+		  INET_FMT(pkt.src), pkt.iphdrlen, recvlen);
 	    return;
 
 	case IGMP_PKT_SHORT_IGMP:
 	    logit(LOG_WARNING, 0, "Received IP data field too short (%zu bytes) for IGMP, from %s",
-		  pkt.ipdatalen, inet_fmt(pkt.src, s1, sizeof(s1)));
+		  pkt.ipdatalen, INET_FMT(pkt.src));
 	    return;
 
 	default:
@@ -225,14 +225,14 @@ void accept_igmp(int ifi, ssize_t recvlen)
     if (inet_cksum((uint16_t *)(uintptr_t)pkt.igmp, ipdatalen)) {
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_DEBUG, 0, "Received IGMP message with bad checksum from %s",
-		  inet_fmt(src, s1, sizeof(s1)));
+		  INET_FMT(src));
 	return;
     }
 
     IF_DEBUG(DEBUG_IGMP)
 	logit(LOG_DEBUG, 0, "Received %s from %s to %s",
 	      packet_kind(IPPROTO_IGMP, pkt.type, pkt.code),
-	      inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+	      INET_FMT(src), INET_FMT(dst));
 
     switch (pkt.type) {
 	case IGMP_MEMBERSHIP_QUERY:
@@ -256,7 +256,7 @@ void accept_igmp(int ifi, ssize_t recvlen)
 		 */
 		IF_DEBUG(DEBUG_IGMP)
 		    logit(LOG_NOTICE, 0, "Ignoring IGMP query from %s, %d bytes matches no version",
-			  inet_fmt(src, s1, sizeof(s1)), ipdatalen);
+			  INET_FMT(src), ipdatalen);
 		return;
 	    }
 	    accept_membership_query(ifi, src, dst, group, pkt.code, pkt.query_version);
@@ -297,8 +297,8 @@ void accept_igmp(int ifi, ssize_t recvlen)
 		    /* Behind the flag: see the query of no version further up. */
 		    IF_DEBUG(DEBUG_PKT)
 			logit(LOG_DEBUG, 0, "Ignoring DVMRP message code %u from %s to %s",
-			      pkt.code, inet_fmt(src, s1, sizeof(s1)),
-			      inet_fmt(dst, s2, sizeof(s2)));
+			      pkt.code, INET_FMT(src),
+			      INET_FMT(dst));
 		    return;
 	    }
 
@@ -316,8 +316,8 @@ void accept_igmp(int ifi, ssize_t recvlen)
 	    /* And the same for a type nothing above claimed */
 	    IF_DEBUG(DEBUG_IGMP)
 		logit(LOG_DEBUG, 0, "Ignoring unknown IGMP message type %x from %s to %s",
-		      pkt.type, inet_fmt(src, s1, sizeof(s1)),
-		      inet_fmt(dst, s2, sizeof(s2)));
+		      pkt.type, INET_FMT(src),
+		      INET_FMT(dst));
 	    return;
     }
 }
@@ -397,7 +397,7 @@ static void send_ip_frame(uint32_t src, uint32_t dst, int type, int code, char *
 	logit(LOG_DEBUG, 0, "Send %s from %s to %s",
 	      packet_kind(IPPROTO_IGMP, type, code),
 	      src == INADDR_ANY_N ? "INADDR_ANY" :
-	      inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+	      INET_FMT(src), INET_FMT(dst));
 
     while (sendto(igmp_socket, out, len, 0, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
 	if (errno == EINTR)
@@ -414,7 +414,7 @@ static void send_ip_frame(uint32_t src, uint32_t dst, int type, int code, char *
 		  inet_fmt(src, source, sizeof(source)), inet_fmt(dst, dest, sizeof(dest)));
 	else
 	    logit(log_level(IPPROTO_IGMP, type, code), errno, "Sendto to %s on %s",
-		  inet_fmt(dst, s1, sizeof(s1)), inet_fmt(src, s2, sizeof(s2)));
+		  INET_FMT(dst), INET_FMT(src));
 
 	if (setloop)
 	    k_set_loop(igmp_socket, FALSE);
@@ -434,8 +434,8 @@ static void send_ip_frame(uint32_t src, uint32_t dst, int type, int code, char *
 	      packet_kind(IPPROTO_IGMP, type, code),
 	      src == INADDR_ANY_N
 		  ? "INADDR_ANY"
-		  : inet_fmt(src, s1, sizeof(s1)),
-	      inet_fmt(dst, s2, sizeof(s2)));
+		  : INET_FMT(src),
+	      INET_FMT(dst));
     }
 }
 

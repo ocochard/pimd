@@ -311,7 +311,7 @@ int set_incoming(srcentry_t *src, int type)
 	    /* couldn't find a route */
 	    if (!IN_LINK_LOCAL_RANGE(src_addr)) {
 		IF_DEBUG(DEBUG_RPF)
-		    logit(LOG_DEBUG, 0, "NO ROUTE found for %s", inet_fmt(src_addr, s1, sizeof(s1)));
+		    logit(LOG_DEBUG, 0, "NO ROUTE found for %s", INET_FMT(src_addr));
 	    }
 
 	    /* Leave no upstream behind.  This was the one return of the four
@@ -372,16 +372,16 @@ int set_incoming(srcentry_t *src, int type)
 	src->upstream = nbr;
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "For src %s, iif is %s, next hop router is %s",
-		  inet_fmt(src_addr, s1, sizeof(s1)), vif->uv_name,
-		  inet_fmt(nbr->address, s2, sizeof(s2)));
+		  INET_FMT(src_addr), vif->uv_name,
+		  INET_FMT(nbr->address));
 
 	return TRUE;
     }
 
     /* TODO: control the number of messages! */
     logit(LOG_INFO, 0, "For src %s, iif is %s, next hop router is %s: NOT A PIM ROUTER",
-	  inet_fmt(src_addr, s1, sizeof(s1)), vif->uv_name,
-	  inet_fmt(nbr_addr, s2, sizeof(s2)));
+	  INET_FMT(src_addr), vif->uv_name,
+	  INET_FMT(nbr_addr));
     src->upstream = NULL;
 
     return FALSE;
@@ -407,7 +407,7 @@ void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
     if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP) { /* group <= 224.0.0.255? */
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_DEBUG, 0, "Not creating routing entry for LAN scoped group %s",
-		  inet_fmt(group, s1, sizeof(s1)));
+		  INET_FMT(group));
 	return;
     }
 
@@ -444,7 +444,7 @@ void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
 
     IF_DEBUG(DEBUG_MRT)
 	logit(LOG_DEBUG, 0, "Adding oif %s for group %s", uvifs[vifi].uv_name,
-	      inet_fmt(group, s1, sizeof(s1)));
+	      INET_FMT(group));
 
     if (PIMD_VIFM_ISSET(vifi, mrt->leaves))
 	return;     /* Already a leaf */
@@ -537,7 +537,7 @@ void delete_leaf(vifi_t vifi, uint32_t source, uint32_t group)
 	return;      /* This interface wasn't leaf */
 
     IF_DEBUG(DEBUG_MRT)
-	logit(LOG_DEBUG, 0, "Deleting vif %d for group %s", vifi, inet_fmt(group, s1, sizeof(s1)));
+	logit(LOG_DEBUG, 0, "Deleting vif %d for group %s", vifi, INET_FMT(group));
 
     calc_oifs(mrt, old_oifs);
 
@@ -1171,8 +1171,8 @@ static void check_sptbit(mrtentry_t *mrt, const struct sg_count *count)
     if (mrt->flags & MRTF_SPT) {
 	IF_DEBUG(DEBUG_MRT)
 	    logit(LOG_DEBUG, 0, "SPT bit set for (%s,%s), data from S arriving on %s",
-		  inet_fmt(mrt->source->address, s1, sizeof(s1)),
-		  inet_fmt(mrt->group->group, s2, sizeof(s2)),
+		  INET_FMT(mrt->source->address),
+		  INET_FMT(mrt->group->group),
 		  uvifs[mrt->incoming].uv_name);
 
 	/* What the entry owes its upstream routers changes with the bit:
@@ -1877,7 +1877,7 @@ static mrtentry_t *local_sg_entry(uint32_t source, uint32_t group)
 	}
 	IF_DEBUG(DEBUG_MRT)
 	    logit(LOG_NOTICE, 0, "Not holding (%s,%s), local-sg-limit %u reached",
-		  inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)), local_sg_limit);
+		  INET_FMT(source), INET_FMT(group), local_sg_limit);
 	return NULL;
     }
     warned = FALSE;
@@ -1955,7 +1955,7 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
 
     IF_DEBUG(DEBUG_MRT)
 	logit(LOG_DEBUG, 0, "Cache miss, src %s, dst %s, iif %s",
-	      inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)), uvifs[iif].uv_name);
+	      INET_FMT(source), INET_FMT(group), uvifs[iif].uv_name);
 
     /* TODO: XXX: check whether the kernel generates cache miss for the LAN scoped addresses */
     if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP)
@@ -2119,7 +2119,7 @@ static void process_wrong_iif(struct igmpmsg *igmpctl)
 
     IF_DEBUG(DEBUG_MRT)
 	logit(LOG_DEBUG, 0, "Wrong iif: src %s, dst %s, iif %s",
-	      inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)), uvifs[iif].uv_name);
+	      INET_FMT(source), INET_FMT(group), uvifs[iif].uv_name);
 
     /* Don't create routing entries for the LAN scoped addresses */
     if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP)
@@ -2219,7 +2219,7 @@ mrtentry_t *switch_shortest_path(uint32_t source, uint32_t group)
 
     IF_DEBUG(DEBUG_MRT)
 	logit(LOG_DEBUG, 0, "Switch shortest path (SPT): src %s, group %s",
-	      inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)));
+	      INET_FMT(source), INET_FMT(group));
 
     /* TODO: XXX: prepare and send immediately the (S,G) join? */
     mrt = find_route(source, group, MRTF_SG, CREATE);
@@ -2355,7 +2355,7 @@ static void check_spt_threshold(mrtentry_t *mrt)
 
 	IF_DEBUG(DEBUG_MRT)
 	    logit(LOG_DEBUG, 0, "Checking SPT threshold for (%s,%s) pkt cnt now %d vs %d",
-		  inet_fmt(kc->source, s1, sizeof(s1)), inet_fmt(kc->group, s2, sizeof(s2)),
+		  INET_FMT(kc->source), INET_FMT(kc->group),
 		  kc->sg_count.pktcnt, prev_pktcnt);
 
 	/* Check spt-threshold for forwarder and RP, should we switch to

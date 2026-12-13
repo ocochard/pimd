@@ -336,7 +336,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
     if (IN_LINK_LOCAL_RANGE(source)) {
 	IF_DEBUG(DEBUG_RPF) {
 	    logit(LOG_DEBUG, 0, "k_req_incoming: link-local source %s is not routable",
-		  inet_fmt(source, s1, sizeof(s1)));
+		  INET_FMT(source));
 	}
 
 	return FALSE;
@@ -355,7 +355,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
     if (inet_lnaof(su->sin.sin_addr) == INADDR_ANY) {
 	IF_DEBUG(DEBUG_RPF) {
 	    logit(LOG_DEBUG, 0, "k_req_incoming: Invalid source %s",
-		  inet_fmt(source, s1, sizeof(s1)));
+		  INET_FMT(source));
 	}
 
 	return FALSE;
@@ -421,7 +421,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	if (rlen == 0) {
 	    IF_DEBUG(DEBUG_RPF | DEBUG_KERN)
 		logit(LOG_DEBUG, 0, "Timeout waiting for reply from routing socket for %s",
-		      inet_fmt(source, s1, sizeof(s1)));
+		      INET_FMT(source));
 
 	    return FALSE;
 	}
@@ -436,7 +436,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 		default:
 		    IF_DEBUG(DEBUG_RPF | DEBUG_KERN)
 			logit(LOG_DEBUG, errno, "Select error on routing socket for %s",
-			      inet_fmt(source, s1, sizeof(s1)));
+			      INET_FMT(source));
 		    return FALSE;
 	    }
 	}
@@ -449,7 +449,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 
 		IF_DEBUG(DEBUG_RPF | DEBUG_KERN)
 		    logit(LOG_DEBUG, errno, "Failed getting route for %s",
-			  inet_fmt(source, s1, sizeof(s1)));
+			  INET_FMT(source));
 
 		return FALSE;
 	    }
@@ -555,13 +555,13 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
 
     in = ((struct sockaddr_in *)&so_dst)->sin_addr;
     IF_DEBUG(DEBUG_RPF)
-	logit(LOG_DEBUG, 0, "route to: %s", inet_fmt(in.s_addr, s1, sizeof(s1)));
+	logit(LOG_DEBUG, 0, "route to: %s", INET_FMT(in.s_addr));
 
     find_sockaddrs(rtm, &dst, &gate, &mask, &ifp);
 
     if (!ifp) {			/* No incoming interface */
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, "No incoming interface for destination %s", inet_fmt(in.s_addr, s1, sizeof(s1)));
+	    logit(LOG_DEBUG, 0, "No incoming interface for destination %s", INET_FMT(in.s_addr));
 
 	return FALSE;
     }
@@ -572,13 +572,13 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
     if (dst) {
 	in = ((struct sockaddr_in *)dst)->sin_addr;
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, " destination is: %s", inet_fmt(in.s_addr, s1, sizeof(s1)));
+	    logit(LOG_DEBUG, 0, " destination is: %s", INET_FMT(in.s_addr));
     }
 
     if (gate && (rtm->rtm_flags & RTF_GATEWAY)) {
 	in = ((struct sockaddr_in *)gate)->sin_addr;
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, " gateway is: %s", inet_fmt(in.s_addr, s1, sizeof(s1)));
+	    logit(LOG_DEBUG, 0, " gateway is: %s", INET_FMT(in.s_addr));
 
 	rpf->rpfneighbor = in;
     }
@@ -599,7 +599,7 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
     if (vifi >= numvifs) {
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "Invalid incoming interface for destination %s, because of invalid virtual interface",
-		  inet_fmt(in.s_addr, s1, sizeof(s1)));
+		  INET_FMT(in.s_addr));
 
 	return FALSE;		/* invalid iif */
     }

@@ -397,7 +397,7 @@ void k_set_if(int socket, uint32_t ifa)
 	    return;
 
 	logit(LOG_ERR, errno, "Failed setting IP_MULTICAST_IF option on %s",
-	      inet_fmt(adr.s_addr, s1, sizeof(s1)));
+	      INET_FMT(adr.s_addr));
     }
 }
 
@@ -475,11 +475,11 @@ void k_join(int socket, uint32_t grp, struct uvif *v)
 #ifdef __linux__
 	logit(LOG_WARNING, errno,
 	      "Cannot join group %s on interface %s (ifindex %d)",
-	      inet_fmt(grp, s1, sizeof(s1)), inet_fmt(v->uv_lcl_addr, s2, sizeof(s2)), v->uv_ifindex);
+	      INET_FMT(grp), INET_FMT(v->uv_lcl_addr), v->uv_ifindex);
 #else
 	logit(LOG_WARNING, errno,
 	      "Cannot join group %s on interface %s",
-	      inet_fmt(grp, s1, sizeof(s1)), inet_fmt(v->uv_lcl_addr, s2, sizeof(s2)));
+	      INET_FMT(grp), INET_FMT(v->uv_lcl_addr));
 #endif /* __linux__ */
     }
 }
@@ -509,11 +509,11 @@ void k_leave(int socket, uint32_t grp, struct uvif *v)
 #ifdef __linux__
 	logit(LOG_WARNING, errno,
 	      "Cannot leave group %s on interface %s (ifindex %d)",
-	      inet_fmt(grp, s1, sizeof(s1)), inet_fmt(v->uv_lcl_addr, s2, sizeof(s2)), v->uv_ifindex);
+	      INET_FMT(grp), INET_FMT(v->uv_lcl_addr), v->uv_ifindex);
 #else
 	logit(LOG_WARNING, errno,
 	      "Cannot leave group %s on interface %s",
-	      inet_fmt(grp, s1, sizeof(s1)), inet_fmt(v->uv_lcl_addr, s2, sizeof(s2)));
+	      INET_FMT(grp), INET_FMT(v->uv_lcl_addr));
 #endif /* __linux__ */
     }
 }
@@ -608,15 +608,15 @@ int k_del_mfc(int socket, uint32_t source, uint32_t group)
 
     if ((priv_enabled() ? priv_del_mfc(&mc) : kern_del_mfc(socket, &mc)) < 0) {
 	logit(LOG_WARNING, errno, "Failed removing MFC entry src %s, grp %s",
-	      inet_fmt(mc.mfcc_origin.s_addr, s1, sizeof(s1)),
-	      inet_fmt(mc.mfcc_mcastgrp.s_addr, s2, sizeof(s2)));
+	      INET_FMT(mc.mfcc_origin.s_addr),
+	      INET_FMT(mc.mfcc_mcastgrp.s_addr));
 
 	return FALSE;
     }
 
     logit(LOG_INFO, 0, "Removed MFC entry src %s, grp %s",
-	inet_fmt(mc.mfcc_origin.s_addr, s1, sizeof(s1)),
-	inet_fmt(mc.mfcc_mcastgrp.s_addr, s2, sizeof(s2)));
+	INET_FMT(mc.mfcc_origin.s_addr),
+	INET_FMT(mc.mfcc_mcastgrp.s_addr));
 
     return TRUE;
 }
@@ -678,16 +678,16 @@ int k_chg_mfc(int socket, uint32_t source, uint32_t group, vifi_t iif, uint8_t *
 
     if ((priv_enabled() ? priv_chg_mfc(&mc) : kern_chg_mfc(socket, &mc)) < 0) {
 	logit(LOG_WARNING, errno, "Failed adding MFC entry src %s grp %s from %s to %s",
-	      inet_fmt(mc.mfcc_origin.s_addr, s1, sizeof(s1)),
-	      inet_fmt(mc.mfcc_mcastgrp.s_addr, s2, sizeof(s2)),
+	      INET_FMT(mc.mfcc_origin.s_addr),
+	      INET_FMT(mc.mfcc_mcastgrp.s_addr),
 	      input, output);
 
 	return FALSE;
     }
 
     logit(LOG_INFO, 0, "Added kernel MFC entry src %s grp %s from %s to %s",
-	  inet_fmt(mc.mfcc_origin.s_addr, s1, sizeof(s1)),
-	  inet_fmt(mc.mfcc_mcastgrp.s_addr, s2, sizeof(s2)),
+	  INET_FMT(mc.mfcc_origin.s_addr),
+	  INET_FMT(mc.mfcc_mcastgrp.s_addr),
 	  input, output);
 
     return TRUE;
@@ -707,7 +707,7 @@ int k_get_sg_cnt(int socket, uint32_t source, uint32_t group, struct sg_count *r
     sgreq.grp.s_addr = group;
     if ((priv_enabled() ? priv_sg_cnt(&sgreq) : kern_sg_cnt(socket, &sgreq)) < 0) {
 	logit(LOG_WARNING, errno, "Failed reading kernel count (SIOCGETSGCNT) for (S,G) on (%s, %s)",
-	      inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)));
+	      INET_FMT(source), INET_FMT(group));
 	retval->pktcnt = retval->bytecnt = retval->wrong_if = ~0;
 
 	return 1;

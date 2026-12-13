@@ -20,9 +20,7 @@
 struct uvif { uint32_t uv_lcl_addr; };
 extern struct uvif uvifs[MAXVIFS];
 extern uint16_t numvifs;
-extern char s1[46], s2[46];
 
-char *inet_fmt(uint32_t addr, char *buf, size_t len);
 void logit(int severity, int syserr, const char *fmt, ...);
 uint16_t find_vif_direct(uint32_t src);
 
@@ -117,16 +115,12 @@ int ctl_expr(int a, int b, int flags)
 }
 
 /* pimd's own idioms */
-void ctl_idioms(uint32_t src, uint32_t grp)
+void ctl_idioms(uint32_t src)
 {
 	uint16_t vifi;
 
-	logit(0, 0, "%s -> %s", inet_fmt(src, s1, sizeof(s1)),
-	      inet_fmt(grp, s1, sizeof(s1)));	/* inetfmt_alias */
-	logit(0, 0, "%s", inet_fmt(src, s1, sizeof(s2)));	/* inetfmt_mismatch */
-
 	vifi = find_vif_direct(src);
-	logit(0, 0, "%s", inet_fmt(uvifs[vifi].uv_lcl_addr, s1, sizeof(s1)));	/* unchecked_vif */
+	logit(0, 0, "%x", uvifs[vifi].uv_lcl_addr);	/* unchecked_vif */
 }
 
 /* A transfer compared against its length, in both the shapes a rule sees:

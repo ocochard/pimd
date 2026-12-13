@@ -714,8 +714,10 @@ Layers, roughly bottom-up:
   then applies `pimd.conf` (`config_vifs_from_file()`, one `parse_*()` per keyword). `vif.c` starts/stops
   vifs, maintains the register vif, and ages neighbors/queriers.
 - **Packet I/O.** `igmp.c` and `pim.c` own the raw sockets, receive buffers, checksums and
-  fragmentation, and dispatch to the protocol handlers. `inet.c` has address helpers, including the
-  `inet_fmt()`-into-`s1..s4` static-buffer idiom used all over the logs.
+  fragmentation, and dispatch to the protocol handlers. `inet.c` has address helpers; a log line
+  formats an address with `INET_FMT(addr)` and a network with `NETNAME(addr, mask)` (`defs.h`), each
+  into a buffer of its own that lives until the end of the enclosing block, so the pointer must not
+  be kept past it.
 - **Protocol state machines.** `pim_proto.c` (the largest file) implements one
   `receive_pim_*()`/`send_pim_*()` pair per message type: hello/DR election, register and
   register-stop, join/prune (with the `build_jp_message_t` per-neighbor message builder and
@@ -809,7 +811,7 @@ Four rules this tree wants at the point of writing, ahead of any wider review:
 - **Remediated code still follows the conventions above.** Keep the surrounding indentation style;
   a security fix is not a licence to reformat.
 
-`rules/security.cocci` is the part of that checklist a machine can decide, as twenty-six semantic
+`rules/security.cocci` is the part of that checklist a machine can decide, as twenty-four semantic
 patches for Coccinelle's `spatch(1)`. Run it with `rules/run.sh`, which makes two passes and needs
 both to hold: every rule has to fire on `rules/control.c`, and `src/` and `lib/` have to stay
 silent. The control pass is the point -- `spatch` prints nothing both when a rule finds nothing and
@@ -949,13 +951,14 @@ reply longer than the socket buffer was truncated rather than finished. `read()`
 deliberately outside the rule: asking whether a buffer came back full is also how a reader asks
 whether there is more, which `pimctl.c` does, and a pattern cannot tell that from an error test.
 
-Four other rules are about this tree rather than about C, and are the ones worth adding to: a
+Two other rules are about this tree rather than about C, and are the ones worth adding to: a
 `receive_pim_*()` that never compares its `len` argument to anything (the `receive_pim_assert()`
-bug above, as a pattern), a `uvifs[]` subscript taking a vif index straight from `find_vif_direct()`
-or `local_address()` without testing it against `NO_VIF` -- which is `MAXVIFS`, one past the end of
-the array -- and the two about the `s1..s4` static buffers of `inet.c`: one call formatting two
-addresses into the same one prints the second twice, and `inet_fmt(a, s1, sizeof(s2))` sizes a
-buffer by another. The rest are the ordinary C classes, grouped by the section of
+bug above, as a pattern), and a `uvifs[]` subscript taking a vif index straight from
+`find_vif_direct()` or `local_address()` without testing it against `NO_VIF` -- which is
+`MAXVIFS`, one past the end of the array.  Two more guarded the `s1..s4` static buffers `inet.c`
+used to format addresses into, one call formatting two addresses into the same one and a buffer
+sized by another; `INET_FMT()` and `NETNAME()` give every use a buffer of its own, so the buffers
+and both rules are gone. The rest are the ordinary C classes, grouped by the section of
 `doc/security-review-prompt.md` they come from. The format-string rules went in when nothing in
 the build looked for a `printf()` whose format is not a literal; `configure` probes `-Wformat=2`
 now, which covers the same ground, and they stay because the probe can drop it -- an older

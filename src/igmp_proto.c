@@ -230,7 +230,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 	 (vifi = find_vif_direct(src)) == NO_VIF) {
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_INFO, 0, "Ignoring group membership query from non-adjacent host %s",
-		  inet_fmt(src, s1, sizeof(s1)));
+		  INET_FMT(src));
 	return;
     }
 
@@ -254,7 +254,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 	    if (i == 1)
 		logit(LOG_WARNING, 0, "Received IGMP v%d query from %s on %s,"
 		      " but interface is in IGMP v%d network compatibility mode",
-		      igmp_version, inet_fmt(src, s1, sizeof(s1)),
+		      igmp_version, INET_FMT(src),
 		      v->uv_name, mode);
 	    return;
 	}
@@ -278,8 +278,8 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 
 	if (ntohl(src) < ntohl(cur)) {
 	    IF_DEBUG(DEBUG_IGMP) {
-		logit(LOG_DEBUG, 0, "new querier %s (was %s) on %s", inet_fmt(src, s1, sizeof(s1)),
-		      v->uv_querier ? inet_fmt(v->uv_querier->al_addr, s2, sizeof(s2)) : "me",
+		logit(LOG_DEBUG, 0, "new querier %s (was %s) on %s", INET_FMT(src),
+		      v->uv_querier ? INET_FMT(v->uv_querier->al_addr) : "me",
 		      v->uv_name);
 	    }
 
@@ -318,7 +318,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 
 	IF_DEBUG(DEBUG_IGMP) {
 	    logit(LOG_DEBUG, 0, "Group-specific membership query for %s from %s on vif %d, timer %d",
-		  inet_fmt(group, s2, sizeof(s2)), inet_fmt(src, s1, sizeof(s1)), vifi, tmo);
+		  INET_FMT(group), INET_FMT(src), vifi, tmo);
 	}
 
 	for (g = v->uv_groups; g != NULL; g = g->al_next) {
@@ -333,7 +333,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 		g->al_timerid = SetTimer(vifi, g, 0, g->al_timer);
 		IF_DEBUG(DEBUG_IGMP) {
 		    logit(LOG_DEBUG, 0, "Timer for grp %s on vif %d set to %u",
-			  inet_fmt(group, s2, sizeof(s2)), vifi, g->al_timer);
+			  INET_FMT(group), vifi, g->al_timer);
 		}
 		break;
 	    }
@@ -351,15 +351,16 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
     struct uvif *v;
     struct listaddr *g;
     struct listaddr *s = NULL;
+    char src_str[MAX_INET_BUF_LEN], ssm_str[MAX_INET_BUF_LEN], grp_str[MAX_INET_BUF_LEN];
 
-    inet_fmt(igmp_src, s1, sizeof(s1));
-    inet_fmt(ssm_src, s2, sizeof(s2));
-    inet_fmt(group, s3, sizeof(s3));
+    inet_fmt(igmp_src, src_str, sizeof(src_str));
+    inet_fmt(ssm_src, ssm_str, sizeof(ssm_str));
+    inet_fmt(group, grp_str, sizeof(grp_str));
 
     /* Do not filter LAN scoped groups */
     if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP) { /* group <= 224.0.0.255? */
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "    %-16s LAN scoped group, skipping.", s3);
+	    logit(LOG_DEBUG, 0, "    %-16s LAN scoped group, skipping.", grp_str);
 	return;
     }
 
@@ -386,7 +387,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	(igmp_report_type == IGMP_V1_MEMBERSHIP_REPORT ||
 	 igmp_report_type == IGMP_V2_MEMBERSHIP_REPORT)) {
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "    %-16s any-source report for an SSM group, ignoring.", s3);
+	    logit(LOG_DEBUG, 0, "    %-16s any-source report for an SSM group, ignoring.", grp_str);
 	return;
     }
 
@@ -394,14 +395,14 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	 (vifi = find_vif_direct(igmp_src)) == NO_VIF) {
 	IF_DEBUG(DEBUG_IGMP) {
 	    logit(LOG_INFO, 0, "Ignoring group membership report from non-adjacent host %s",
-		  inet_fmt(igmp_src, s1, sizeof(s1)));
+		  INET_FMT(igmp_src));
 	}
 	return;
     }
 
     IF_DEBUG(DEBUG_IGMP)
 	logit(LOG_DEBUG, 0, "%s(): igmp_src %s ssm_src %s group %s report_type %i",
-	      __func__, s1, s2, s3, igmp_report_type);
+	      __func__, src_str, ssm_str, grp_str, igmp_report_type);
 
     v = &uvifs[vifi];
 
@@ -416,7 +417,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	if (!v->uv_grp_warn) {
 	    logit(LOG_WARNING, 0, "Refusing IGMP membership for %s from %s on %s"
 		  " (igmp-accept-groups in %s says which groups are taken)",
-		  s3, s1, v->uv_name, config_file);
+		  grp_str, src_str, v->uv_name, config_file);
 	    v->uv_grp_warn = 1;
 	}
 
@@ -435,7 +436,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 
 		if (g->al_pv > 1) {
 		    IF_DEBUG(DEBUG_IGMP)
-			logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v1 for group %s", s3);
+			logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v1 for group %s", grp_str);
 		    g->al_pv = 1;
 		}
 	    } else if (igmp_report_type == IGMP_V2_MEMBERSHIP_REPORT) {
@@ -443,7 +444,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 
 		if (g->al_pv > 2) {
 		    IF_DEBUG(DEBUG_IGMP)
-			logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", s3);
+			logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", grp_str);
 		    g->al_pv = 2;
 		}
 	    }
@@ -470,8 +471,8 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 		    num++;
 		    IF_DEBUG(DEBUG_IGMP)
 			logit(LOG_DEBUG, 0, "%s(): Seek source %s, curr=%s", __func__,
-			      inet_fmt(ssm_src, s1, sizeof(s1)),
-			      inet_fmt(s->al_addr, s2, sizeof(s2)));
+			      INET_FMT(ssm_src),
+			      INET_FMT(s->al_addr));
 		    if (ssm_src == s->al_addr) {
 			IF_DEBUG(DEBUG_IGMP)
 			    logit(LOG_DEBUG, 0, "%s(): Source found", __func__);
@@ -485,7 +486,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 		     * sources a group may name, so pimd has to. */
 		    if (num >= IGMP_MAX_SOURCES) {
 			logit(LOG_INFO, 0, "Ignoring source %s for group %s from %s, already"
-			      " holding the %d source limit", s2, s3, s1, IGMP_MAX_SOURCES);
+			      " holding the %d source limit", ssm_str, grp_str, src_str, IGMP_MAX_SOURCES);
 			return;
 		    }
 
@@ -500,7 +501,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 		    g->al_sources = s;
 
 		    IF_DEBUG(DEBUG_IGMP)
-			logit(LOG_DEBUG, 0, "%s(): Source %s added to g:%p", __func__, s2, g);
+			logit(LOG_DEBUG, 0, "%s(): Source %s added to g:%p", __func__, ssm_str, g);
 		}
 	    }
 
@@ -510,11 +511,11 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	    /* if (v->uv_flags & VIFF_DR) */
 	    if (IN_PIM_SSM_RANGE(group)) {
 		IF_DEBUG(DEBUG_IGMP)
-		    logit(LOG_INFO, 0, "Add leaf (%s,%s)", s1, s3);
+		    logit(LOG_INFO, 0, "Add leaf (%s,%s)", src_str, grp_str);
 		add_leaf(vifi, ssm_src, group);
 	    } else {
 		IF_DEBUG(DEBUG_IGMP)
-		    logit(LOG_INFO, 0, "Add leaf (*,%s)", s3);
+		    logit(LOG_INFO, 0, "Add leaf (*,%s)", grp_str);
 		add_leaf(vifi, INADDR_ANY_N, group);
 	    }
 	    break;
@@ -534,11 +535,11 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	g->al_addr = group;
 	if (igmp_report_type == IGMP_V1_MEMBERSHIP_REPORT) {
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v1 for group %s", s3);
+		logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v1 for group %s", grp_str);
 	    g->al_pv = 1;
 	} else if (igmp_report_type == IGMP_V2_MEMBERSHIP_REPORT) {
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", s3);
+		logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", grp_str);
 	    g->al_pv = 2;
 	} else {
 	    g->al_pv = 3;
@@ -561,7 +562,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	    s->al_next = g->al_sources;
 	    g->al_sources = s;
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_DEBUG, 0, "%s(): Source %s added to new g:%p", __func__, s2, g);
+		logit(LOG_DEBUG, 0, "%s(): Source %s added to new g:%p", __func__, ssm_str, g);
 	}
 
 	/** set a timer for expiration **/
@@ -581,11 +582,11 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	/* if (v->uv_flags & VIFF_DR) */
 	if (IN_PIM_SSM_RANGE(group)) {
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_INFO, 0, "SSM group order from  %s (%s,%s)", s1, s2, s3);
+		logit(LOG_INFO, 0, "SSM group order from  %s (%s,%s)", src_str, ssm_str, grp_str);
 	    add_leaf(vifi, ssm_src, group);
 	} else {
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_INFO, 0, "ASM group order from  %s (*,%s)", s1, s3);
+		logit(LOG_INFO, 0, "ASM group order from  %s (*,%s)", src_str, grp_str);
 	    add_leaf(vifi, INADDR_ANY_N, group);
 	}
     }
@@ -598,22 +599,23 @@ void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
     vifi_t vifi;
     struct uvif *v;
     struct listaddr *g;
+    char src_str[MAX_INET_BUF_LEN], dst_str[MAX_INET_BUF_LEN], grp_str[MAX_INET_BUF_LEN];
 
-    inet_fmt(src, s1, sizeof(s1));
-    inet_fmt(dst, s2, sizeof(s2));
-    inet_fmt(group, s3, sizeof(s3));
+    inet_fmt(src, src_str, sizeof(src_str));
+    inet_fmt(dst, dst_str, sizeof(dst_str));
+    inet_fmt(group, grp_str, sizeof(grp_str));
 
     /* TODO: modify for DVMRP ??? */
     if ((vifi = find_vif(ifi)) == NO_VIF &&
 	 (vifi = find_vif_direct(src)) == NO_VIF) {
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_INFO, 0, "ignoring group leave report from non-adjacent host %s",
-		  inet_fmt(src, s1, sizeof(s1)));
+		  INET_FMT(src));
 	return;
     }
 
     IF_DEBUG(DEBUG_IGMP)
-	logit(LOG_DEBUG, 0, "%s(): src %s dst %s group %s", __func__, s1, s2, s3);
+	logit(LOG_DEBUG, 0, "%s(): src %s dst %s group %s", __func__, src_str, dst_str, grp_str);
 
     v = &uvifs[vifi];
 
@@ -743,8 +745,8 @@ static void accept_sources(int ifi, int type, uint32_t src, const igmpv3_rec_t *
 	accept_group_report(ifi, src, ina, group, type);
 
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "Accepted, switch SPT (%s,%s)", inet_fmt(ina, s1, sizeof(s1)),
-		  inet_fmt(group, s2, sizeof(s2)));
+	    logit(LOG_DEBUG, 0, "Accepted, switch SPT (%s,%s)", INET_FMT(ina),
+		  INET_FMT(group));
 
         switch_shortest_path(ina, group);
     }
@@ -767,13 +769,13 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
     if (reportlen < 0 ||
 	igmpv3_parse_report(report, (size_t)reportlen, &cur, &report_type, &num_groups) != IGMPV3_OK) {
 	logit(LOG_INFO, 0, "Too short Membership Report from %s: %zd bytes",
-	      inet_fmt(src, s1, sizeof(s1)), reportlen);
+	      INET_FMT(src), reportlen);
 	return;
     }
 
     IF_DEBUG(DEBUG_IGMP)
 	logit(LOG_DEBUG, 0, "IGMP v3 report, %zd bytes, from %s to %s with %d group records.",
-	      reportlen, inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)), num_groups);
+	      reportlen, INET_FMT(src), INET_FMT(dst), num_groups);
 
     /* A record that does not fit ends the walk, and the records before it
      * have been acted on, as they always were. */
@@ -797,7 +799,7 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 	num_sources = rec_num_sources;
 	if (num_sources > IGMP_MAX_SOURCES) {
 	    logit(LOG_INFO, 0, "Group record for %s from %s names %d sources, using the first %d",
-		  inet_fmt(rec_group.s_addr, s1, sizeof(s1)), inet_fmt(src, s2, sizeof(s2)),
+		  INET_FMT(rec_group.s_addr), INET_FMT(src),
 		  rec_num_sources, IGMP_MAX_SOURCES);
 	    num_sources = IGMP_MAX_SOURCES;
 	}
@@ -854,7 +856,7 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 
 		    IF_DEBUG(DEBUG_IGMP)
 			logit(LOG_DEBUG, 0, "Remove source[%d] (%s,%s)", j,
-			      inet_fmt(gsrc, s1, sizeof(s1)), inet_ntoa(rec_group));
+			      INET_FMT(gsrc), inet_ntoa(rec_group));
 		    accept_leave_message(ifi, src, gsrc, rec_group.s_addr);
 		    IF_DEBUG(DEBUG_IGMP)
 			logit(LOG_DEBUG, 0, "Accepted");
@@ -909,10 +911,9 @@ static void DelVif(void *arg)
 	struct listaddr *curr, *prev = NULL;
 
 	for (curr = group->al_sources; curr; prev = curr, curr = curr->al_next) {
-	    inet_fmt(cbk->source, s1, sizeof(s1));
-	    inet_fmt(curr->al_addr, s2, sizeof(s2));
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_DEBUG, 0, "DelVif: Seek source %s, curr=%s (%p)", s1, s2, curr);
+		logit(LOG_DEBUG, 0, "DelVif: Seek source %s, curr=%s (%p)",
+		      INET_FMT(cbk->source), INET_FMT(curr->al_addr), curr);
 
 	    if (curr->al_addr == cbk->source) {
 		if (!prev)
@@ -933,7 +934,7 @@ static void DelVif(void *arg)
 	if (group->al_sources) {
 	    IF_DEBUG(DEBUG_IGMP)
 		logit(LOG_DEBUG, 0, "DelVif: Not last source, g->al_sources --> %s",
-		      inet_fmt(group->al_sources->al_addr, s1, sizeof(s1)));
+		      INET_FMT(group->al_sources->al_addr));
 	    delete_leaf(vifi, cbk->source, group->al_addr);
 	    free(cbk);
 
@@ -952,14 +953,13 @@ static void DelVif(void *arg)
 	DeleteTimer(group->al_versiontimer);
 
     if (IN_PIM_SSM_RANGE(group->al_addr)) {
-	inet_fmt(group->al_addr, s1, sizeof(s1));
-	inet_fmt(cbk->source, s2, sizeof(s2));
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_DEBUG, 0, "SSM range, source specific delete");
 
 	/* delete (S,G) entry */
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "DelVif: vif:%d(%s), (S=%s,G=%s)", vifi, v->uv_name, s2, s1);
+	    logit(LOG_DEBUG, 0, "DelVif: vif:%d(%s), (S=%s,G=%s)", vifi, v->uv_name,
+		  INET_FMT(cbk->source), INET_FMT(group->al_addr));
 	delete_leaf(vifi, cbk->source, group->al_addr);
     } else {
 	delete_leaf(vifi, INADDR_ANY_N, group->al_addr);
@@ -999,7 +999,7 @@ static void switch_version(void *arg)
 	cbk->g->al_pv += 1;
 
     logit(LOG_INFO, 0, "Switch IGMP compatibility mode back to v%d for group %s",
-	  cbk->g->al_pv, inet_fmt(cbk->g->al_addr, s1, sizeof(s1)));
+	  cbk->g->al_pv, INET_FMT(cbk->g->al_addr));
 
     /* One version per timeout, and the next one needs a timer of its own:
      * RFC 3376 sec. 7.3.2 keeps an Older Version Host Present timer per

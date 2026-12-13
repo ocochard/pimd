@@ -14,13 +14,6 @@
 #include "defs.h"
 
 
-/*
- * Exported variables.
- */
-char s1[MAX_INET_BUF_LEN];		/* buffers to hold the string representations  */
-char s2[MAX_INET_BUF_LEN];		/* of IP addresses, to be passed to inet_fmt() */
-char s3[MAX_INET_BUF_LEN];
-char s4[MAX_INET_BUF_LEN];
 
 
 /*
@@ -260,22 +253,19 @@ static void domask(char *dst, size_t len, uint32_t addr, uint32_t mask)
 }
 
 /*
- * Return the name of the network whose address is given.
+ * Write the name of the network whose address is given into s, and return s.
  * The address is assumed to be that of a net or subnet, not a host.
  */
-char *netname(uint32_t addr, uint32_t mask)
+char *netname(uint32_t addr, uint32_t mask, char *s, size_t len)
 {
-    static char line[MAXHOSTNAMELEN + 4];
-    uint32_t omask;
     uint32_t i;
 
     i = ntohl(addr);
-    omask = mask = ntohl(mask);
-    snprintf(line, sizeof(line), "%u.%u.%u.%u", C(i >> 24),
-             C(i >> 16), C(i >> 8), C(i));
-    domask(line + strlen(line), sizeof(line) - strlen(line), i, omask);
+    mask = ntohl(mask);
+    snprintf(s, len, "%u.%u.%u.%u", C(i >> 24), C(i >> 16), C(i >> 8), C(i));
+    domask(s + strlen(s), len - strlen(s), i, mask);
 
-    return line;
+    return s;
 }
 
 /**

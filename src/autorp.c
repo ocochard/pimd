@@ -230,7 +230,7 @@ static int autorp_accepted_from(uint32_t from)
     if (!autorp_acl_said) {
 	logit(LOG_WARNING, 0, "Auto-RP: refusing messages from %s"
 	      " (autorp accept-from in %s says who may send them)",
-	      inet_fmt(from, s1, sizeof(s1)), config_file);
+	      INET_FMT(from), config_file);
 	autorp_acl_said = TRUE;
     }
 
@@ -296,8 +296,8 @@ static struct autorp_map *autorp_map_get(struct autorp_map **head, uint32_t rp_a
 	if (!autorp_limit_said) {
 	    logit(LOG_WARNING, 0, "Auto-RP mapping limit of %u reached, refusing %s for %s"
 		  " (autorp-limit in %s raises it)", autorp_limit,
-		  inet_fmt(rp_addr, s1, sizeof(s1)),
-		  netname(group_addr, group_mask), config_file);
+		  INET_FMT(rp_addr),
+		  NETNAME(group_addr, group_mask), config_file);
 	    autorp_limit_said = TRUE;
 	}
 
@@ -395,7 +395,7 @@ static void autorp_learn(uint32_t from, uint32_t rp_addr, uint16_t holdtime,
     if (masklen > 32) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: mask length %u from %s is not a prefix",
-		  masklen, inet_fmt(from, s1, sizeof(s1)));
+		  masklen, INET_FMT(from));
 	return;
     }
 
@@ -405,7 +405,7 @@ static void autorp_learn(uint32_t from, uint32_t rp_addr, uint16_t holdtime,
     if (!IN_MULTICAST(ntohl(group_addr))) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: %s is not a group prefix, from %s",
-		  netname(group_addr, group_mask), inet_fmt(from, s1, sizeof(s1)));
+		  NETNAME(group_addr, group_mask), INET_FMT(from));
 	return;
     }
 
@@ -423,13 +423,13 @@ static void autorp_learn(uint32_t from, uint32_t rp_addr, uint16_t holdtime,
 	 * the groups have none, not that they have that one. */
 	if (negative)
 	    logit(LOG_DEBUG, 0, "Auto-RP: deny for %s, holdtime %u, from %s",
-		  netname(group_addr, group_mask), holdtime,
-		  inet_fmt(from, s1, sizeof(s1)));
+		  NETNAME(group_addr, group_mask), holdtime,
+		  INET_FMT(from));
 	else
 	    logit(LOG_DEBUG, 0, "Auto-RP: RP %s for %s, holdtime %u, from %s",
-		  inet_fmt(rp_addr, s2, sizeof(s2)),
-		  netname(group_addr, group_mask), holdtime,
-		  inet_fmt(from, s1, sizeof(s1)));
+		  INET_FMT(rp_addr),
+		  NETNAME(group_addr, group_mask), holdtime,
+		  INET_FMT(from));
     }
 
     if (negative) {
@@ -474,8 +474,8 @@ static void autorp_announced_learn(uint32_t from, uint32_t rp_addr, uint16_t hol
 
     IF_DEBUG(DEBUG_PIM_CAND_RP)
 	logit(LOG_DEBUG, 0, "Auto-RP: %s announces %s for %s, holdtime %u",
-	      inet_fmt(from, s1, sizeof(s1)), negative ? "no RP" : "itself",
-	      netname(group_addr, group_mask), holdtime);
+	      INET_FMT(from), negative ? "no RP" : "itself",
+	      NETNAME(group_addr, group_mask), holdtime);
 }
 
 /*
@@ -504,14 +504,14 @@ void accept_autorp(uint32_t from, char *buf, size_t len)
     if (autorp_parse_hdr(&cur, &hdr, buf, len)) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: %zu bytes from %s is shorter than a header",
-		  len, inet_fmt(from, s1, sizeof(s1)));
+		  len, INET_FMT(from));
 	return;
     }
 
     if (hdr.version != AUTORP_VERSION) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: version %u from %s, expected %u",
-		  hdr.version, inet_fmt(from, s1, sizeof(s1)), AUTORP_VERSION);
+		  hdr.version, INET_FMT(from), AUTORP_VERSION);
 	return;
     }
 
@@ -525,14 +525,14 @@ void accept_autorp(uint32_t from, char *buf, size_t len)
     if (hdr.type == AUTORP_TYPE_ANNOUNCE && !autorp_agent_flag) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: type %u from %s is not an RP-mapping message",
-		  hdr.type, inet_fmt(from, s1, sizeof(s1)));
+		  hdr.type, INET_FMT(from));
 	return;
     }
 
     if (hdr.type != AUTORP_TYPE_MAPPING && hdr.type != AUTORP_TYPE_ANNOUNCE) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: type %u from %s is neither an announcement"
-		  " nor a mapping", hdr.type, inet_fmt(from, s1, sizeof(s1)));
+		  " nor a mapping", hdr.type, INET_FMT(from));
 	return;
     }
 
@@ -547,8 +547,8 @@ void accept_autorp(uint32_t from, char *buf, size_t len)
 	from != autorp_agent_addr && ntohl(from) > ntohl(autorp_agent_addr)) {
 	if (autorp_agent_better != from)
 	    logit(LOG_INFO, 0, "Auto-RP: %s is the mapping agent, %s stays quiet",
-		  inet_fmt(from, s1, sizeof(s1)),
-		  inet_fmt(autorp_agent_addr, s2, sizeof(s2)));
+		  INET_FMT(from),
+		  INET_FMT(autorp_agent_addr));
 
 	autorp_agent_better = from;
 	SET_TIMER(autorp_agent_better_timer, 3 * autorp_agent_interval);
@@ -563,7 +563,7 @@ void accept_autorp(uint32_t from, char *buf, size_t len)
 	if (!inet_valid_host(pfx.rp_addr)) {
 	    IF_DEBUG(DEBUG_PIM_CAND_RP)
 		logit(LOG_DEBUG, 0, "Auto-RP: %s from %s is not a valid RP address",
-		      inet_fmt(pfx.rp_addr, s2, sizeof(s2)), inet_fmt(from, s1, sizeof(s1)));
+		      INET_FMT(pfx.rp_addr), INET_FMT(from));
 	    continue;
 	}
 
@@ -578,11 +578,11 @@ void accept_autorp(uint32_t from, char *buf, size_t len)
     if (rc == AUTORP_PARSE_SHORT_RP) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: message from %s ends inside an RP block",
-		  inet_fmt(from, s1, sizeof(s1)));
+		  INET_FMT(from));
     } else if (rc == AUTORP_PARSE_SHORT_GRP) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: message from %s ends inside a group prefix",
-		  inet_fmt(from, s1, sizeof(s1)));
+		  INET_FMT(from));
     }
 }
 
@@ -674,7 +674,7 @@ static void autorp_send_announce(void)
 
     IF_DEBUG(DEBUG_PIM_CAND_RP)
 	logit(LOG_DEBUG, 0, "Auto-RP: announcing %s for %u prefix%s, holdtime %u",
-	      inet_fmt(autorp_announce_addr, s1, sizeof(s1)), count,
+	      INET_FMT(autorp_announce_addr), count,
 	      count == 1 ? "" : "es", autorp_announce_holdtime);
 
     autorp_send(AUTORP_ANNOUNCE_GROUP, autorp_announce_ttl, msg, len);
@@ -753,7 +753,7 @@ static void autorp_send_mapping(void)
     if (autorp_agent_better != INADDR_ANY_N) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: not sending mappings, %s is the agent",
-		  inet_fmt(autorp_agent_better, s1, sizeof(s1)));
+		  INET_FMT(autorp_agent_better));
 	return;
     }
 
@@ -783,7 +783,7 @@ static void autorp_send_mapping(void)
 	if (!pim_writer_room(&w, AUTORP_RP_LEN + grpcnt * AUTORP_GRP_LEN)) {
 	    logit(LOG_WARNING, 0, "Auto-RP: the mapping message is full, %s left out"
 		  " (the domain wants more than one agent, or fewer prefixes)",
-		  inet_fmt(rp->rp_addr, s1, sizeof(s1)));
+		  INET_FMT(rp->rp_addr));
 	    break;
 	}
 
@@ -814,7 +814,7 @@ static void autorp_send_mapping(void)
     IF_DEBUG(DEBUG_PIM_CAND_RP)
 	logit(LOG_DEBUG, 0, "Auto-RP: mapping %u RP%s as agent %s, holdtime %u",
 	      rpcnt, rpcnt == 1 ? "" : "s",
-	      inet_fmt(autorp_agent_addr, s1, sizeof(s1)), autorp_agent_holdtime);
+	      INET_FMT(autorp_agent_addr), autorp_agent_holdtime);
 
     autorp_send(AUTORP_DISCOVERY_GROUP, autorp_agent_ttl, msg, pim_writer_used(&w, msg));
 }
@@ -845,8 +845,8 @@ static void age_autorp_list(struct autorp_map **head, const char *what)
 
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_DEBUG, 0, "Auto-RP: %s %s for %s timed out", what,
-		  map->negative ? "deny" : inet_fmt(map->rp_addr, s1, sizeof(s1)),
-		  netname(map->group_addr, map->group_mask));
+		  map->negative ? "deny" : INET_FMT(map->rp_addr),
+		  NETNAME(map->group_addr, map->group_mask));
 
 	if (prev)
 	    prev->next = next;
@@ -880,8 +880,8 @@ void age_autorp(void)
     if (autorp_agent_better != INADDR_ANY_N) {
 	IF_TIMEOUT(autorp_agent_better_timer) {
 	    logit(LOG_INFO, 0, "Auto-RP: %s stopped sending mappings, %s speaks again",
-		  inet_fmt(autorp_agent_better, s1, sizeof(s1)),
-		  inet_fmt(autorp_agent_addr, s2, sizeof(s2)));
+		  INET_FMT(autorp_agent_better),
+		  INET_FMT(autorp_agent_addr));
 	    autorp_agent_better = INADDR_ANY_N;
 	}
     }
@@ -952,7 +952,7 @@ static void autorp_relay(uint32_t from, uint32_t group, int ttl, vifi_t iif,
     if (iplen > AUTORP_RELAY_MAX) {
 	if (!autorp_relay_said) {
 	    logit(LOG_WARNING, 0, "Auto-RP: %zu bytes from %s is more than the listener relays",
-		  len, inet_fmt(from, s1, sizeof(s1)));
+		  len, INET_FMT(from));
 	    autorp_relay_said = TRUE;
 	}
 
@@ -1011,7 +1011,7 @@ static void autorp_relay(uint32_t from, uint32_t group, int ttl, vifi_t iif,
 	else
 	    IF_DEBUG(DEBUG_PIM_CAND_RP)
 		logit(LOG_DEBUG, 0, "Auto-RP: relayed %s from %s onto %s, TTL %u",
-		      inet_fmt(group, s1, sizeof(s1)), inet_fmt(from, s2, sizeof(s2)),
+		      INET_FMT(group), INET_FMT(from),
 		      uv->uv_name, ttl - 1);
     }
 }
@@ -1153,7 +1153,7 @@ static void autorp_read(int sd)
 		logit(LOG_WARNING, 0, "Auto-RP: the listener has no %s for a datagram"
 		      " from %s, not relaying",
 		      ttl < 0 ? "TTL" : "arrival interface",
-		      inet_fmt(from.sin_addr.s_addr, s1, sizeof(s1)));
+		      INET_FMT(from.sin_addr.s_addr));
 		autorp_listener_said = TRUE;
 	    }
 	} else if (autorp_accepted_from(from.sin_addr.s_addr) &&
@@ -1229,8 +1229,8 @@ static void autorp_relay_init(void)
 
     autorp_relay_socket = sd;
     logit(LOG_INFO, 0, "Auto-RP: listener relaying %s and %s between PIM interfaces",
-	  inet_fmt(htonl(AUTORP_ANNOUNCE_GROUP), s1, sizeof(s1)),
-	  inet_fmt(htonl(AUTORP_DISCOVERY_GROUP), s2, sizeof(s2)));
+	  INET_FMT(htonl(AUTORP_ANNOUNCE_GROUP)),
+	  INET_FMT(htonl(AUTORP_DISCOVERY_GROUP)));
 }
 
 void init_autorp(void)
@@ -1307,7 +1307,7 @@ void init_autorp(void)
 	logit(LOG_ERR, 0, "Failed registering the Auto-RP handler");
 
     logit(LOG_INFO, 0, "Auto-RP discovery listening on %s:%d",
-	  inet_fmt(htonl(AUTORP_DISCOVERY_GROUP), s1, sizeof(s1)), AUTORP_PORT);
+	  INET_FMT(htonl(AUTORP_DISCOVERY_GROUP)), AUTORP_PORT);
 }
 
 /*
@@ -1348,7 +1348,7 @@ int autorp_accept_add(uint32_t addr, uint32_t masklen)
     acl = calloc(1, sizeof(*acl));
     if (!acl) {
 	logit(LOG_WARNING, 0, "Out of memory when adding autorp accept-from %s/%u",
-	      inet_fmt(addr, s1, sizeof(s1)), masklen);
+	      INET_FMT(addr), masklen);
 	return FALSE;
     }
 
@@ -1360,7 +1360,7 @@ int autorp_accept_add(uint32_t addr, uint32_t masklen)
     autorp_acl_list = acl;
 
     logit(LOG_INFO, 0, "Auto-RP: accepting messages from %s/%u",
-	  inet_fmt(acl->addr, s1, sizeof(s1)), masklen);
+	  INET_FMT(acl->addr), masklen);
 
     return TRUE;
 }
@@ -1380,7 +1380,7 @@ void dump_autorp_acl(FILE *fp)
 	    char buf[32];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
-		     inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+		     INET_FMT(acl->addr), acl->masklen);
 
 	    struct ipc_field row[] = {
 		IPC_STR("Prefix", -18, buf),
@@ -1396,7 +1396,7 @@ void dump_autorp_acl(FILE *fp)
 
     fprintf(fp, "Auto-RP accept list  :");
     for (acl = autorp_acl_list; acl; acl = acl->next)
-	fprintf(fp, " %s/%u", inet_fmt(acl->addr, s1, sizeof(s1)), acl->masklen);
+	fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
     fprintf(fp, "\n");
 }
 
@@ -1555,10 +1555,10 @@ static void dump_autorp_map(FILE *fp, struct autorp_map *map)
 	snprintf(ht, sizeof(ht), "%u", map->holdtime);
 
     struct ipc_field row[] = {
-	IPC_STR("Group Address", -16, netname(map->group_addr, map->group_mask)),
-	IPC_STR("RP Address",	 -15, map->negative ? "DENY" : inet_fmt(map->rp_addr, s1, sizeof(s1))),
+	IPC_STR("Group Address", -16, NETNAME(map->group_addr, map->group_mask)),
+	IPC_STR("RP Address",	 -15, map->negative ? "DENY" : INET_FMT(map->rp_addr)),
 	IPC_STR("Holdtime",	   8, ht),
-	IPC_STR("Agent",	 -15, inet_fmt(map->origin, s2, sizeof(s2))),
+	IPC_STR("Agent",	 -15, INET_FMT(map->origin)),
 	IPC_END
     };
 
@@ -1611,11 +1611,11 @@ static void dump_autorp_config(FILE *fp)
 	struct autorp_prefix *pfx;
 
 	fprintf(fp, "Announcing %s every %u sec, holdtime %u, scope %u:\n",
-		inet_fmt(autorp_announce_addr, s1, sizeof(s1)),
+		INET_FMT(autorp_announce_addr),
 		autorp_announce_interval, autorp_announce_holdtime,
 		autorp_announce_ttl);
 	for (pfx = autorp_prefixes; pfx; pfx = pfx->next)
-	    fprintf(fp, "    %-18s %s\n", netname(pfx->group_addr, pfx->group_mask),
+	    fprintf(fp, "    %-18s %s\n", NETNAME(pfx->group_addr, pfx->group_mask),
 		    pfx->negative ? "deny" : "");
     }
 
@@ -1625,18 +1625,18 @@ static void dump_autorp_config(FILE *fp)
 
     if (autorp_agent_flag) {
 	fprintf(fp, "Mapping agent %s every %u sec, holdtime %u, scope %u%s\n",
-		inet_fmt(autorp_agent_addr, s1, sizeof(s1)),
+		INET_FMT(autorp_agent_addr),
 		autorp_agent_interval, autorp_agent_holdtime, autorp_agent_ttl,
 		autorp_agent_better != INADDR_ANY_N ? ", quiet" : "");
 
 	if (autorp_agent_better != INADDR_ANY_N)
 	    fprintf(fp, "    %s has the higher address and is the agent\n",
-		    inet_fmt(autorp_agent_better, s2, sizeof(s2)));
+		    INET_FMT(autorp_agent_better));
 
 	for (map = autorp_announced; map; map = map->next)
 	    fprintf(fp, "    heard %-15s for %-18s %s\n",
-		    inet_fmt(map->rp_addr, s1, sizeof(s1)),
-		    netname(map->group_addr, map->group_mask),
+		    INET_FMT(map->rp_addr),
+		    NETNAME(map->group_addr, map->group_mask),
 		    map->negative ? "deny" : "");
     }
 }
@@ -1655,14 +1655,14 @@ static void dump_autorp_json(FILE *fp)
     ipc_kv_str(fp, "Discovery", autorp_enabled ? "enabled" : "disabled");
 
     ipc_kv_str(fp, "Announce address",
-	       announce ? inet_fmt(autorp_announce_addr, s1, sizeof(s1)) : NULL);
+	       announce ? INET_FMT(autorp_announce_addr) : NULL);
     ipc_kv_opt(fp, "Announce interval", announce, autorp_announce_interval);
     ipc_kv_opt(fp, "Announce holdtime", announce, autorp_announce_holdtime);
     ipc_kv_opt(fp, "Announce scope", announce, autorp_announce_ttl);
     ipc_table(fp, "Announced prefixes", "announce");
     for (pfx = announce ? autorp_prefixes : NULL; pfx; pfx = pfx->next) {
 	struct ipc_field row[] = {
-	    IPC_STR("Group Address", -18, netname(pfx->group_addr, pfx->group_mask)),
+	    IPC_STR("Group Address", -18, NETNAME(pfx->group_addr, pfx->group_mask)),
 	    IPC_STR("Deny",	       -4, pfx->negative ? "yes" : "no"),
 	    IPC_END
 	};
@@ -1675,17 +1675,17 @@ static void dump_autorp_json(FILE *fp)
 	       autorp_relay_socket > -1 ? "enabled" : "no socket");
 
     ipc_kv_str(fp, "Agent address",
-	       agent ? inet_fmt(autorp_agent_addr, s1, sizeof(s1)) : NULL);
+	       agent ? INET_FMT(autorp_agent_addr) : NULL);
     ipc_kv_opt(fp, "Agent interval", agent, autorp_agent_interval);
     ipc_kv_opt(fp, "Agent holdtime", agent, autorp_agent_holdtime);
     ipc_kv_opt(fp, "Agent scope", agent, autorp_agent_ttl);
     ipc_kv_str(fp, "Agent quiet for", agent && autorp_agent_better != INADDR_ANY_N
-	       ? inet_fmt(autorp_agent_better, s1, sizeof(s1)) : NULL);
+	       ? INET_FMT(autorp_agent_better) : NULL);
     ipc_table(fp, "Announcements heard", "heard");
     for (map = agent ? autorp_announced : NULL; map; map = map->next) {
 	struct ipc_field row[] = {
-	    IPC_STR("RP Address",    -15, inet_fmt(map->rp_addr, s1, sizeof(s1))),
-	    IPC_STR("Group Address", -18, netname(map->group_addr, map->group_mask)),
+	    IPC_STR("RP Address",    -15, INET_FMT(map->rp_addr)),
+	    IPC_STR("Group Address", -18, NETNAME(map->group_addr, map->group_mask)),
 	    IPC_STR("Deny",	       -4, map->negative ? "yes" : "no"),
 	    IPC_END
 	};

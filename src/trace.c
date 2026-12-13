@@ -105,19 +105,19 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
     if (datalen < 0 || mtrace_parse(data, (size_t)datalen, &qry)) {
         logit(LOG_WARNING, 0, "%s from %s to %s",
               "Non decipherable traceroute request received",
-              inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+              INET_FMT(src), INET_FMT(dst));
         return;
     }
 
     if (qry.type == QUERY) {
         IF_DEBUG(DEBUG_TRACE) {
             logit(LOG_DEBUG, 0, "Initial traceroute query rcvd from %s to %s",
-                  inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+                  INET_FMT(src), INET_FMT(dst));
 	}
     } else {
         IF_DEBUG(DEBUG_TRACE) {
             logit(LOG_DEBUG, 0, "In-transit traceroute query rcvd from %s to %s",
-                  inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+                  INET_FMT(src), INET_FMT(dst));
 	}
         if (IN_MULTICAST(ntohl(dst))) {
             IF_DEBUG(DEBUG_TRACE) {
@@ -137,10 +137,10 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
     }
 
     IF_DEBUG(DEBUG_TRACE) {
-        logit(LOG_DEBUG, 0, "s: %s g: %s d: %s ", inet_fmt(qry.src, s1, sizeof(s1)),
-              inet_fmt(group, s2, sizeof(s2)), inet_fmt(qry.dst, s3, sizeof(s3)));
+        logit(LOG_DEBUG, 0, "s: %s g: %s d: %s ", INET_FMT(qry.src),
+              INET_FMT(group), INET_FMT(qry.dst));
         logit(LOG_DEBUG, 0, "rttl: %d rd: %s", qry.rttl,
-              inet_fmt(qry.raddr, s1, sizeof(s1)));
+              INET_FMT(qry.raddr));
         logit(LOG_DEBUG, 0, "rcount:%d, qid:%06x", rcount, qry.qid);
     }
 
@@ -154,11 +154,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
             else
                 parent_address = INADDR_ANY;
             logit(LOG_DEBUG, 0, "mrt parent vif: %d rtr: %s metric: %d",
-                  mrt->incoming, inet_fmt(parent_address, s1, sizeof(s1)), mrt->metric);
-/* TODO
-   logit(LOG_DEBUG, 0, "mrt origin %s",
-   RT_FMT(rt, s1));
-*/
+                  mrt->incoming, INET_FMT(parent_address), mrt->metric);
         } else {
             logit(LOG_DEBUG, 0, "...no route");
         }
@@ -189,7 +185,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
 
         if (!mrt) {
             IF_DEBUG(DEBUG_TRACE) {
-                logit(LOG_DEBUG, 0, "Mcast traceroute: no route entry %s", inet_fmt(qry.src, s1, sizeof(s1)));
+                logit(LOG_DEBUG, 0, "Mcast traceroute: no route entry %s", INET_FMT(qry.src));
 	    }
             if (IN_MULTICAST(ntohl(dst)))
                 return;
@@ -199,7 +195,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
         if (vifi == NO_VIF) {
             /* The traceroute destination is not on one of my subnet vifs. */
             IF_DEBUG(DEBUG_TRACE) {
-                logit(LOG_DEBUG, 0, "Destination %s not an interface", inet_fmt(qry.dst, s1, sizeof(s1)));
+                logit(LOG_DEBUG, 0, "Destination %s not an interface", INET_FMT(qry.dst));
 	    }
             if (IN_MULTICAST(ntohl(dst)))
                 return;
@@ -208,7 +204,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
             IF_DEBUG(DEBUG_TRACE) {
                 logit(LOG_DEBUG, 0,
                       "Destination %s not on forwarding tree for src %s",
-                      inet_fmt(qry.dst, s1, sizeof(s1)), inet_fmt(qry.src, s2, sizeof(s2)));
+                      INET_FMT(qry.dst), INET_FMT(qry.src));
 	    }
             if (IN_MULTICAST(ntohl(dst)))
                 return;
@@ -247,7 +243,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
     pim_writer_init(&w, start, SEND_BUF_SIZE - IP_IGMP_HEADER_LEN - IGMP_MINLEN);
     if (!pim_put_bytes(&w, data, (size_t)datalen)) {
         logit(LOG_WARNING, 0, "Mcast traceroute from %s is %d bytes, too long to answer",
-              inet_fmt(src, s1, sizeof(s1)), datalen);
+              INET_FMT(src), datalen);
         return;
     }
 
@@ -320,7 +316,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
         if (vifi != NO_VIF && !PIMD_VIFM_ISSET(vifi, mrt->oifs)) {
             IF_DEBUG(DEBUG_TRACE)
                 logit(LOG_DEBUG, 0, "Destination %s not on forwarding tree for src %s",
-                      inet_fmt(qry.dst, s1, sizeof(s1)), inet_fmt(qry.src, s2, sizeof(s2)));
+                      INET_FMT(qry.dst), INET_FMT(qry.src));
             resp.tr_rflags = TR_WRONG_IF;
         }
     }
@@ -362,8 +358,8 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
 	if (phys_vif != -1) {
 	    IF_DEBUG(DEBUG_TRACE)
 		logit(LOG_DEBUG, 0, "Sending reply to %s from %s",
-		      inet_fmt(dst, s1, sizeof(s1)),
-		      inet_fmt(uvifs[phys_vif].uv_lcl_addr, s2, sizeof(s2)));
+		      INET_FMT(dst),
+		      INET_FMT(uvifs[phys_vif].uv_lcl_addr));
 	    k_set_ttl(igmp_socket, qry.rttl);
 	    send_igmp(igmp_send_buf, uvifs[phys_vif].uv_lcl_addr, dst,
 		      resptype, no, group, datalen);
@@ -375,7 +371,7 @@ void accept_mtrace(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int
 	IF_DEBUG(DEBUG_TRACE) {
 	    logit(LOG_DEBUG, 0, "Sending %s to %s from %s",
 		  resptype == IGMP_MTRACE_RESP ?  "reply" : "request on",
-		  inet_fmt(dst, s1, sizeof(s1)), inet_fmt(src, s2, sizeof(s2)));
+		  INET_FMT(dst), INET_FMT(src));
 	}
 	/* A query passed on goes to the upstream router, a neighbour on
 	 * the link it came in on, so TTL 1 reaches it -- and is what gets

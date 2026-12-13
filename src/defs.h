@@ -322,11 +322,17 @@ extern int		udp_socket;
 
 extern int		vifs_down;
 
-#define MAX_INET_BUF_LEN 19
-extern char		s1[MAX_INET_BUF_LEN];
-extern char		s2[MAX_INET_BUF_LEN];
-extern char		s3[MAX_INET_BUF_LEN];
-extern char		s4[MAX_INET_BUF_LEN];
+#define MAX_INET_BUF_LEN	sizeof("255.255.255.255/32")
+#define NETNAME_BUF_LEN		sizeof("255.255.255.255&0xffffffff")
+
+/*
+ * An address, or a network and its mask, as text.  Each use formats into a
+ * buffer of its own, a compound literal that lives until the end of the
+ * enclosing block, so that two in one statement cannot print the same
+ * buffer twice.  Do not keep the pointer past that block.
+ */
+#define INET_FMT(addr)		inet_fmt((addr), (char[MAX_INET_BUF_LEN]){ 0 }, MAX_INET_BUF_LEN)
+#define NETNAME(addr, mask)	netname((addr), (mask), (char[NETNAME_BUF_LEN]){ 0 }, NETNAME_BUF_LEN)
 
 
 #ifndef IGMP_MEMBERSHIP_QUERY
@@ -464,7 +470,7 @@ extern int	inet_valid_host		(uint32_t naddr);
 extern int	inet_valid_mask		(uint32_t mask);
 extern int	inet_valid_subnet	(uint32_t nsubnet, uint32_t nmask);
 extern char	*inet_fmt		(uint32_t addr, char *s, size_t len);
-extern char	*netname		(uint32_t addr, uint32_t mask);
+extern char	*netname		(uint32_t addr, uint32_t mask, char *s, size_t len);
 extern uint32_t	inet_parse		(char *s, int n);
 
 /* autorp.c */

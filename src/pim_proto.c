@@ -271,7 +271,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
 	if (local_address(src) == NO_VIF) {
 	    IF_DEBUG(DEBUG_PIM_HELLO)
 		logit(LOG_DEBUG, 0, "Ignoring PIM_HELLO from non-neighbor router %s",
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(src));
 	}
 
 	return FALSE;
@@ -289,7 +289,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
     if (v->uv_flags & VIFF_PASSIVE) {
 	IF_DEBUG(DEBUG_PIM_HELLO)
 	    logit(LOG_DEBUG, 0, "Ignoring PIM HELLO from %s, %s is passive",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -303,7 +303,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
     if (!pim_nbr_accepted(vifi, src)) {
 	IF_DEBUG(DEBUG_PIM_HELLO)
 	    logit(LOG_NOTICE, 0, "Ignoring PIM HELLO from %s on %s, not in its accept-nbr-from list",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -314,7 +314,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
 
     IF_DEBUG(DEBUG_PIM_HELLO)
 	logit(LOG_DEBUG, 0, "PIM HELLO from %s: holdtime %u, DR priority %u, GenID 0x%04x",
-	      inet_fmt(src, s1, sizeof(s1)), opts.holdtime, opts.dr_prio, opts.genid);
+	      INET_FMT(src), opts.holdtime, opts.dr_prio, opts.genid);
 
     for (prev_nbr = NULL, nbr = v->uv_pim_neighbors; nbr; prev_nbr = nbr, nbr = nbr->next) {
 	/* The PIM neighbors are sorted in decreasing order of the
@@ -333,7 +333,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
 		 */
 		IF_DEBUG(DEBUG_PIM_HELLO)
 		    logit(LOG_INFO, 0, "PIM HELLO received: neighbor %s going down",
-			  inet_fmt(src, s1, sizeof(s1)));
+			  INET_FMT(src));
 		delete_pim_nbr(nbr);
 
 		return TRUE;
@@ -370,7 +370,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
      * It must be added right after `prev_nbr`
      */
     IF_DEBUG(DEBUG_PIM_HELLO)
-	logit(LOG_INFO, 0, "Received PIM HELLO from new neighbor %s", inet_fmt(src, s1, sizeof(s1)));
+	logit(LOG_INFO, 0, "Received PIM HELLO from new neighbor %s", INET_FMT(src));
 
     new_nbr = calloc(1, sizeof(pim_nbr_entry_t));
     if (!new_nbr) {
@@ -502,7 +502,7 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
     struct uvif *v;
 
     IF_DEBUG(DEBUG_PIM_HELLO)
-	logit(LOG_INFO, 0, "Deleting PIM neighbor %s", inet_fmt(nbr_delete->address, s1, sizeof(s1)));
+	logit(LOG_INFO, 0, "Deleting PIM neighbor %s", INET_FMT(nbr_delete->address));
 
     v = &uvifs[nbr_delete->vifi];
 
@@ -538,7 +538,7 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
 	     * at all, hence I cannot handle this source and have to
 	     * delete it.
 	     */
-	    logit(LOG_WARNING, 0, "Deleting source entry for source %s", inet_fmt(src->address, s1, sizeof(s1)));
+	    logit(LOG_WARNING, 0, "Deleting source entry for source %s", INET_FMT(src->address));
 	    delete_srcentry(src);
 	} else if (src->upstream) {
 	    /* Ignore the local or directly connected sources */
@@ -698,7 +698,7 @@ static int dr_election(struct uvif *v)
     if (use_dr_prio) {
 	IF_DEBUG(DEBUG_PIM_HELLO)
 	    logit(LOG_INFO, 0, "All routers in %s segment support DR Priority based DR election.",
-		  inet_fmt(v->uv_lcl_addr, s1, sizeof(s1)));
+		  INET_FMT(v->uv_lcl_addr));
 
 	if (best_dr_prio < v->uv_dr_prio) {
 	    v->uv_flags |= VIFF_DR;
@@ -788,7 +788,7 @@ static int parse_pim_hello(char *msg, size_t len, uint32_t src, pim_hello_opts_t
 	case PIM_HELLO_BADOPTLEN:
 	    IF_DEBUG(DEBUG_PIM_HELLO)
 		logit(LOG_INFO, 0, "PIM HELLO %s from %s: invalid OptionLength = %u",
-		      hello_opt_name(opts->bad_type), inet_fmt(src, s1, sizeof(s1)), opts->bad_len);
+		      hello_opt_name(opts->bad_type), INET_FMT(src), opts->bad_len);
 	    return FALSE;
 
 	default:
@@ -798,10 +798,10 @@ static int parse_pim_hello(char *msg, size_t len, uint32_t src, pim_hello_opts_t
     IF_DEBUG(DEBUG_PIM_HELLO) {
 	if (opts->addr_list_refused == PIM_HELLO_ADDRS_LEN)
 	    logit(LOG_INFO, 0, "PIM HELLO Address List from %s: length %u is not a list of IPv4 addresses",
-		  inet_fmt(src, s1, sizeof(s1)), opts->bad_len);
+		  INET_FMT(src), opts->bad_len);
 	else if (opts->addr_list_refused == PIM_HELLO_ADDRS_FAMILY)
 	    logit(LOG_INFO, 0, "PIM HELLO Address List from %s: address family %u type %u is not IPv4",
-		  inet_fmt(src, s1, sizeof(s1)), opts->bad_family, opts->bad_etype);
+		  INET_FMT(src), opts->bad_family, opts->bad_etype);
     }
 
     /*
@@ -874,7 +874,7 @@ static void cache_nbr_secaddrs(pim_nbr_entry_t *nbr, pim_hello_opts_t *opts)
 	list = calloc(max, sizeof(*list));
 	if (!list)
 	    logit(LOG_WARNING, errno, "Failed allocating secondary addresses of PIM neighbor %s",
-		  inet_fmt(nbr->address, s1, sizeof(s1)));
+		  INET_FMT(nbr->address));
     }
 
     for (i = 0; list && i < max; i++) {
@@ -892,9 +892,9 @@ static void cache_nbr_secaddrs(pim_nbr_entry_t *nbr, pim_hello_opts_t *opts)
 
 	    last_conflict = now;
 	    logit(LOG_WARNING, 0, "PIM neighbors %s and %s on %s both advertise secondary address %s, using %s",
-		  inet_fmt(other->address, s1, sizeof(s1)), inet_fmt(nbr->address, s2, sizeof(s2)),
-		  uvifs[nbr->vifi].uv_name, inet_fmt(addr, s3, sizeof(s3)),
-		  inet_fmt(nbr->address, s4, sizeof(s4)));
+		  INET_FMT(other->address), INET_FMT(nbr->address),
+		  uvifs[nbr->vifi].uv_name, INET_FMT(addr),
+		  INET_FMT(nbr->address));
 	}
 
 	list[num++] = addr;
@@ -1081,8 +1081,8 @@ static uint32_t register_rp_address(uint32_t reg_src, uint32_t reg_dst, uint32_t
     if (now - last_misaddressed >= PIM_REGISTER_SUPPRESSION_TIMEOUT) {
 	last_misaddressed = now;
 	logit(LOG_NOTICE, 0, "PIM Register from %s for group %s sent to %s, not to Anycast-RP %s",
-	      inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)),
-	      inet_fmt(reg_dst, s3, sizeof(s3)), inet_fmt(rp->address, s4, sizeof(s4)));
+	      INET_FMT(reg_src), INET_FMT(group),
+	      INET_FMT(reg_dst), INET_FMT(rp->address));
     }
 
     return reg_dst;
@@ -1126,7 +1126,7 @@ static mrtentry_t *register_sg_entry(uint32_t source, uint32_t group)
 	}
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_NOTICE, 0, "Not holding (%s,%s) for a Register, register-sg-limit %u reached",
-		  inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)), register_sg_limit);
+		  INET_FMT(source), INET_FMT(group), register_sg_limit);
 	return NULL;
     }
     warned = FALSE;
@@ -1212,7 +1212,7 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
     if (ttl <= 1) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_DEBUG, 0, "Not copying PIM Register from %s to Anycast-RP %s set, TTL %u",
-		  inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(anycast, s2, sizeof(s2)), ttl);
+		  INET_FMT(reg_src), INET_FMT(anycast), ttl);
 	return;
     }
 
@@ -1247,7 +1247,7 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
 	if (now - last_warned >= PIM_REGISTER_SUPPRESSION_TIMEOUT) {
 	    last_warned = now;
 	    logit(LOG_WARNING, 0, "Anycast-RP copies over %d per second, not copying PIM Register from %s",
-		  ANYCAST_RP_COPY_RATE, inet_fmt(reg_src, s1, sizeof(s1)));
+		  ANYCAST_RP_COPY_RATE, INET_FMT(reg_src));
 	}
 	return;
     }
@@ -1279,8 +1279,8 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
 
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_DEBUG, 0, "Copy PIM Register from %s for (%s, %s) to Anycast-RP member %s, "
-		  "TTL %u, %s", inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(inner_src, s2, sizeof(s2)),
-		  inet_fmt(inner_grp, s3, sizeof(s3)), inet_fmt(member, s4, sizeof(s4)), ttl - 1,
+		  "TTL %u, %s", INET_FMT(reg_src), INET_FMT(inner_src),
+		  INET_FMT(inner_grp), INET_FMT(member), ttl - 1,
 		  whole ? "data" : "null");
 
 	send_pim_unicast(pim_send_buf, tos, ttl - 1, 0, local, member, PIM_REGISTER, pktlen);
@@ -1314,7 +1314,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
         if (!i_am_rp(reg_dst)) {
             IF_DEBUG(DEBUG_PIM_REGISTER)
                 logit(LOG_DEBUG, 0, "PIM register: packet from %s to %s is not destined for us",
-		      inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(reg_dst, s2, sizeof(s2)));
+		      INET_FMT(reg_src), INET_FMT(reg_dst));
 
             return FALSE;
         }
@@ -1339,14 +1339,14 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if (!register_accepted_from(reg_src)) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_DEBUG, 0, "PIM register from %s: sender not in the register-accept-from list",
-		  inet_fmt(reg_src, s1, sizeof(s1)));
+		  INET_FMT(reg_src));
 
 	return FALSE;
     }
 
     IF_DEBUG(DEBUG_PIM_REGISTER)
         logit(LOG_DEBUG, 0, "Received PIM register: len = %zu ttl = %u from %s",
-              len, ttl, inet_fmt(reg_src, s1, sizeof(s1)));
+              len, ttl, INET_FMT(reg_src));
 
     /*
      * Message length validation.
@@ -1360,7 +1360,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if (rc == PIM_REG_SHORT) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM register: short packet (len = %zu) from %s",
-		  len, inet_fmt(reg_src, s1, sizeof(s1)));
+		  len, INET_FMT(reg_src));
 
 	return FALSE;
     }
@@ -1376,7 +1376,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	&& (inet_cksum((uint16_t *)msg, len))) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM REGISTER from DR %s: invalid PIM header checksum",
-		  inet_fmt(reg_src, s1, sizeof(s1)));
+		  INET_FMT(reg_src));
 
 	return FALSE;
     }
@@ -1385,7 +1385,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if (rc == PIM_REG_VERSION) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM register: incorrect IP version (%d) of the inner packet from %s",
-		  reg.inner_version, inet_fmt(reg_src, s1, sizeof(s1)));
+		  reg.inner_version, INET_FMT(reg_src));
 
 	return FALSE;
     }
@@ -1405,7 +1405,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if (rc == PIM_REG_NULL_HLEN) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM Null-Register from %s: dummy header claims %zu bytes, %zu arrived",
-		  inet_fmt(reg_src, s1, sizeof(s1)), reg.bad_hlen, reg.avail);
+		  INET_FMT(reg_src), reg.bad_hlen, reg.avail);
 
 	return FALSE;
     }
@@ -1413,7 +1413,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if (reg.null_hlen && inet_cksum((uint16_t *)(uintptr_t)reg.inner, reg.null_hlen)) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM Null-Register from %s: bad checksum in the dummy IP header",
-		  inet_fmt(reg_src, s1, sizeof(s1)));
+		  INET_FMT(reg_src));
 
 	return FALSE;
     }
@@ -1430,11 +1430,11 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     if ((!inet_valid_host(inner_src)) || (!IN_MULTICAST(ntohl(inner_grp))) || IN_PIM_SSM_RANGE(inner_grp)) {
 	if (!inet_valid_host(inner_src))
 	    logit(LOG_WARNING, 0, "Inner source address of register message by %s is invalid: %s",
-		  inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(inner_src, s2, sizeof(s2)));
+		  INET_FMT(reg_src), INET_FMT(inner_src));
 
 	if (!IN_MULTICAST(ntohl(inner_grp)))
 	    logit(LOG_WARNING, 0, "Inner group address of register message by %s is invalid: %s",
-		  inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(inner_grp, s2, sizeof(s2)));
+		  INET_FMT(reg_src), INET_FMT(inner_grp));
 
 	send_pim_register_stop(reg_dst, reg_src, inner_grp, inner_src);
 
@@ -1453,7 +1453,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     mrtentry = find_route(inner_src, inner_grp, MRTF_WC, DONT_CREATE);
     if (!mrtentry) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
-	    logit(LOG_DEBUG, 0, "Not interested in group %s yet", inet_fmt(inner_grp, s2, sizeof(s2)));
+	    logit(LOG_DEBUG, 0, "Not interested in group %s yet", INET_FMT(inner_grp));
 
 	/*
 	 * Creating the (S,G) here, ahead of the next Register, is what
@@ -1468,8 +1468,8 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	if (!i_am_rp(reg_dst) || !rp || rp->address != rpaddr) {
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_DEBUG, 0, "Not RP in address %s, no state for group %s source %s",
-		      inet_fmt(reg_dst, s1, sizeof(s1)), inet_fmt(inner_grp, s2, sizeof(s2)),
-		      inet_fmt(inner_src, s3, sizeof(s3)));
+		      INET_FMT(reg_dst), INET_FMT(inner_grp),
+		      INET_FMT(inner_src));
 
 	    /* TODO: XXX: shouldn't it be inner_src=INADDR_ANY? Not in the spec. */
 	    send_pim_register_stop(reg_dst, reg_src, inner_grp, inner_src);
@@ -1506,7 +1506,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     /* Check if I am the RP for that group */
     if ((local_address(reg_dst) == NO_VIF) || !check_mrtentry_rp(mrtentry, rpaddr)) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
-	    logit(LOG_DEBUG, 0, "Not RP in address %s", inet_fmt(reg_dst, s1, sizeof(s1)));
+	    logit(LOG_DEBUG, 0, "Not RP in address %s", INET_FMT(reg_dst));
 
 	send_pim_register_stop(reg_dst, reg_src, inner_grp, inner_src);
 
@@ -1550,7 +1550,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 		if (PIMD_VIFM_ISEMPTY(oifs)) {
 		    IF_DEBUG(DEBUG_PIM_REGISTER)
 			logit(LOG_DEBUG, 0, "No output intefaces found for group %s source %s",
-			      inet_fmt(inner_grp, s1, sizeof(s1)), inet_fmt(inner_src, s2, sizeof(s2)));
+			      INET_FMT(inner_grp), INET_FMT(inner_src));
 
 		    /* Sec. 4.4.2 starts KeepaliveTimer(S,G) with this
 		     * Register-Stop, where SwitchToSptDesired(S,G) holds, so
@@ -1582,7 +1582,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	    /* The SPT bit is set */
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_DEBUG, 0, "SPT bit is set for group %s source %s",
-		      inet_fmt(inner_grp, s1, sizeof(s1)), inet_fmt(inner_src, s2, sizeof(s2)));
+		      INET_FMT(inner_grp), INET_FMT(inner_src));
 
 	    send_pim_register_stop(reg_dst, reg_src, inner_grp, inner_src);
 
@@ -1593,14 +1593,14 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	/* First PIM Register for this routing entry, log it */
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "Received PIM REGISTER: src %s, group %s",
-		  inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(inner_grp, s2, sizeof(s2)));
+		  INET_FMT(reg_src), INET_FMT(inner_grp));
 
 	/* (*,G) entry */
 	calc_oifs(mrtentry, oifs);
 	if (PIMD_VIFM_ISEMPTY(oifs)) {
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_DEBUG, 0, "No output intefaces found for group %s source %s (*,G)",
-		      inet_fmt(inner_grp, s1, sizeof(s1)), inet_fmt(inner_src, s2, sizeof(s2)));
+		      INET_FMT(inner_grp), INET_FMT(inner_src));
 
 	    /* An empty inherited_olist(S,G), as in the no-(*,G) case above
 	     * and for the same reason: sec. 4.4.2 sends the Register-Stop
@@ -1657,8 +1657,8 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     /* XXX: TODO: shoudn't be inner_src=INADDR_ANY? Not in the spec. */
     IF_DEBUG(DEBUG_PIM_REGISTER)
 	logit(LOG_DEBUG, 0, "Shoudn't happen: invalid routing entry? (%s, %s, %s, %s)",
-	      inet_fmt(reg_dst, s1, sizeof(s1)), inet_fmt(reg_src, s2, sizeof(s2)),
-	      inet_fmt(inner_grp, s3, sizeof(s3)), inet_fmt(inner_src, s4, sizeof(s4)));
+	      INET_FMT(reg_dst), INET_FMT(reg_src),
+	      INET_FMT(inner_grp), INET_FMT(inner_src));
 
     send_pim_register_stop(reg_dst, reg_src, inner_grp, inner_src);
 
@@ -1714,8 +1714,8 @@ static void register_to_set(uint32_t anycast, uint32_t source, uint32_t group, s
 
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_DEBUG, 0, "Send PIM Register for (%s, %s) to Anycast-RP member %s, %s",
-		  inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)),
-		  inet_fmt(member, s3, sizeof(s3)), ip ? "data" : "null");
+		  INET_FMT(source), INET_FMT(group),
+		  INET_FMT(member), ip ? "data" : "null");
 
 	send_pim_unicast(pim_send_buf, ip ? ip->ip_tos : 0, MAXTTL, 0, local, member,
 			 PIM_REGISTER, len);
@@ -1755,7 +1755,7 @@ int send_pim_register(char *packet, size_t len)
     pktlen = ntohs(ip->ip_len);
     if (pktlen < (int)sizeof(struct ip) || (size_t)pktlen > len) {
 	logit(LOG_WARNING, 0, "Kernel upcall for %s claims %d bytes, %zu arrived",
-	      inet_fmt(group, s1, sizeof(s1)), pktlen, len);
+	      INET_FMT(group), pktlen, len);
 	return FALSE;
     }
 
@@ -1791,8 +1791,8 @@ int send_pim_register(char *packet, size_t len)
 
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "Send PIM REGISTER: src %s dst %s, group %s",
-		  inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(reg_dst, s2, sizeof(s2)),
-		  inet_fmt(group, s3, sizeof(s3)));
+		  INET_FMT(reg_src), INET_FMT(reg_dst),
+		  INET_FMT(group));
 
 	mrtentry->flags &= ~MRTF_NEW;
 	RESET_TIMER(mrtentry->rs_timer); /* Reset the Register-Suppression timer */
@@ -1966,13 +1966,13 @@ int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, siz
 	case PIM_SG_SHORT:
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_NOTICE, 0, "Too short Register-Stop message (%zu bytes) from RP %s to %s",
-		      len, inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(reg_dst, s2, sizeof(s2)));
+		      len, INET_FMT(reg_src), INET_FMT(reg_dst));
 	    return FALSE;
 
 	case PIM_SG_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_NOTICE, 0, "Ignoring Register-Stop from %s, an encoded address is not IPv4",
-		      inet_fmt(reg_src, s1, sizeof(s1)));
+		      INET_FMT(reg_src));
 	    return FALSE;
 
 	default:
@@ -1981,9 +1981,9 @@ int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, siz
 
     IF_DEBUG(DEBUG_PIM_REGISTER)
 	logit(LOG_INFO, 0, "Received PIM_REGISTER_STOP from RP %s to %s for src = %s and group = %s",
-	      inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(reg_dst, s2, sizeof(s2)),
-	      inet_fmt(rs.source, s3, sizeof(s3)),
-	      inet_fmt(rs.group, s4, sizeof(s4)));
+	      INET_FMT(reg_src), INET_FMT(reg_dst),
+	      INET_FMT(rs.source),
+	      INET_FMT(rs.group));
 
     /* TODO: apply the group mask and do register_stop for all grp addresses */
     if (rs.source == INADDR_ANY_N) {
@@ -2057,8 +2057,8 @@ send_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, uint32_t inner_grp, u
      */
     IF_DEBUG(DEBUG_PIM_REGISTER)
 	logit(LOG_INFO, 0, "Send PIM REGISTER STOP from %s to router %s for src = %s and group = %s",
-	      inet_fmt(reg_src, s1, sizeof(s1)), inet_fmt(reg_dst, s2, sizeof(s2)),
-	      inet_fmt(inner_src, s3, sizeof(s3)), inet_fmt(inner_grp, s4, sizeof(s4)));
+	      INET_FMT(reg_src), INET_FMT(reg_dst),
+	      INET_FMT(inner_src), INET_FMT(inner_grp));
 
     start = pim_body_writer(&w);
     if (!pim_encode_register_stop(&w, inner_grp, inner_src))
@@ -2246,8 +2246,8 @@ static void log_pim_join_prune(uint32_t src, const pim_jp_t *jp, char* ifname)
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_INFO, 0, "Received PIM %s from %s to group %s for source %s on %s%s",
 		      i < gset.num_j ? "JOIN" : "PRUNE",
-		      inet_fmt(src, s1, sizeof(s1)), inet_fmt(gset.group, s2, sizeof(s2)),
-		      inet_fmt(esrc.addr, s3, sizeof(s3)), ifname, jp_entry_kind(esrc.flags));
+		      INET_FMT(src), INET_FMT(gset.group),
+		      INET_FMT(esrc.addr), ifname, jp_entry_kind(esrc.flags));
 	}
     }
 }
@@ -2312,8 +2312,8 @@ void send_prune_echo(mrtentry_t *mrt, vifi_t vifi)
 
     IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	logit(LOG_INFO, 0, "Send PruneEcho for (%s,%s) on %s",
-	      inet_fmt(source, s1, sizeof(s1)),
-	      inet_fmt(mrt->group->group, s2, sizeof(s2)), v->uv_name);
+	      INET_FMT(source),
+	      INET_FMT(mrt->group->group), v->uv_name);
 
     send_pim(pim_send_buf, v->uv_lcl_addr, allpimrouters_group, PIM_JOIN_PRUNE,
 	     pim_writer_used(&w, start));
@@ -2374,8 +2374,8 @@ static mrtentry_t *rpt_prune_entry(uint32_t src, uint32_t source, uint32_t group
 	}
 	IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	    logit(LOG_NOTICE, 0, "Not holding (%s,%s,rpt) for %s, rpt-prune-limit %u reached",
-		  inet_fmt(source, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)),
-		  inet_fmt(src, s3, sizeof(s3)), rpt_prune_limit);
+		  INET_FMT(source), INET_FMT(group),
+		  INET_FMT(src), rpt_prune_limit);
 	return NULL;
     }
     warned = FALSE;
@@ -2540,7 +2540,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	if (local_address(src) == NO_VIF) {
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_INFO, 0, "Ignoring PIM_JOIN_PRUNE from non-directly connected router %s",
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(src));
 	}
 
 	return FALSE;
@@ -2561,7 +2561,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
     if (!find_pim_nbr_on_vif(vifi, src)) {
 	IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	    logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, no PIM Hello seen from it",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -2573,7 +2573,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
     if (!pim_nbr_accepted(vifi, src)) {
 	IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	    logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, not in its accept-nbr-from list",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -2587,62 +2587,62 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	case PIM_JP_SHORT:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_NOTICE, 0, "Too short Join/Prune message (%zu bytes) from %s on %s",
-		      len, inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      len, INET_FMT(src), v->uv_name);
 	    return FALSE;
 
 	case PIM_JP_UPSTREAM:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, upstream address family %u type %u is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name, jp.bad_family, jp.bad_etype);
+		      INET_FMT(src), v->uv_name, jp.bad_family, jp.bad_etype);
 	    return FALSE;
 
 	case PIM_JP_NOGROUPS:
 	    /* No indication for groups in the message */
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_NOTICE, 0, "No groups in Join/Prune message from %s on %s!",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 	    return FALSE;
 
 	case PIM_JP_OK:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 	    break;
 
 	case PIM_JP_TRUNCATED:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE) {
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 		logit(LOG_NOTICE, 0, "Join/Prune message from %s on %s is"
 		      " too short to contain enough data",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 	    }
 	    return FALSE;
 
 	case PIM_JP_GRP_MASKLEN:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE) {
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 		logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, group mask length %u is wider than an address",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name, jp.bad_masklen);
+		      INET_FMT(src), v->uv_name, jp.bad_masklen);
 	    }
 	    return FALSE;
 
 	case PIM_JP_GRP_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE) {
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 		logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, group address family %u type %u is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name, jp.bad_family, jp.bad_etype);
+		      INET_FMT(src), v->uv_name, jp.bad_family, jp.bad_etype);
 	    }
 	    return FALSE;
 
 	case PIM_JP_SRC_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE) {
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 		logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, source address family %u type %u is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name, jp.bad_family, jp.bad_etype);
+		      INET_FMT(src), v->uv_name, jp.bad_family, jp.bad_etype);
 	    }
 	    return FALSE;
 
@@ -2650,9 +2650,9 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	default:
 	    IF_DEBUG(DEBUG_PIM_JOIN_PRUNE) {
 		logit(LOG_INFO, 0, "Received PIM JOIN/PRUNE from %s on %s",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 		logit(LOG_NOTICE, 0, "Ignoring Join/Prune from %s on %s, source mask length %u is not %u",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name, jp.bad_masklen, SINGLE_SRC_MSKLEN);
+		      INET_FMT(src), v->uv_name, jp.bad_masklen, SINGLE_SRC_MSKLEN);
 	    }
 	    return FALSE;
     }
@@ -2956,8 +2956,8 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	    if (IN_PIM_SSM_RANGE(group) && (s_flags & USADDR_RP_BIT)) {
 		IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		    logit(LOG_NOTICE, 0, "Ignoring a shared tree Prune for SSM group %s from %s on %s",
-			  inet_fmt(group, s2, sizeof(s2)),
-			  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+			  INET_FMT(group),
+			  INET_FMT(src), v->uv_name);
 		continue;
 	    }
 
@@ -3092,8 +3092,8 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	    if (IN_PIM_SSM_RANGE(group) && (s_flags & USADDR_RP_BIT)) {
 		IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 		    logit(LOG_NOTICE, 0, "Ignoring a shared tree Join for SSM group %s from %s on %s",
-			  inet_fmt(group, s2, sizeof(s2)),
-			  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+			  INET_FMT(group),
+			  INET_FMT(src), v->uv_name);
 		continue;
 	    }
 
@@ -3397,7 +3397,7 @@ static int jp_prune_keep_smallest(build_jp_message_t *bjpm, uint32_t source, uin
     if (!largest || memcmp(largest + 4, &source, sizeof(source)) < 0) {
 	IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	    logit(LOG_INFO, 0, "Join/Prune group set full, leaving out Prune(%s,G,rpt)",
-		  inet_fmt(source, s1, sizeof(s1)));
+		  INET_FMT(source));
 
 	return TRUE;
     }
@@ -3405,7 +3405,7 @@ static int jp_prune_keep_smallest(build_jp_message_t *bjpm, uint32_t source, uin
     memcpy(&dropped, largest + 4, sizeof(dropped));
     IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	logit(LOG_INFO, 0, "Join/Prune group set full, Prune(%s,G,rpt) takes the place of %s",
-	      inet_fmt(source, s1, sizeof(s1)), inet_fmt(dropped, s2, sizeof(s2)));
+	      INET_FMT(source), INET_FMT(dropped));
 
     /* In the place of the one it replaces, which is inside the list */
     {
@@ -3693,7 +3693,7 @@ static void jp_message_send(pim_nbr_entry_t *pim_nbr, build_jp_message_t *bjpm)
     }
     IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	logit(LOG_INFO, 0, "Send PIM JOIN/PRUNE from %s on %s",
-	      inet_fmt(uvifs[vifi].uv_lcl_addr, s1, sizeof(s1)), uvifs[vifi].uv_name);
+	      INET_FMT(uvifs[vifi].uv_lcl_addr), uvifs[vifi].uv_name);
     send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr, allpimrouters_group,
 	     PIM_JOIN_PRUNE, bjpm->jp_message_size);
 }
@@ -3886,8 +3886,8 @@ static void assert_won(mrtentry_t *mrt, vifi_t vifi, uint32_t source,
      * sections of RFC 7761 sec. 4.6 are mostly about telling apart */
     IF_DEBUG(DEBUG_PIM_ASSERT)
 	logit(LOG_DEBUG, 0, "Assert Winner on %s for (%s,%s)", uvifs[vifi].uv_name,
-	      (mrt->flags & MRTF_WC) || !mrt->source ? "*" : inet_fmt(mrt->source->address, s1, sizeof(s1)),
-	      mrt->group ? inet_fmt(mrt->group->group, s2, sizeof(s2)) : "?");
+	      (mrt->flags & MRTF_WC) || !mrt->source ? "*" : INET_FMT(mrt->source->address),
+	      mrt->group ? INET_FMT(mrt->group->group) : "?");
 }
 
 /* Actions A2 and A6: store the new winner and what it won with, and hold it
@@ -3911,8 +3911,8 @@ static void assert_lost(mrtentry_t *mrt, vifi_t vifi, uint32_t winner,
     IF_DEBUG(DEBUG_PIM_ASSERT)
 	logit(LOG_INFO, 0, "Assert lost on %s for group %s, winner %s",
 	      uvifs[vifi].uv_name,
-	      inet_fmt(mrt->group ? mrt->group->group : INADDR_ANY_N, s1, sizeof(s1)),
-	      inet_fmt(winner, s2, sizeof(s2)));
+	      INET_FMT(mrt->group ? mrt->group->group : INADDR_ANY_N),
+	      INET_FMT(winner));
 }
 
 /* Actions A5: delete the assert information, i.e. back to NoInfo. */
@@ -4130,7 +4130,7 @@ int age_asserts(mrtentry_t *mrt, int timers_only)
 				as->preference, as->metric, as->winner) == TRUE) {
 		IF_DEBUG(DEBUG_PIM_ASSERT)
 		    logit(LOG_INFO, 0, "Assert winner %s on %s no longer has the better metric, resuming",
-			  inet_fmt(as->winner, s1, sizeof(s1)), uvifs[vifi].uv_name);
+			  INET_FMT(as->winner), uvifs[vifi].uv_name);
 
 		if (assert_clear(mrt, vifi))
 		    change = TRUE;
@@ -4194,8 +4194,8 @@ static void assert_forget_winner(mrtentry_t *mrt, vifi_t vifi, uint32_t addr,
 	 * only a router that was cut off reaches the first at all. */
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_INFO, 0, "Assert winner %s on %s %s, resuming %s",
-		  inet_fmt(addr, s1, sizeof(s1)), uvifs[vifi].uv_name, why,
-		  inet_fmt(mrt->group->group, s2, sizeof(s2)));
+		  INET_FMT(addr), uvifs[vifi].uv_name, why,
+		  INET_FMT(mrt->group->group));
 
 	change_interfaces(mrt, mrt->incoming, mrt->joined_oifs,
 			  mrt->pruned_oifs, mrt->leaves,
@@ -4392,8 +4392,8 @@ static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
 	    if (view.where == ASSERT_UPSTREAM) {
 		IF_DEBUG(DEBUG_PIM_ASSERT)
 		    logit(LOG_INFO, 0, "Assert winner %s on %s gave up %s, back to the RPF neighbor",
-			  inet_fmt(src, s1, sizeof(s1)), v->uv_name,
-			  inet_fmt(group, s2, sizeof(s2)));
+			  INET_FMT(src), v->uv_name,
+			  INET_FMT(group));
 		assert_clear(own, vifi);
 
 		return rc;
@@ -4401,8 +4401,8 @@ static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
 
 	    IF_DEBUG(DEBUG_PIM_ASSERT)
 		logit(LOG_INFO, 0, "Assert winner %s on %s gave up %s, resuming",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name,
-		      inet_fmt(group, s2, sizeof(s2)));
+		      INET_FMT(src), v->uv_name,
+		      INET_FMT(group));
 
 	    if (assert_clear(own, vifi))
 		change_interfaces(own, own->incoming, own->joined_oifs,
@@ -4439,8 +4439,8 @@ static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
 		     */
 		    IF_DEBUG(DEBUG_PIM_ASSERT)
 			logit(LOG_DEBUG, 0, "Lost the Assert for (%s,%s) on %s, no (S,G) to keep it on",
-			      inet_fmt(source, s1, sizeof(s1)),
-			      inet_fmt(group, s2, sizeof(s2)), v->uv_name);
+			      INET_FMT(source),
+			      INET_FMT(group), v->uv_name);
 
 		    return ASSERT_REFUSED;
 		}
@@ -4546,7 +4546,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
 	if (local_address(src) == NO_VIF) {
 	    IF_DEBUG(DEBUG_PIM_ASSERT)
 		logit(LOG_INFO, 0, "Ignoring PIM_ASSERT from non-directly connected router %s",
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(src));
 	}
 
 	return FALSE;
@@ -4567,7 +4567,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
     if (!pim_nbr_accepted(vifi, src)) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, not in its accept-nbr-from list",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -4575,7 +4575,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
     if (!find_pim_nbr_on_vif(vifi, src)) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, no PIM Hello seen from it",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		  INET_FMT(src), v->uv_name);
 
 	return FALSE;
     }
@@ -4585,13 +4585,13 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
 	case PIM_SG_SHORT:
 	    IF_DEBUG(DEBUG_PIM_ASSERT)
 		logit(LOG_NOTICE, 0, "Too short Assert message (%zu bytes) from %s on %s",
-		      len, inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      len, INET_FMT(src), v->uv_name);
 	    return FALSE;
 
 	case PIM_SG_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_ASSERT)
 		logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, an encoded address is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), v->uv_name);
+		      INET_FMT(src), v->uv_name);
 	    return FALSE;
 
 	default:
@@ -4607,8 +4607,8 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
 
     IF_DEBUG(DEBUG_PIM_ASSERT)
 	logit(LOG_INFO, 0, "Received PIM ASSERT from %s for group %s and source %s",
-	      inet_fmt(src, s1, sizeof(s1)), inet_fmt(group, s2, sizeof(s2)),
-	      inet_fmt(source, s3, sizeof(s3)));
+	      INET_FMT(src), INET_FMT(group),
+	      INET_FMT(source));
 
     /*
      * Both addresses are attacker input and both are about to be used as
@@ -4627,8 +4627,8 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
     if (!IN_MULTICAST(ntohl(group))) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, %s is not a multicast group",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name,
-		  inet_fmt(group, s2, sizeof(s2)));
+		  INET_FMT(src), v->uv_name,
+		  INET_FMT(group));
 
 	return FALSE;
     }
@@ -4636,8 +4636,8 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
     if (source != INADDR_ANY_N && !inet_valid_host(source)) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, %s is not a valid source",
-		  inet_fmt(src, s1, sizeof(s1)), v->uv_name,
-		  inet_fmt(source, s2, sizeof(s2)));
+		  INET_FMT(src), v->uv_name,
+		  INET_FMT(source));
 
 	return FALSE;
     }
@@ -4707,9 +4707,9 @@ static int assert_send(uint32_t source, uint32_t group, vifi_t vifi,
     IF_DEBUG(DEBUG_PIM_ASSERT)
 	logit(LOG_INFO, 0, "Send PIM ASSERT%s from %s for group %s and source %s",
 	      metric == PIM_ASSERT_INFINITE_METRIC ? " CANCEL" : "",
-	      inet_fmt(uvifs[vifi].uv_lcl_addr, s1, sizeof(s1)),
-	      inet_fmt(group, s2, sizeof(s2)),
-	      inet_fmt(source, s3, sizeof(s3)));
+	      INET_FMT(uvifs[vifi].uv_lcl_addr),
+	      INET_FMT(group),
+	      INET_FMT(source));
 
     send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr, allpimrouters_group,
 	     PIM_ASSERT, pim_writer_used(&w, start));
@@ -4902,7 +4902,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	if (local_address(src) == NO_VIF) {
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_INFO, 0, "Ignoring PIM_BOOTSTRAP from non-neighbor router %s",
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(src));
 	}
 
 	return FALSE;
@@ -4918,19 +4918,19 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	case PIM_BSR_SHORT:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Bootstrap message size(%zu) is too short from %s",
-		      len, inet_fmt(src, s1, sizeof(s1)));
+		      len, INET_FMT(src));
 	    return FALSE;
 
 	case PIM_BSR_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring Bootstrap from %s, BSR address family %u type %u is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), bsr.bad_family, bsr.bad_etype);
+		      INET_FMT(src), bsr.bad_family, bsr.bad_etype);
 	    return FALSE;
 
 	case PIM_BSR_HASH_MASKLEN:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring Bootstrap from %s, hash mask length %u is wider than an address",
-		      inet_fmt(src, s1, sizeof(s1)), bsr.hash_masklen);
+		      INET_FMT(src), bsr.hash_masklen);
 	    return FALSE;
 
 	default:
@@ -4963,7 +4963,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 
     IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 	logit(LOG_INFO, 0, "Received PIM Bootstrap candidate %s, priority %d",
-	      inet_fmt(new_bsr_address, s1, sizeof(s1)), new_bsr_priority);
+	      INET_FMT(new_bsr_address), new_bsr_priority);
 
     /* Check the iif, if this was PIM-ROUTERS multicast */
     if (dst == allpimrouters_group) {
@@ -4983,7 +4983,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	    if (incoming == NO_VIF || !find_pim_nbr_on_vif(incoming, src)) {
 		IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		    logit(LOG_NOTICE, 0, "Ignoring No-Forward Bootstrap from %s, no PIM Hello seen from it",
-			  inet_fmt(src, s1, sizeof(s1)));
+			  INET_FMT(src));
 
 		return FALSE;
 	    }
@@ -5047,7 +5047,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	    /* Cannot find the receiving iif toward that DR */
 	    IF_DEBUG(DEBUG_RPF | DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_INFO, 0, "Unicast boostrap message from %s to %s ignored: cannot find iif",
-		      inet_fmt(src, s1, sizeof(s1)), inet_fmt(dst, s2, sizeof(s2)));
+		      INET_FMT(src), INET_FMT(dst));
 
 	    return FALSE;
 	}
@@ -5075,7 +5075,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	if (!find_pim_nbr_on_vif(incoming, src)) {
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring unicast Bootstrap from %s on %s, no PIM Hello seen from it",
-		      inet_fmt(src, s1, sizeof(s1)), uvifs[incoming].uv_name);
+		      INET_FMT(src), uvifs[incoming].uv_name);
 
 	    return FALSE;
 	}
@@ -5091,19 +5091,19 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	case PIM_BSR_GRP_MASKLEN:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring Bootstrap from %s, group mask length %u is wider than an address",
-		      inet_fmt(src, s1, sizeof(s1)), bsr.bad_masklen);
+		      INET_FMT(src), bsr.bad_masklen);
 	    return FALSE;
 
 	case PIM_BSR_GRP_FAMILY:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring Bootstrap from %s, group address family %u type %u is not IPv4",
-		      inet_fmt(src, s1, sizeof(s1)), bsr.bad_family, bsr.bad_etype);
+		      INET_FMT(src), bsr.bad_family, bsr.bad_etype);
 	    return FALSE;
 
 	case PIM_BSR_TRUNCATED:
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Ignoring Bootstrap from %s, %u RP record(s) run past the end",
-		      inet_fmt(src, s1, sizeof(s1)), bsr.bad_count);
+		      INET_FMT(src), bsr.bad_count);
 	    return FALSE;
 
 	default:
@@ -5184,8 +5184,8 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	if (!group_range_ok(&curr_group_addr)) {
 	    IF_DEBUG(DEBUG_PIM_BOOTSTRAP)
 		logit(LOG_NOTICE, 0, "Skipping %s from %s, a range this router does not implement",
-		      inet_fmt(curr_group_addr.mcast_addr, s2, sizeof(s2)),
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(curr_group_addr.mcast_addr),
+		      INET_FMT(src));
 	    continue;
 	}
 
@@ -5378,7 +5378,7 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
     if (rc == PIM_CRP_SHORT) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_NOTICE, 0, "cand_RP message size(%zu) is too short from %s",
-		  len, inet_fmt(src, s1, sizeof(s1)));
+		  len, INET_FMT(src));
 
 	return FALSE;
     }
@@ -5394,7 +5394,7 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
     if (rc == PIM_CRP_FAMILY) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_NOTICE, 0, "Ignoring cand-RP from %s, RP address family %u type %u is not IPv4",
-		  inet_fmt(src, s1, sizeof(s1)), crp.bad_family, crp.bad_etype);
+		  INET_FMT(src), crp.bad_family, crp.bad_etype);
 
 	return FALSE;
     }
@@ -5438,7 +5438,7 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
 	if (egaddr.masklen > PIM_MAX_MSKLEN) {
 	    IF_DEBUG(DEBUG_PIM_CAND_RP)
 		logit(LOG_NOTICE, 0, "Skipping group prefix from %s, mask length %u is wider than an address",
-		      inet_fmt(src, s1, sizeof(s1)), egaddr.masklen);
+		      INET_FMT(src), egaddr.masklen);
 	    continue;
 	}
 
@@ -5446,8 +5446,8 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
 	if (!group_range_ok(&egaddr)) {
 	    IF_DEBUG(DEBUG_PIM_CAND_RP)
 		logit(LOG_NOTICE, 0, "Skipping %s from %s, a range this router does not implement",
-		      inet_fmt(egaddr.mcast_addr, s2, sizeof(s2)),
-		      inet_fmt(src, s1, sizeof(s1)));
+		      INET_FMT(egaddr.mcast_addr),
+		      INET_FMT(src));
 	    continue;
 	}
 
@@ -5475,7 +5475,7 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
     if (crp.num_prefixes < crp.prefix_cnt) {
 	IF_DEBUG(DEBUG_PIM_CAND_RP)
 	    logit(LOG_NOTICE, 0, "Truncated cand_RP message from %s,"
-		  " prefix count runs past the end", inet_fmt(src, s1, sizeof(s1)));
+		  " prefix count runs past the end", INET_FMT(src));
 
 	return FALSE;
     }
