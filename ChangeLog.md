@@ -7,6 +7,16 @@ issue of this repository is written out in full.
 --------------
 
 ### Fixes
+- `group-prefix` written on the `rp-candidate` line, which older
+  documentation showed, made every word after it the candidate address in
+  turn: the candidacy waited for an address named after the mask length,
+  with nothing logged.  It is still not accepted there, a `group-prefix`
+  being a line of its own, but now the rest of the line is ignored with a
+  warning and the address before it is kept.
+- `default-route-metric` and `default-route-distance` took any number, and
+  trailing garbage after one, where the `phyint` options of the same names
+  refuse anything outside 1-1024 and 1-255.  They now refuse it too, with
+  a warning, and fall back to their defaults.
 - An `rp-address` that is no unicast host address, `127.0.0.1` say, was
   dropped with nothing logged, so pimd started and answered `pimctl` with
   no RP for those groups.  It is still refused, as it has been since

@@ -2451,6 +2451,17 @@ static int parse_rp_candidate(char *s)
 	    continue;
 	}
 
+	/*
+	 * group-prefix is a line of its own.  Written on this one, every
+	 * word of it would be taken for the address below in turn, and the
+	 * candidacy would end up waiting for an address named after the
+	 * mask length.
+	 */
+	if (EQUAL(w, "group-prefix")) {
+	    WARN("group-prefix belongs on a line of its own after rp-candidate, ignoring the rest of this line");
+	    break;
+	}
+
 	/* Cand-RP interface or address, kept as written, as above */
 	local = addr_spec_set(&cand_rp_spec, w, TRUE);
 	spec  = w;
@@ -3131,16 +3142,18 @@ static int parse_spt_threshold(char *s)
  */
 static int parse_default_route_metric(char *s)
 {
-    char *w;
+    char *w, c;
     u_int value;
     vifi_t vifi;
     struct uvif *v;
 
+    /* The same range as the phyint metric keyword, see parse_phyint() */
     value = UCAST_DEFAULT_ROUTE_METRIC;
     if (EQUAL((w = next_word(&s)), "")) {
 	WARN("Missing route metric default; defaulting to %u", UCAST_DEFAULT_ROUTE_METRIC);
-    } else if (sscanf(w, "%u", &value) != 1) {
-	WARN("Invalid route metric default; defaulting to %u", UCAST_DEFAULT_ROUTE_METRIC);
+    } else if (sscanf(w, "%u%c", &value, &c) != 1 || value < 1 || value > 1024) {
+	WARN("Invalid route metric default '%s', not 1-1024; defaulting to %u", w,
+	     UCAST_DEFAULT_ROUTE_METRIC);
 	value = UCAST_DEFAULT_ROUTE_METRIC;
     }
 
@@ -3173,16 +3186,18 @@ static int parse_default_route_metric(char *s)
  */
 static int parse_default_route_distance(char *s)
 {
-    char *w;
+    char *w, c;
     u_int value;
     vifi_t vifi;
     struct uvif *v;
 
+    /* The same range as the phyint distance keyword, see parse_phyint() */
     value = UCAST_DEFAULT_ROUTE_DISTANCE;
     if (EQUAL((w = next_word(&s)), "")) {
 	WARN("Missing default routing protocol distance; defaulting to %u", UCAST_DEFAULT_ROUTE_DISTANCE);
-    } else if (sscanf(w, "%u", &value) != 1) {
-	WARN("Invalid default routing protocol distance; defaulting to %u", UCAST_DEFAULT_ROUTE_DISTANCE);
+    } else if (sscanf(w, "%u%c", &value, &c) != 1 || value < 1 || value > 255) {
+	WARN("Invalid default routing protocol distance '%s', not 1-255; defaulting to %u", w,
+	     UCAST_DEFAULT_ROUTE_DISTANCE);
 	value = UCAST_DEFAULT_ROUTE_DISTANCE;
     }
 
