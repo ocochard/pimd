@@ -8,7 +8,8 @@ dist_man_MANS  = man/pimd.conf.5 man/pimd.8 man/pimctl.8
 dist_doc_DATA  = README.md ChangeLog.md LICENSE doc/LICENSE.mrouted pimd.conf
 EXTRA_DIST     = include/README include/netinet/pim.h			\
 		 include/dragonfly/netinet/ip_mroute.h			\
-		 doc/AUTHORS doc/CREDITS doc/FAQ.md doc/INSTALL.md		\
+		 doc/ARCHITECTURE.md doc/AUTHORS doc/CREDITS doc/FAQ.md	\
+		 doc/INSTALL.md						\
 		 doc/README-config.md doc/README-coverage.md			\
 		 doc/README-debug.md doc/README.config.jp			\
 		 doc/TODO.org doc/rfc7761-compliance.md			\

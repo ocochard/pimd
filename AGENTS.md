@@ -5,11 +5,12 @@ This file provides guidance to AI tools when working with code in this repositor
 ## Project
 
 pimd is a PIM-SM/SSM multicast routing daemon (RFC 7761/4602/5059) for UNIX, plus the `pimctl` client.
-This repository, https://github.com/ocochard/pimd, is where pimd is maintained; it is a fork of
-https://github.com/troglobit/pimd, which has none of the work here, so never send a user, a bug
+This repository, https://github.com/ocochard/pimd, is where pimd is maintained; it started as a fork
+of https://github.com/troglobit/pimd, which has none of the work here, so never send a user, a bug
 report or a support question there, and never cite its issue tracker as this project's.
 Its old issue numbers are still the right citation for a bug that was reported there, spelled
-`troglobit/pimd#NNN` as `src/config.c` and `test/lab.sh` already do.
+`troglobit/pimd#NNN` as `src/config.c` and `ChangeLog.md` already do (`test/lab.sh` writes the full
+issue URL).
 IPv4 only. Version 3.4.0 (`configure.ac`).
 
 The specs themselves are checked into `doc/`, so check behaviour against them rather than from
@@ -59,7 +60,8 @@ Useful configure flags: `--enable-test` (build `test/` subdir),
 on Linux, needs FreeBSD 13.2 or later elsewhere).
 
 CI (`.github/workflows/ci-linux.yml`) builds with both gcc and clang using
-`./configure --prefix= --enable-test`, then `make check`.
+`./configure --prefix= --enable-test --enable-werror`; `TESTS` being empty there, `make check`
+runs in the `fuzz` and `msan` jobs, which configure `--enable-fuzz`.
 
 ## Tests
 
@@ -80,11 +82,12 @@ which automake's `unshare -mrun` cannot give, so CI runs `lab.sh` as a job of it
 
 ```sh
 make check                       # run all, or: make check || cat test/test-suite.log
-make check TESTS=rp.sh           # single test (from test/ or top dir)
+make check TESTS=jp_pack         # single test, fuzz build only (from test/)
 ```
 
-`make check` builds `mping`, `igmpv3` and `pimsend` (`--enable-test`) and runs no test of its
-own outside a fuzz build; the labs compile their own copies of the three when they start.
+`--enable-test` builds `mping`, `igmpv3`, `pimsend`, `autorp` and `mtquery`, and `make check` runs
+no test of its own outside a fuzz build; the labs compile their own copies of the five when they
+start.
 `DEBUG="-l debug -d all"` at the top of `lab.sh` gets pimd logs and runtime `pimctl` dumps out of
 a scenario.
 
@@ -132,7 +135,7 @@ client per input, some fifty thousand a second: an input is the bytes a client w
 else, so the corpus is text and a crasher goes back at a live daemon with `nc -U`. Its severity is
 the lowest of the five -- the socket is bound under `umask(0077)`, so the peer is already root --
 and its subject is the hand-written pointer work that reads that text, the prefix match of
-`ipc_read()` against `cmds[]`, `strip()`'s `memmove()` and the backwards walk in `chomp()` whose
+`ipc_read()` against `cmds[]`, `text_strip()`'s `memmove()` and the backwards walk in `chomp()` whose
 bound exists because without it a command of newlines writes its way off the front of the buffer.
 It is the one harness that builds the router once rather than per input, which is legitimate only
 while no command adds protocol state: the `show_*()` are readers, `debug` and `log` move two
@@ -218,7 +221,8 @@ the split is the subject), the way `COVERAGE=yes` already trades it for `.gcda` 
 `CRAFT_STEPS="7t 9b"` runs only those steps of `crafted`, after its step 1 and a wait for r1's RP
 set, which is twenty seconds or so a step where the whole scenario is half an hour -- what a
 reproduction wants, written and run again while a fix is made.  Each step is a function of its own,
-`craft_step_7t()`, walked in file order by `check_crafted()`; a step run alone is only as good as it
+`craft_step_7t()` (7e, 7h, 7k and 7q run inside `craft_step_7d()` and 7j inside
+`craft_step_7f()`, so they are selected through those), walked in file order by `check_crafted()`; a step run alone is only as good as it
 stands alone, some leaning on what an earlier one left, so the full run is still the gate.  sudo(8)
 strips the environment: `sudo env CRAFT_STEPS=7t sh test/lab.sh run crafted`.
 `.github/workflows/sanitize.yml` is that run automated, weekly on Linux and in a FreeBSD VM -- the
@@ -309,13 +313,7 @@ receiver's link, where a scoped group is joined and not forwarded, which is what
 the `igmp-accept-groups` of `igmp-compat`, where the report is refused and no membership exists at
 all.  A neighbour is what says an altnet was installed rather than only parsed, `find_vif_direct()`
 walking a VIF's altnets before it asks the kernel, and that step runs last: the Hello that proves
-it makes its sender the DR of that link and stops everything else in the scenario.  Step 6b is
-where the boundary is shown to be the interface's rather than the router's -- `APPLY_SCOPE()`
-(`src/route.c`) cleared an entry's whole oif list as soon as any vif of the router scoped the
-group, so one boundary stopped the group leaving every other interface too, and the step puts a
-boundary on R3's link towards R2, which is that router's incoming interface and nothing's outgoing
-one, so a receiver behind it has to be served all the same (0 replies before the fix, 40 after).
-Step 6c is the other bug that scenario found: a boundary was applied at two of the seven places
+it makes its sender the DR of that link and stops everything else in the scenario.  Step 6c is the other bug that scenario found: a boundary was applied at two of the seven places
 that install a kernel MFC entry, so an entry any of the other five reinstalled forwarded the scoped
 group again -- `change_interfaces()` does that whenever a membership goes away and comes back -- and
 it is asked for in `k_chg_mfc()` (`src/kern.c`) now, the one place an oif list reaches the kernel.
@@ -328,7 +326,9 @@ before a group scoped on a router's upstream link was carried into the zone and 
 member in it.  It is also why this scenario has a second receiver LAN and `ed3`, which no other
 scenario on the chain has: with inbound dropping in place, a one-oif router cannot tell "take the
 boundary interface out of the list" from "forward nothing at all", so step 6d puts members on two
-LANs behind R3 and scopes the group on one of them -- the only place in this file where a router
+LANs behind R3 and scopes the group on one of them, where `APPLY_SCOPE()`, since gone from
+`src/route.c`, cleared an entry's whole oif list as soon as any vif of the router scoped the group
+-- the only place in this file where a router
 has two outgoing interfaces for one group, `ifnew`, `ifgone` and
 `renumber` the only ones about what pimd does when the interfaces change underneath it, though
 the last assertion of `rpt` is about that too -- it destroys the receiver's link and reads the
@@ -528,7 +528,9 @@ deviation M1, the (S,G,rpt) state, and they report `ok` the same way. `test/free
 four report `ok` as well: two for deviation M3, now that the assert state is per interface -- an
 AssertCancel is acted on and a winner resends before the losers time out -- one for M10, the SPTbit
 evaluated per packet rather than only on an upcall, and one for M14, the (S,G) Assert machine
-reachable after the shared tree has lost the interface. No `xfail()` in either file is live -- a
+reachable after the shared tree has lost the interface. A fifth, in `assert-lan`, reports `KNOWN` only
+when pimd could not be made the assert winner, so that the resend case went untested. No other
+`xfail()` in either file is live -- a
 `KNOWN` line in a run is a regression, not an expected result.
 
 `doc/rfc7761-compliance.md` is the list these come from: every entry there ends with a `Test:` note
@@ -581,7 +583,7 @@ second timer the stream landed on.
 
 `test/freebsd-interop.sh` is the expensive one, and the only one with an implementation nobody here
 can read the source of: an Arista vEOS in bhyve, between two pimd routers in vnet jails. A bug the
-two open source daemons share is exactly the bug the FRR lab cannot see. Its two
+two open source daemons share is exactly the bug the FRR lab cannot see. Its first two
 scenarios are each other's mirror, and running both is the point -- a parser that is wrong in the
 same way as its encoder passes one and fails the other:
 
@@ -691,73 +693,30 @@ several instances (one per `-t TABLE_ID` on Linux). `pimctl -u FILE` picks a non
 
 ## Architecture
 
-Single-threaded, single process. `main.c` runs a `select()` loop over file descriptors registered
-via `register_input_handler()` (IGMP socket, PIM socket, routing socket/netlink, pimctl IPC), with
-`timer.c` providing a delta-queue of callbacks in milliseconds on the monotonic clock; `timer()` in
-`main.c` re-arms itself every `TIMER_INTERVAL` to age most protocol state, while the Join,
-Prune-Pending and Assert Timers (deadlines acted on by `route_timers_run()` in `route.c`) and the
-triggered Hello schedule callouts of their own. All protocol state is global (declared `extern` in `defs.h`), so ordering of the `init_*()` calls in `main()` matters:
-`init_vifs()` before `init_rp_and_bsr()` / `add_static_rp()`. `restart()` (SIGHUP, `pimctl restart`)
-tears the same state down and rebuilds it in that order; state added anywhere must be reset there
-too, or it leaks or goes stale across a reload.
+`doc/ARCHITECTURE.md` is the map: the two processes of privilege separation, the source files and
+what each owns, the event loop and timers, the paths a Join/Prune, a kernel upcall, an IGMP report
+and a `pimctl` request take, the routing table structures, and which files a given change touches.
+Read it before changing the daemon and update it in the same change when a file's responsibility
+moves.  The invariants that most often bite:
 
-Layers, roughly bottom-up:
-
-- **Kernel/OS glue.** `kern.c` wraps every `setsockopt`/`MRT_*` call (add/del vif, add/change MFC,
-  counters). `netlink.c` (Linux) and `routesock.c` (BSD) both implement `init_routesock()` and
-  `k_req_incoming()` — the unicast RPF lookup PIM depends on; only one is compiled in, selected by
-  the `NETLINK` automake conditional in `src/Makefile.am`. `include/` holds the PIM header
-  every build uses and DragonFly's `ip_mroute.h`, which that system keeps elsewhere.
-- **Interfaces (vifs).** `vif.h`'s `struct uvif` is one virtual interface; the `uvifs[MAXVIFS]`
-  array indexed by `vifi_t` is the universal handle passed around the protocol code, and interface
-  sets are bitmaps (`PIMD_VIFM_*`). `config.c` populates it from `getifaddrs()` (`config_vifs_from_kernel()`)
-  then applies `pimd.conf` (`config_vifs_from_file()`, one `parse_*()` per keyword). `vif.c` starts/stops
-  vifs, maintains the register vif, and ages neighbors/queriers.
-- **Packet I/O.** `igmp.c` and `pim.c` own the raw sockets, receive buffers, checksums and
-  fragmentation, and dispatch to the protocol handlers. `inet.c` has address helpers; a log line
-  formats an address with `INET_FMT(addr)` and a network with `NETNAME(addr, mask)` (`defs.h`), each
-  into a buffer of its own that lives until the end of the enclosing block, so the pointer must not
-  be kept past it.
-- **Protocol state machines.** One file per PIM message family, each with its
-  `receive_pim_*()`/`send_pim_*()` pair: `pim_proto.c` Hello, neighbours and DR election, and the
-  helpers the others share; `pim_register.c` register and register-stop, with the Anycast-RP
-  copies; `pim_jp_proto.c` join/prune, with the `build_jp_message_t` per-neighbor message builder
-  and `add_jp_entry()`; `pim_assert_proto.c` assert; `pim_bsr.c` bootstrap and cand-RP-adv.  The
-  wire format is decoded in `pim_parse.c` and written through `pim_encode.c`, and the Join/Prune
-  and Assert machines decide in `pim_jp.c` and `pim_assert.c`, which read no global.
-  `igmp_proto.c` handles IGMPv1/v2/v3 membership, querier election and per-group timers.
-- **Multicast routing table.** `mrt.c` owns the entry graph: `srcentry_t` (source, or RP — same
-  struct aliased as `rpentry_t`) and `grpentry_t` lists, each `mrtentry_t` linked into both a source
-  list and a group list, with `MRTF_*` flags distinguishing (S,G), (\*,G), (\*,\*,RP) and kernel-cache
-  mirrors. `find_route(src, grp, flags, create)` is the single lookup/allocation entry point.
-- **Forwarding decisions.** `route.c` reacts to kernel upcalls (`process_kernel_call()` →
-  cache-miss / wrong-iif), computes incoming interface (`set_incoming()`) and outgoing interface sets
-  (`calc_oifs()` folds `joined_oifs`, `pruned_oifs`, `asserted_oifs`, `leaves`), pushes changes down
-  through `change_interfaces()`, and handles the RPT→SPT switch (`check_spt_threshold()`).
-- **RP/BSR.** `rp.c` keeps the cand-RP list and group-mask list, the RP hash (`rp_match()`), BSR
-  timers, and remapping of groups when the RP set changes.
-- **Introspection.** `ipc.c` is a UNIX-socket server: `cmds[]` maps textual `pimctl` commands to
-  `show_*()` functions that print to a `FILE *`. `pimctl.c` is the standalone client. `debug.c`
-  holds `logit()` and the debug-subsystem bitmask (`-d`).
-  Adding a `pimctl` command means adding an `IPC_*` enum value, a `cmds[]` row and a dispatch case.
-  A table is declared once, in the function that fills it in -- an array of `struct ipc_field`
-  (`defs.h`), one entry per column, built with `IPC_STR()`, `IPC_NUM()` and `IPC_OPT()` and handed
-  to `ipc_row()` between an `ipc_table()` and an `ipc_table_end()` -- and either of two writers
-  renders it, the columns or the JSON of `pimctl -j`. The heading comes off the first row, so a
-  column added to one form is in the other by construction and an empty table prints no header;
-  a width must be at least as wide as its heading. `show status` is the other shape, single values
-  written with the `ipc_kv_*()` of `ipc.c`, where a section is a key prefix rather than an object
-  and `IPC_KV_COL` keeps a space in front of every colon, so that " : " tells such a line from a
-  table row.
-  A dump whose text form is prose rather than a table -- `dump_anycast_rp()`, `dump_autorp()` --
-  asks `ipc_json()` and renders the two separately. `show mrt detail`'s per-interface maps and
-  timers have no JSON form, and JSON is the table without them.
-- `trace.c` answers mtrace queries and mrinfo's DVMRP neighbour requests; pimd handles no other
-  DVMRP message.
-
-`lib/` holds fallback implementations (`strlcpy`, `strlcat`, `strtonum`, `arc4random`) pulled in
-via `AC_REPLACE_FUNCS` only when libc lacks them — do not call them
-conditionally, just use them.
+- Privilege separation is the default: every parser and state machine runs in the unprivileged,
+  `chroot()`ed child, and every call the kernel reserves for root goes through `src/kern.c` to a
+  `priv_*()` of `src/privsep.c`.  A new privileged operation needs an op on both sides, and on
+  Linux possibly a syscall in the seccomp allowlist.
+- All protocol state is global (declared `extern` in `defs.h`), so the order of the `init_*()`
+  calls in `main()` matters: `init_vifs()` before `init_rp_and_bsr()`, `add_static_rp()` and
+  `init_autorp()`.  `restart()` (SIGHUP, `pimctl restart`) tears the same state down and rebuilds
+  it in that order; state added anywhere must be reset there too, or it leaks or goes stale across
+  a reload.
+- Parse, then apply: received bytes are read only by the decoders of `pim_parse.c`,
+  `igmp_parse.c` and `autorp_parse.c`; a `receive_pim_*()` works on the decoded struct.  Messages
+  are written through the encoders of `pim_encode.c`.  The Join/Prune and Assert machines decide in
+  `pim_jp.c` and `pim_assert.c`, which read no global.
+- A log line formats an address with `INET_FMT(addr)` and a network with `NETNAME(addr, mask)`
+  (`defs.h`), each into a buffer of its own that lives until the end of the enclosing block, so the
+  pointer must not be kept past it.
+- `lib/` holds fallback implementations (`strlcpy`, `strlcat`, `strtonum`, `arc4random`) pulled in
+  via `AC_REPLACE_FUNCS` only when libc lacks them -- do not call them conditionally, just use them.
 
 ## Conventions
 
@@ -838,7 +797,7 @@ classes, which both engines read alike.
 matcher: `cbmc(1)` (`pkg install cbmc`) over a wire decoder that reads no global, with a
 nondeterministic buffer allocated at exactly its length, answers whether *any* input reads out of
 bounds, overflows, or breaks the decoder's contract, where a fuzzer samples. It works only on
-decoders shaped for it, which is the plan of `aidd_docs/plans/parse-then-apply.md`: each
+decoders shaped for it, which is the parse-then-apply split: each
 `receive_*()` split into a decode half in a file of its own (`src/autorp_parse.c` for Auto-RP,
 `src/pim_parse.c` for every PIM message, `src/igmp_parse.c` for the IGMPv3 report) and an apply half that never sees the bytes, and the decode half written as a loop-free step plus
 a loop over it. The shape is measured, not taste: walking whole Auto-RP messages cost 5m19s at 64
@@ -857,13 +816,13 @@ memory -- a proof that blows up fails as one proof, which is not hypothetical: o
 out of memory twice before it was dropped. The peaks were measured and the costly one is the whole
 Join/Prune, 2.9G, its length set by its unwind depth (seven at 38 bytes, 4.4G at eight). The same
 `test/cbmc/encode.c` proves `src/pim_encode.c`, the bounded writer the message builders write
-through (`aidd_docs/plans/modernise-round2.md`, item 2), one put from any writer state on a buffer
+through, one put from any writer state on a buffer
 of any length, which by induction is every sequence of them. `test/cbmc/assert.c` is the first
 proof of a decision rather than of memory safety: `compare_metrics()`, which every Assert election
 comes down to, moved into `src/pim_assert.c` for it, proven equal to the order RFC 7761 sec. 4.6.3
 writes down -- a spec built from the fields and the address bytes rather than from the code's
 32-bit compares and `ntohl()` -- strict, transitive, and never letting the AssertCancel's infinite
-metric beat a real one (`aidd_docs/plans/assert-proofs.md`, step 1).  `proof_decide` beside them is
+metric beat a real one.  `proof_decide` beside them is
 the transitions themselves: `assert_decide()`, the decision half of `assert_machine()` that reads a
 `struct assert_view` rather than the routing table, against the two tables of sec. 4.6.1 and 4.6.2
 written out as a spec, one assertion per machine, interface and state.  It found M23 to M26 of
@@ -874,8 +833,8 @@ the router would assert with now.  `proof_order` is the ordering of the two mach
 `receive_pim_assert()`, sec. 4.6.2's rule and the AssertCancel exception of M14 written as
 `assert_rc()` and `assert_wc_may_run()`; it found M27, the exception granted to any inferior Assert
 from the winner, which no lab reaches -- that needs an (S,G) with SPTbit, and `crafted` forwards
-data in steps 13c to 13g only, none built to send that Assert.  `test/cbmc/roundtrip.c` is the other direction of the decoder proofs, step 3 of the same
-plan: a body written by an encoder of `src/pim_encode.c` -- Register-Stop, Assert, Null-Register,
+data in steps 13c to 13g only, none built to send that Assert.  `test/cbmc/roundtrip.c` is the other direction of the decoder proofs:
+a body written by an encoder of `src/pim_encode.c` -- Register-Stop, Assert, Null-Register,
 Candidate-RP-Advertisement, Hello, Join/Prune, Bootstrap, every message pimd builds but a data
 Register, which is a copy -- behind a PIM header of any four bytes, into a buffer of exactly
 its length, and read back by the decoder of `src/pim_parse.c`, every field of it, for every value.
@@ -888,7 +847,7 @@ apiece, and the builders keep their walks of the routing table and the RP set.  
 interop labs'.  The Hello proofs fix the number of secondary addresses per proof: left
 nondeterministic it made every offset of the option walk symbolic, and one proof ran to 49G before
 it was stopped, where the two that replace it take under a second.  `test/cbmc/jp.c` is the
-Join/Prune counterpart of `proof_decide`, step 2 of `aidd_docs/plans/jp-machines.md`:
+Join/Prune counterpart of `proof_decide`:
 `src/pim_jp.c` holds the downstream machines of RFC 7761 sec. 4.5.1 to 4.5.3 as a state and an
 event in and an action out -- `jp_ds_decide()` for the (\*,G) and (S,G) table, `rpt_ds_decide()`
 for the (S,G,rpt) one with its two transient states, `jp_et_after()` and `rpt_et_after()` for the two
@@ -935,7 +894,7 @@ CBMC round trips and the interop labs already catch on the wire.
 `scan-build`, clang's static analyser, is deliberately **not** in CI, and the reason is here so
 that nobody re-derives it. Over this tree (`scan-build ./configure && scan-build make`, llvm 19)
 it answers sixteen, and all sixteen are noise or cosmetics: five dead stores that change nothing
-(two of them a `num_groups_tmp` reassigned identically seven lines later); six null dereferences
+(two of them a `num_groups_tmp` reassigned identically seven lines later, gone since `bdaa8f0`); six null dereferences
 that cannot happen -- five in `mrt.c`, where its own path notes take `flags & (MRTF_SG|MRTF_WC)`
 false and then `flags & MRTF_SG` true, and one in `rp.c`, where a defensive `rp->group != NULL` in
 `age_misc()` is the only reason it believes the pointer can be NULL at all, `add_rp_grp_entry()`

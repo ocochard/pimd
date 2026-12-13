@@ -5,11 +5,10 @@ It is recommended to use a pimd from your distribution, be it from ports
 in one of the major BSD's, or your GNU/Linux distribution of choice.
 
 However, if you want to try the latest bleeding edge pimd, clone the GIT
-sources from <https://github.com/ocochard/pimd>.  The 2.x release
-tarballs predate this fork and are still on the releases page of the
-project it forked from, <https://github.com/troglobit/pimd/releases>;
-report anything about the sources here in this repository's tracker,
-<https://github.com/ocochard/pimd/issues>.
+sources from <https://github.com/ocochard/pimd>, and report anything
+about them in its tracker, <https://github.com/ocochard/pimd/issues>.
+A GIT clone has no `configure` script yet: run `./autogen.sh` first,
+which needs `autoconf` and `automake`.
 
 After unpacking the tarball, cd to the new directory, e.g. `pimd-3.0/`
 followed by:
@@ -25,16 +24,15 @@ BSD spelling, or to no dependency tracking, for a make that has neither.
 The same probe runs on NetBSD, OpenBSD and DragonFly; `gmake` from
 packages is the answer wherever it turns out not to be enough.
 
-By default pimd is installed to the `/usr/local` prefix, except for
-`pimd.conf` which is installed to `/etc`.  If you want to install to
-another directory, e.g. `/opt`, use:
+By default pimd is installed to the `/usr/local` prefix, and reads its
+configuration from `/usr/local/etc/pimd.conf`.  If you want to install
+to another directory, e.g. `/opt`, use:
 
     ./configure --prefix=/opt && make
     sudo make install
 
 This will change both the `--prefix` and the `--sysconfdir` paths.  To
-install `pimd.conf` to another path, add `--sysconfdir` *after* the
-`--prefix` path.
+read `pimd.conf` from another directory, add `--sysconfdir` as well.
 
 For distribution packagers and ports maintainers, the pimd `Makefile`
 supports the use of `DESTDIR=` to install to a staging directory.  What
@@ -43,9 +41,11 @@ you want is probably something like:
     ./configure --prefix=/usr --sysconfdir=/etc && make
     make DESTDIR=/tmp/staging install-strip
 
-The default `/etc/pimd.conf` should be good enough for most use cases.
-But if you edit it, see the man page or the comments in the file for
-some help.
+`make install` puts no `pimd.conf` in the `--sysconfdir` directory, and
+pimd runs on every interface without one.  The sample `pimd.conf` is
+installed with the documentation, in `$docdir`, e.g.
+`/usr/local/share/doc/pimd/`: copy it there to start from, and see the
+man page or the comments in the file for some help.
 
 NetBSD and FreeBSD users may have to install the kernel modules to get
 multicast routing support, including PIM support.  See your respective

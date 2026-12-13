@@ -50,7 +50,7 @@ Shared tools
 |-------------|-------------------------------------------------------------|
 | `mping.c`   | Multicast ping.  `-s` sends to a group, `-r` joins it and answers each packet by sending to the same group, so one run builds a tree in each direction.  The sender's "packets transmitted" line counts the replies that came back, which is how every forwarding assertion is measured. |
 | `pimsend.c` | Builds one PIM message of any type and sends it once, or `-c COUNT` times, with every field that can be got wrong exposed as an option: version, type, checksum, mask lengths, address family and encoding type, the B and Z bits, holdtime.  Two pimds share one reading of the wire, so a field pimd encodes wrongly it also decodes wrongly and the lab stays green; this is the way past that, and the `crafted` scenario is its user.  Write the positive control beside every "was it refused?" assertion — a parser that refuses everything passes all of them. |
-| `igmpv3.c`  | Sends exactly one IGMP message and exits: a v3 membership report by default, a v2 or v1 one with `-v`, a v2 leave with `-L`, or a general query of any of the three versions with `-Q`.  Needed wherever a test has to watch a membership *age out*: a kernel that joined a group answers every query afterwards, so the membership never expires while the emulated device is on the LAN.  The older versions and the query are what `igmp-compat` drives -- no host sends a v1 report any more, and a query is a router's message, so neither can be had from a kernel. |
+| `igmpv3.c`  | Sends exactly one IGMP message and exits: a v3 membership report by default, with the record type and sources on the command line, a v2 or v1 report with `-v`, or a v2 leave with `-L`.  `-o FILE` writes the packet, IP header and all, instead of sending it, which needs no socket and no root and is how the seeds of `test/fuzz/fuzz_igmp.c` are made.  Needed wherever a test has to watch a membership *age out*: a kernel that joined a group answers every query afterwards, so the membership never expires while the emulated device is on the LAN.  The older versions and the leave are what `igmp-compat` drives -- no host sends a v1 report any more, and no kernel will send one. |
 
 `mping`, `igmpv3` and `pimsend` are built by `configure --enable-test`;
 both labs compile their own copies when they start.
@@ -132,14 +132,20 @@ that tree separately and point `PIMD_SRC` at it:
     SANITIZE=yes PIMD_SRC=/path/to/that/tree ./test/lab.sh -j 10 run all
 
 The lab does not build it, and does not take the tree on trust either: it
-asks the binary for a sanitizer runtime and stops if there is none.  Each
-daemon writes its reports to files of its own under the work directory,
-because the two sanitizers behave differently — ASan stops the daemon at
-its first error, which the assertions notice by themselves, while UBSan
-prints and carries on, so its findings would leave with the work
-directory of a scenario that passed.  Leak checking is off, ASan turning
-it on at exit on Linux: what leaks in a daemon being torn down is a hunt
-of its own.  `SAN_ASAN_OPTIONS=detect_leaks=1` asks for it anyway.
+asks the binary for a sanitizer runtime and stops if there is none.  The
+reports are read out of each daemon's own log, where the runtimes print
+them on their default stderr: no `log_path` is set, because the
+unprivileged half is `chroot()`ed into a directory it cannot write, and a
+runtime told to write a path it cannot create dies *instead of* printing
+the report.  The log is read whatever the assertions found, because the
+two sanitizers behave differently -- ASan stops the daemon at its first
+error, which the assertions notice by themselves, while UBSan prints and
+carries on, so its findings would leave with the work directory of a
+scenario that passed.  The chroot also keeps the runtime from running the
+symbolizer, so frames from that half come back as addresses;
+`SAN_NO_PRIVSEP=yes` trades the split for a readable trace.  Leak
+checking is off, ASan turning it on at exit on Linux: what leaks in a
+daemon being torn down is a hunt of its own.  `SAN_ASAN_OPTIONS=detect_leaks=1` asks for it anyway.
 
 Both sanitizers slow a router down, so a scenario measuring a timer can
 want a smaller `-j` than the same run without them.
@@ -166,14 +172,18 @@ device at each end; the ones that do not say so below.  Unicast routing
 is static on purpose — a static route carries a metric of its own, which
 `route change -metric` moves and pimd reads back out of the kernel for
 its Asserts, so a routing daemon here would only add a dependency and a
-second thing to debug.  The administrative distance pimd puts beside
-that metric does still come from `pimd.conf`, and no routing daemon
-would change that either — deviation **M4** in
-`doc/rfc7761-compliance.md`.
+second thing to debug.  The metric preference beside it is the
+`distance` in `pimd.conf` by default; `assert-preference rib` derives it
+from the protocol that installed the route instead, on a build that reads
+routes over netlink, and `shared-lan` step 13 moves it that way on Linux
+by labelling a static route with another protocol.  That was deviation
+**M4** in `doc/rfc7761-compliance.md`, and it is fixed.
 
 An assertion that reproduces a known deviation reports **KNOWN** through
 `xfail()` instead of failing the run, and turns into an `ok` the day
-pimd starts doing the right thing.
+pimd starts doing the right thing.  None is live now: every one written
+so far reports `ok` and stays as a tripwire, so a **KNOWN** line in a run
+is a regression, not an expected result.
 
 Scenarios run in parallel, several labs at a time — `-s` and `-j` below.
 
@@ -183,17 +193,37 @@ Scenarios run in parallel, several labs at a time — `-s` and `-j` below.
 | `solo`                | ~60s | One router in every role at once: DR for the source, BSR, RP, and last hop router for a receiver on its other LAN.  The only scenario with a single PIM router, so the only one that reaches what a DR does when it is its own RP — register to nobody and forward down the shared tree itself.  It is also where `pimctl -j` is asserted, every table of it being non-empty by the time the last step runs: each command's reply has to parse as JSON, the text table beside it must not (the control), and the two renderings of each table are compared row by row and field by field -- same number of rows, same values in the same order, with a few seconds' tolerance on a timer and an uptime compared by its shape -- with two different tables as the control for that. Measured against a build whose text writer drops its last column: eight of the nine tables report it, the ninth being the neighbour table, which is empty here and is compared in `crafted` step 29 instead, where a neighbour has an Address List. |
 | `scale`               | ~4m  | Not an assertion about behaviour but a measurement: a DR is made to hold ten thousand (S,G), one packet per group from `mflood` so that what is built is the table and not a packet rate.  What it reads back is what that size costs — the ageing pass the daemon times for itself (`Route ageing usec` in `show status`), the wall time of the build and of `show mrt`, and the kernel MFC, empty because no group has a member.  The numbers are printed and bounded loosely rather than gated, the way the coverage job reports; the two `doc/TODO.org` entries they answer carry them with the date. |
 | `keepalive`           | ~5m  | An (S,G) with an empty outgoing interface list, kept alive while its source sends — [issue #251][251].  Runs long on purpose, it has to outlive `PIM_DATA_TIMEOUT` (210s). |
+| `privsep`             | ~3m  | About the daemon's own two halves rather than PIM: the process holding root is not the one parsing the wire, neither half takes the other down when the socketpair fills (step 2b), `show status` and the kernel agree on user, sandbox and `chroot()`, a SIGHUP rebuilds every VIF from descriptors the parent hands back, and a child killed with SIGSYS takes the parent with it, exiting 1.  `--no-privsep` is the control.  On the chain, not on `solo`: a sandbox that forbids sending passes a lone router. |
 | `rp-lasthop`          | ~2m  | The RP *is* the last hop router for the only receiver — [issue #243][243].  Every other scenario keeps those two roles on separate routers, so the RP there never has a directly connected member. |
 | `rp-offpath`          | ~2m  | The only topology that is not a chain.  A triangle puts the RP off the path the traffic takes once the SPT is up, so the shared tree and the shortest path tree leave a router by different interfaces, and the last hop router is directly connected to the BSR — [issue #211][211]. |
 | `gif-tunnel`          | ~2m  | Two PIM routers either side of a plain unicast transit router, joined by a `gif` tunnel.  A gif is `IFF_POINTOPOINT`, so this is the only scenario reaching the point-to-point branch of `config_vifs_from_kernel()`. |
 | `gif-tunnel-staticrp` | ~3m  | The same tunnel with a static `rp-address` instead of an elected RP.  A different code path, not another route to the same state: `my_cand_rp_address` is only ever set while parsing `cand_rp`, so with a static RP the router that *is* the RP answers "no" to every internal test of whether it is. |
-| `shared-lan`          | ~3m  | Five routers over two bridges, three of them on one segment.  The only scenario with more than one PIM router on a link, so the only one where DR election, IGMP querier election and the assert election run at all.  Its addresses put the DR and the querier on different routers, the two elections taking opposite ends of the address range. |
-| `shared-lan-spt`      | ~3m  | The same LAN with the last hop router allowed onto the SPT, which by RFC 7761 4.6.1 must decide the assert on the RPT bit before either address is looked at.  Holds the one `xfail()` written so far — pimd took the bit straight from `MRTF_RP` and lost a comparison it should have won.  Now reports `ok`, fixed in `4cb79f1`. |
+| `shared-lan`          | ~3m  | Five routers over two bridges, three of them on one segment.  The only scenario with more than one PIM router on a link, so the only one where DR election, IGMP querier election and the assert election run at all.  Also the only one that gives two routers different route metrics, so an assert is decided by the routing table (step 12, `route change -metric`, FreeBSD 16 and later or Linux), and on Linux by the metric preference `assert-preference rib` derives (step 13).  Its addresses put the DR and the querier on different routers, the two elections taking opposite ends of the address range. |
+| `shared-lan-spt`      | ~3m  | The same LAN with the last hop router allowed onto the SPT, which by RFC 7761 4.6.1 must decide the assert on the RPT bit before either address is looked at.  Holds the first `xfail()` written — pimd took the bit straight from `MRTF_RP` and lost a comparison it should have won.  Now reports `ok`, fixed in `4cb79f1`. |
+| `assert-recover`      | ~60s | The same LAN, and the only scenario about how a router *leaves* the assert state: the winner's pimd restarted so the loser meets a new GenID, the winner renumbered downwards, and (step 9) the downstream router's route to the RP moved onto a link of its own at a worse metric, so that only "RPF_interface stops being I" can end its Loser state (M18). |
+| `igmp-compat`         | ~2m  | The versions of IGMP, on the same LAN: an interface pinned to v2 with `phyint ... igmpv2` beside a v3 querier, one group each at v1, v2 and v3 from `igmpv3 -v`, the climb back out of an older mode, the leaves, and (step 8) `igmp-accept-groups` refusing a group one router's list does not name while a router with no list holds it. |
+| `bsr-elect`           | ~3.5m | The only scenario with two Candidate-BSRs, so the RFC 5059 sec. 3.1 election is made by two pimds only here; also what a dead BSR costs, a priority per group range in the Candidate-RP-Advertisement (step 4b), `rp-set-limit` and a bounded Bootstrap against a 10200-range flood (step 7), and `crp-accept-from` / `crp-accept-group` (step 8). |
+| `passive`             | ~3m  | `phyint ... passive`: R3 runs IGMP on its receiver link and puts no PIM on it, no Hello over two periods and no adjacency with a crafted one, its link to R2 the control, and the receiver behind it served all the same, which is what separates passive from disabled. |
 | `ssm`                 | ~90s | IGMPv3 (S,G) membership on the last hop router: two sources reported for one group, one blocked, the survivor ageing out once the reports stop, and a report with more sources than pimd keeps. |
 | `ssm-range`           | ~30s | The SSM range moved off 232.0.0.0/8 by `ssm-range` in `pimd.conf` — [issue #185][185].  The configured range *replaces* the default, like Cisco's, so both halves are asserted at once: a group in the new range becomes source specific and one in 232/8 stops being. |
 | `alias`               | ~90s | An interface carrying a second address, on a subnet of its own, with the sender on that second subnet.  The only scenario reaching the alias branch of `config_vifs_from_kernel()`.  It runs on both systems, but only on FreeBSD is it the whole story: there a dropped alias means the DR does not believe the sender is on its LAN and never registers it.  Its last step reads state that exists only while somebody is a member -- the `(S,G)` the RP's Join built -- so the receiver stays up until that step has read it, and both halves of it poll: a machine slow enough to spend a Keepalive Timer on the steps between would otherwise read a source that is back to being register encapsulated and call it a missing Join, which is how it failed once on the FreeBSD CI VM and never here. |
+| `altnet`              | ~3.5m | The two `phyint` keywords about addresses: `altnet`, a subnet with no address on the link, in its three forms and five wrong ones, and `scoped`, the RFC 2365 boundary, held per interface (step 6b), in both directions, and at every place an MFC entry reaches the kernel (step 6c), with a second receiver LAN so one router has two oifs for a group (step 6d). |
+| `ifnew`               | ~25s | An interface that appears under a running pimd: it becomes a VIF, takes a `phyint` line written before it existed, resolves `bsr-candidate` and `rp-candidate` lines that named it (`Pending` in `show status` until then), and keeps its slot when it goes and comes back. |
 | `ifgone`              | ~50s | An interface destroyed under a running pimd — [issue #218][218].  FreeBSD answers `ENXIO` where Linux answers `ENODEV`, and `check_vif_state()` used to know only the Linux one.  Also asks the link that survived what groups it is still a member of, which is where the leave for the one that went used to take them. |
 | `renumber`            | ~50s | The counterpart: the interface stays and its address moves, inside its own subnet.  Asserts that pimd notices, takes the VIF out of service and back in, that the neighbour on the far side sees the new address without waiting for a periodic Hello, and that neither link lost a group membership on the way — a neighbour outlives the membership that feeds it, so it has to be asked for separately. |
+| `rp-nbr-gone`         | ~25s | What an RP entry holds after the link it reached the RP by has gone: `set_incoming()` used to leave the freed neighbour behind and every new (\*,G) of that RP inherited it.  A plain build passes with the bug in place, so the verdict is `SANITIZE=yes`. |
+| `register-filter`     | ~95s | `register-accept-from`, RFC 7761 sec. 6.2, from both sides: a prefix that does not cover the DR's address and then one that does, told apart by the Register-Stop and the DR's Register-Suppression timer, since the kernel decapsulates before pimd sees the Register (A3). |
+| `crafted`             | ~30m | The only scenario whose messages pimd did not build: `pimsend` drives the parsers with every packet format rule of `doc/rfc7761-compliance.md`, the SSM rules, the Join/Prune, Assert and (S,G,rpt) machines step by step, Bootstraps from strangers and `accept-nbr-from`, each refusal beside a positive control.  `CRAFT_STEPS="7t 9b"` runs only those steps. |
+| `fuzz`                | ~20s | The same sender and topology, with five hundred `pimsend -x` mutants of every type from a fixed seed: the only test that puts a fuzzer's question to a *running* daemon.  The verdict is the sanitizers under `SANITIZE=yes`, liveness, neighbours and the RP set without them. |
+| `static-rp`           | ~40s | The only scenario with an `rp-address` beside the BSR's RP set: the configured RP used to be deleted by the first Bootstrap for the same prefix, and stay gone until a SIGHUP. |
+| `autorp`              | ~2.5m | Auto-RP with ED1 playing the mapping agent through `test/autorp`, so the parser meets messages pimd did not write: `autorp accept-from`, negative prefixes, a configured RP against a mapping, an RP shared with a Bootstrap, a holdtime of 0, ageing, `autorp-limit` and a reload. |
+| `autorp-agent`        | ~35s | The same protocol with pimd in every role: R1 announces, R2 is the mapping agent, R3 learns the RP, and the sec. 3.2 rules are read off the listener, including a second agent on a lower address falling silent. |
+| `autorp-listener`     | ~2m  | The only one where the mapping agent is not adjacent to the RP, so nothing resolves until `autorp listener` is turned on midway; the first half is the control.  Also what a relay must not do: send back out of the arrival interface, or pass on what its `autorp accept-from` refuses (step 7). |
+| `anycast`             | ~5m  | RFC 4610 Anycast-RP: R2 and R3 hold the same RP address on `lo0` and copy each other Registers (Null-Registers on FreeBSD), the copy budget under a `pimsend -c` burst (step 10), and `register-sg-limit` (step 11). |
+| `anycast-dr`          | ~2m  | The same set moved so that R1 is the RP and the DR of the source at once and registers it to R3 itself, and must not let a member's Register-Stop arm the suppression timer of an entry it is not registering (step 9). |
+| `jp-pack`             | ~80s | The only Join/Prune larger than one message holds: a (\*,G) with 90 sources pruned off the shared tree, of which R1's periodic Join(\*,G) has to carry the numerically smallest 63, RFC 7761 sec. 4.9.5.2 (M9). |
+| `mtrace`              | ~40s | The only one that asks `src/trace.c` anything, through `test/mtquery.c`: an mrinfo request to R2 and an mtrace query passed hop by hop through all three routers, the answer read off a capture on FreeBSD. |
+| `soak`                | 1h   | Not in `run all`: churn in 300s cycles (joins, leaves, 1000 (S,G) built and aged, reloads, restarts) with a sample per cycle into a CSV; fails on a death, a lost neighbour, a table not back to empty, or a descriptor count that grew.  `SOAK_SECONDS` for longer. |
 
 Set `DEBUG` at the top of the script for pimd logs; each router's log
 and control socket land in `/tmp/pimd-test`, or `/tmp/pimd-testN` for a
@@ -366,12 +396,14 @@ rp detail` and `show ip pim bsr`, and the configuration uses the
 `router pim sparse-mode` / `router pim bsr` syntax of EOS 4.3x.  A much
 older or newer release may want the parsers in `eos_*()` adjusting.
 
-This is the only test that puts a second implementation on the wire.
-Everything else here has pimd at both ends of every exchange, which
-answers "does pimd still do what it did yesterday" and never "does pimd
-do what the RFC says".  Bootstrap and Candidate-RP-Advertisement are the
-worst case: pimd both writes them (`src/pim_encode.c`) and reads them
-(`src/pim_parse.c`), and nothing else ever has.
+This is the only test with an implementation on the wire whose source
+nobody here can read; the FRR lab above is the other one with a second
+implementation at all.  Everything else here has pimd at both ends of
+every exchange, which answers "does pimd still do what it did yesterday"
+and never "does pimd do what the RFC says".  Bootstrap and
+Candidate-RP-Advertisement are the worst case: pimd both writes them
+(`src/pim_encode.c`) and reads them (`src/pim_parse.c`), and outside the
+two interoperability labs nothing else ever has.
 
 Two pimd routers run in vnet jails and an Arista vEOS runs under bhyve
 between them, over host bridges — one end of each middle link is a bhyve
@@ -380,30 +412,36 @@ the two.  What the Arista believes is read over eAPI, so those
 assertions are the switch's own view of the exchange rather than an
 inference from pimd's logs.
 
-The two scenarios are each other's mirror, and running both is the
-point: a parser that is wrong in the same way as its encoder passes one
-and fails the other.
+Five scenarios.  The first two are each other's mirror, and running both
+is the point: a parser that is wrong in the same way as its encoder
+passes one and fails the other.  The other three each take one exchange
+another pimd would never put to pimd: the assert election, a
+Join(S,G,rpt) override, and Anycast-RP.
 
 | Scenario     | Time | Roles                                      | What it covers |
 |--------------|------|---------------------------------------------|------------------|
 | `arista-rp`  | ~3m  | Arista is BSR, RP and the router in the middle; R1 is first hop, R3 last hop. | pimd parses a Bootstrap and Candidate-RP-Advertisement written by EOS; EOS has to believe pimd's (\*,G) Join and decapsulate its Register.  DR election is asserted on two links and from both sides, pimd losing one and winning the other. |
 | `pimd-rp`    | ~4m  | R1 is BSR and RP; the Arista is first *and* last hop router, for a LAN of its own. | The mirror of the above.  EOS parses pimd's Bootstrap — address, priority and hash mask length asserted separately — R3 has to learn the same RP set *through* the Arista, and pimd has to believe an EOS-built Join and decapsulate an EOS Register, then get off the register vif and have its Register-Stop honoured. |
-| `assert-lan` | ~12m | Three PIM routers share one segment: pimd's R3 and the Arista contend on it, pimd's R5 is downstream. | The assert election, on a topology of its own.  See below — written to reach code no other test executes, and it found the deviation that kept it from doing so. |
+| `assert-lan` | ~14m | Three PIM routers share one segment: pimd's R3 and the Arista contend on it, pimd's R5 is downstream. | The assert election, on a topology of its own.  See below — written to reach code no other test executes, and it found the deviation that kept it from doing so. |
+| `rpt-override` | ~6m | `arista-rp`'s chain plus X3, a `pimsend` box on the link between the Arista and R3, which is held on the shared tree. | Whether EOS honours pimd's Join(S,G,rpt): X3 prunes the source off the shared tree at the Arista and R3 has to override inside the J/P_Override_Interval.  Read off R3's kernel packet counters and a capture on X3, with R3's pimd stopped as the control. |
+| `anycast`    | ~5m  | `pimd-rp`'s topology; the Arista and R3 form an RFC 4610 Anycast-RP set. | Both directions, each exchange beside its control: EOS's copy and its own-source Register believed by pimd, pimd's own-source Register, Register-Stop, data and Null-Register copies believed by EOS.  EOS's member address has to be a /32 on a loopback, or it takes the set and never acts on it. |
 
 ### `assert-lan`: what it was for, and what it found
 
-pimd's assert metric preference is a configured constant, not the
-routing protocol's administrative distance (deviation **M4** in
-`doc/rfc7761-compliance.md`; the metric beside it is the routing
-table's since the same entry's other half was fixed).  Between two
-pimds every router on a LAN therefore advertises the *same* preference,
-and until `shared-lan` started moving route metrics around they
-advertised the same metric too: `compare_metrics()` tied and the
-address decided, so the two metric comparisons RFC 7761 sec. 4.6.1 runs
-before that tiebreak were dead code in every test here, and the
-encoding of those fields (sec. 4.9.6) was only ever read by the code
-that wrote it.  EOS fills both from its own RIB, so this is still the
-one LAN in the tree where the preference can hold unequal numbers.
+When this scenario was written pimd's assert metric preference was a
+configured constant, not the routing protocol's administrative distance
+(deviation **M4** in `doc/rfc7761-compliance.md`), and the metric beside
+it a constant too.  Between two pimds every router on a LAN therefore
+advertised the *same* numbers: `compare_metrics()` tied and the address
+decided, so the two metric comparisons RFC 7761 sec. 4.6.1 runs before
+that tiebreak were dead code in every test here, and the encoding of
+those fields (sec. 4.9.6) was only ever read by the code that wrote it.
+EOS fills both from its own RIB, so this was the one LAN in the tree
+where they could hold unequal numbers.  Both are fixed now: the metric
+is the routing table's, which `shared-lan` moves, and the preference is
+too where a `pimd.conf` says `assert-preference rib` and the build reads
+routes over netlink.  The `rib` sub-case below is the only place a
+*derived* pimd preference meets a foreign implementation's.
 
 They did not at first, and that was the finding.  pimd evaluated SPTbit
 only when an upcall reached `update_sptbit()` (`src/route.c`) rather
@@ -415,12 +453,13 @@ deviation **M10**, and this scenario is what turned it up.  It is fixed
 the assertion that reported it stays, as a tripwire: it goes back to
 **KNOWN** if R3 ever stops reaching the tree.
 
-So all four sub-cases below compare what they were written to compare:
+So all five sub-cases below compare what they were written to compare:
 
 | Sub-case      | Decided by | Winner | Today |
 |---------------|------------|--------|-------|
 | `pimd-wins`   | `metric_preference`, pimd's lower | pimd | asserted |
 | `arista-wins` | `metric_preference`, the Arista's lower | Arista | asserted |
+| `rib`         | `metric_preference`, pimd's derived from its static route (1) against the Arista's 100, where the number in its `pimd.conf` would lose | pimd | asserted; skipped on a routing socket build |
 | `tiebreak`    | all three equal, so the address | Arista (higher) | asserted |
 | `rpt-bit`     | `rpt_bit_flag`, with pimd given the *better* preference so only the bit can decide | Arista | asserted |
 
@@ -431,28 +470,28 @@ preference.
 
 What the scenario asserts, then, is DR and IGMP querier election on a
 segment shared with a foreign implementation (won by different routers,
-agreed by both ends), the RP set learned through it, all four sub-cases
-of the election, and M3 as a known deviation.
+agreed by both ends), the RP set learned through it, all five sub-cases
+of the election, and the two halves of deviation **M3**.
 
-Two further cases cover what a conformant peer does that another pimd
-never would, both for deviation **M3**:
+Those two cover what a conformant peer does that another pimd never
+would.  M3 is fixed -- the assert state is per interface, with a timer
+of its own -- and both now report `ok`, staying as tripwires:
 
 - **AssertCancel** (sec. 4.6.4).  The winner sends an Assert with an
   infinite metric when it stops forwarding, so losers return to NoInfo
-  at once.  pimd never sends one, so its *receive* path for one has
-  never had an input in any other test; here the Arista sends it and
-  pimd is asked to act.
-- **Winner never resends** (sec. 4.6.1).  The winner should rearm at
-  `Assert_Time - Assert_Override_Interval` and resend.  pimd arms
-  nothing, so at `Assert_Time` the Arista returns to NoInfo, resumes
-  forwarding, and the LAN carries every packet twice until pimd notices
-  the duplicate and asserts afresh.
+  at once.  pimd used to send none and ignore one; here the Arista sends
+  it and pimd has to act on it.
+- **Winner resends** (sec. 4.6.1).  The winner rearms at
+  `Assert_Time - Assert_Override_Interval` and resends.  pimd used to arm
+  nothing, so at `Assert_Time` the Arista returned to NoInfo, resumed
+  forwarding, and the LAN carried every packet twice until pimd noticed
+  the duplicate and asserted afresh.
 
 The second one is why the scenario is slow, and why it polls across the
 whole `Assert_Time` crossing instead of sampling once at the end: the
 re-election takes one data packet, so a single late reading finds the
 Arista off the LAN again and is indistinguishable from a winner that
-refreshed properly.  The deviation is the *window*, not the state either
+refreshed properly.  The deviation was the *window*, not the state either
 side of it.  `AL_SKIP_RESEND=yes` leaves this case out of a quick run.
 
 ED6 hangs off R3 so that R3 is a last hop router in its own right.  That
@@ -594,7 +633,7 @@ Which suite sees what
 | Kernel glue                 | BSD `kern.c` | Linux `kern.c` | either, by system | BSD `kern.c` |
 | Unicast routing             | static | static | static | static |
 | Several PIM routers per link| `shared-lan*` | `shared-lan*` | no | `assert-lan` |
-| Assert metrics that differ  | no | no | no | `assert-lan` |
+| Assert metrics that differ  | `shared-lan` step 12, FreeBSD 16 and later | `shared-lan` steps 12 and 13 | no | `assert-lan` |
 | Point-to-point vifs         | `gif-tunnel*` | `gif-tunnel*`, over ipip | no | no |
 | Interfaces changing at runtime | `ifgone`, `renumber` | `ifgone`, `renumber` | no | no |
 | One router in every role    | `solo` | `solo` | no | no |

@@ -7,7 +7,7 @@
 .Xr pimd 8
 .Sh SYNOPSIS
 .Nm pimctl
-.Op Fl jmpthv
+.Op Fl djmpthv
 .Op Fl i Ar NAME
 .Op Fl u Ar FILE
 .Op COMMAND
@@ -19,6 +19,8 @@
 .Nm
 .Ar log Op ? | none | LEVEL
 .Pp
+.Nm
+.Ar show status
 .Nm
 .Ar show summary
 .Pp
@@ -41,6 +43,8 @@
 .Ar show rp
 .Nm
 .Ar show crp
+.Nm
+.Ar show autorp
 .Nm
 .Ar show pim Op detail
 .Sh DESCRIPTION
@@ -82,6 +86,9 @@ on its own is ambiguous and resolves to
 This program follows the usual UNIX command line syntax, with long
 options starting with two dashes (`-').  The options are as follows:
 .Bl -tag -width Ds
+.It Fl d , -debug
+Report on standard error the command sent and, for every socket tried,
+why connecting to it failed.
 .It Fl h, -help
 Show usage instructions and exit.
 .It Fl i, -ident Ar NAME
@@ -285,7 +292,7 @@ and number of groups per interface.
 .It Nm Ar show igmp groups
 Show IGMP group memberships, one line per group, or per source for an
 IGMPv3 (S,G) membership.
-.It Nm Ar show interfaces
+.It Nm Ar show interface
 Show PIM interface table
 .It Nm Ar show neighbor Op Cm detail
 Show PIM neighbor table.  With
@@ -372,6 +379,9 @@ and a list it has nothing for is empty.
 .It Nm Ar show pim Op detail
 Show the interfaces, neighbors, routing table, Candidate-RP state and RP
 set in one reply.
+This is what
+.Nm
+runs when no command is given.
 .El
 .Sh FILES
 .Bl -tag -width /var/run/pimd.sock -compact

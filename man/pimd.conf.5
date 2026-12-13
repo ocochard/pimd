@@ -26,8 +26,11 @@ override the default settings, for example to disable some interfaces
 from being used, configuration commands may be placed in
 .Pa /etc/pimd.conf .
 .Pp
-The file format is relatively free-form: whitespace (including newlines)
-is not significant.  However, the order of some statements are
+The file is read a line at a time: each setting is one line, and a
+.Ql #
+starts a comment that runs to the end of it.
+Spaces and tabs between words are not significant.
+However, the order of some statements are
 important, more on this below.
 .Pp
 All
@@ -166,6 +169,8 @@ to serve is said in the
 .Cm autorp group-prefix
 lines below, and an announcement with no prefix is not sent at all.
 Defaults: interval 60 seconds, holdtime three times the interval, scope 15.
+The interval is 1 to 65535 seconds, the holdtime 0 to 65535 and the scope
+1 to 255.
 .Pp
 Also accepted as
 .Cm autorp candidate-rp .
@@ -654,7 +659,7 @@ above: that is the RFC 2365 forwarding boundary, which drops the traffic
 and keeps the membership.  Use both where a boundary is what is wanted
 and a host is not to be trusted either.
 .El
-.It Cm bsr-candidate Oo Ar address | Ar ifname Oc Oo Cm priority Ar <0-255> Oc
+.It Cm bsr-candidate Oo Ar address | Ar ifname Oc Oo Cm priority Ar <0-255> Oc Oo Cm interval Ar <10-26214> Oc
 The
 .Cm bsr-candidate
 (CBSR) setting is enabled in the default configuration file.  It can be
@@ -690,8 +695,13 @@ How important this router is compared to others.  A larger numeric value
 denotes higher priority, c.f.
 .Cm rp-candidate
 where it's the reverese.
+Default: 0.
+.It Cm interval Ar <10-26214>
+The interval in seconds between the Bootstrap messages this router sends
+once it is the elected BSR.
+The default value is 60 seconds.
 .El
-.It Cm rp-candidate Oo Ar address | Ar ifname Oc Oo Cm priority Ar <0-255> Oc Oo Cm interval Ar <10-16384> Oc Oo Cm group-prefix Ar group Ns / Ns Ar len | Cm masklen Ar len Oo Cm priority Ar <0-255> Oc Oc
+.It Cm rp-candidate Oo Ar address | Ar ifname Oc Oo Cm priority Ar <0-255> Oc Oo Cm interval Ar <10-16383> Oc
 The
 .Cm rp-candidate
 (CRP) setting is enabled in the default configuration file.  It can be
@@ -735,12 +745,19 @@ priority of every group range that does not carry one of its own, see
 below.
 .It Cm interval Ar <10-16383>
 The advertisement interval in seconds for this CRP.  The default value
-is 30 seconds.  Use a lower value for faster convergence.
-.It Cm group-prefix Oo Oo Ar group Ns / Ns Ar len Oc | Oo Ar group Cm masklen Ar len Oc Oc Oo Cm priority Ar <0-255> Oc
+is 60 seconds.  Use a lower value for faster convergence.
+.It Cm group-prefix Oo Ar group Ns / Ns Ar len | Ar group Cm masklen Ar len Oc Oo Cm priority Ar <0-255> Oc
 The
 .Cm group-prefix
 option is the set of multicast groups that the CRP will advertise to
-other routers, if it wins an election:
+other routers, if it wins an election.
+It is a line of its own, not a word of the
+.Cm rp-candidate
+line, and the two may come in either order.
+A candidacy with no
+.Cm group-prefix
+line is one for every group, 224.0.0.0/4.
+A group written without a length is a /16:
 .Bl -tag -offset indent -width 1n
 .It Ar group Ns / Ns Ar len
 A specific multicast group, or network range in CIDR syntax this router
@@ -778,8 +795,8 @@ lists the ranges this router advertises and the priority of each.
 .It Cm rp-address Ar address Oo Ar group-addr Ns / Ns Ar len | Ar group-addr Cm masklen Ar len Oc
 This setting is for static rendezvous point (RP) configurations.  It
 defines the RP for a given group, or range of groups.  The argument can
-be either a unicast address or a multicast group, with an optional group
-address and netmask.  With no group the RP is for all of 224.0.0.0/4; a
+be a unicast address, with an optional group address and netmask.
+With no group the RP is for all of 224.0.0.0/4; a
 group given without a length is a /16.
 .Pp
 An address that is no unicast host address, one in 127.0.0.0/8 included,

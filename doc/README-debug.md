@@ -37,7 +37,7 @@ This file contains some hints how to debug your multicast routing.
                 options    PIM              # Enable for pimd
 
    - Start the multicast routing daemon in debug mode.  E.g., `pimd -dall`
-	 or if you just want to see some subystems: `pimd -drpf,mrt -s7`
+	 or if you just want to see some subystems: `pimd -drpf,mrt`
 
 4. After you start the multicast routing daemon
 

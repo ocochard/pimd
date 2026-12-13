@@ -27,12 +27,9 @@ restored original version from University of Southern California, by
 Ahmed Helmy, Rusty Eddy and Pavlin Ivanov Radoslavov.
 
 Development happens in [this GitHub repository][GitHub], which is where
-pimd is maintained today.  This is the place to access the GIT sources,
-report bugs, and send patches or pull requests.  The project started out
-as a fork of [troglobit/pimd][upstream], and tarballs of the 2.x releases
-are still on that [releases page][releases page], but that repository has
-none of the changes here: its issue tracker is not the one for this pimd,
-and support questions about this pimd belong in [our tracker][issues].
+pimd is maintained.  This is the place to access the GIT sources, report
+bugs, ask support questions in [the issue tracker][issues], and send
+patches or pull requests.
 
 The protocol pimd implements is PIM-SM as specified in [RFC 7761][], the
 current PIM-SM standard (STD 83), with the Bootstrap Router mechanism of
@@ -45,9 +42,9 @@ pimd is developed, built and tested on both FreeBSD and Linux, and CI
 covers both: the [Linux][] workflow builds with gcc and clang and runs
 the network namespace test suite, the [FreeBSD][] one builds in a VM and
 runs the vnet jail lab (see [Testing](#testing)).  On Linux it should
-work as-is out of the box on all major distributions.  Other UNIX
-variants; NetBSD, DragonFly, and Illumos, may also work, but do not
-receive the same amount of testing.
+work as-is out of the box on all major distributions.  NetBSD and
+DragonFly are supported as well, but do not receive the same amount of
+testing.
 
 pimd ships with a useful `pimctl` tool, compatible with all PIM daemons
 from the same family: pimd, pimd-dense, pim6sd. It can be a very helpful
@@ -120,15 +117,15 @@ or more multicast groups, pimd can be configured to advertise itself as
 a candidate RP `rp-candidate`, and request to be static RP `rp-address`
 for one or more multicast groups.
 
-    rp-address <address> [<group>[/<LENGTH> | masklen <LENGTH]
+    rp-address <address> [<group>[/<LENGTH> | masklen <LENGTH>]]
 
 The `rp-address` setting is the same as the Cisco `ip pim rp-address`
-setting to configure static Rendezvous Points.  The first argument can
-be an IPv4 address or a multicast group address.  The default group and
-prefix length is 224.0.0.0/16.  Static RP's always have priority 1.
+setting to configure static Rendezvous Points.  The first argument is
+the unicast IPv4 address of the RP.  Without a group the RP serves all
+of 224.0.0.0/4, and a group given without a prefix length is a /16.
+Static RP's always have priority 1.
 
-    rp-candidate [address | ifname] [interval <10-16383>] [priority <0-255>] \
-                 [group-prefix <group>[</LENGTH> | masklen <LENGTH>]]
+    rp-candidate [address | ifname] [interval <10-16383>] [priority <0-255>]
 
 The Rendezvous Point candidate, or CRP, setting is the same as the Cisco
 `ip pim rp-candidate` setting.  Use it to control which interface that
@@ -146,9 +143,10 @@ should be used in RP elections.
      pimd defaults to priority 0 when this is left out
 
 In the CRP messages sent out by pimd, one or more multicast groups can
-be advertised using the following syntax.
+be advertised using the following syntax, one line each after the
+`rp-candidate` line.
 
-    group-prefix <group>[</LENGTH> | masklen <LENGTH>]
+    group-prefix <group>[/<LENGTH> | masklen <LENGTH>] [priority <0-255>]
 
 Each `group-prefix` setting defines one multicast group and an optional
 mask length, which defaults to 16 if left out.  A maximum of 255
@@ -197,17 +195,15 @@ will attempt to switch to the *shortest path tree* (SPT) from the
 multicast source to the receiver.
 
 In versions of pimd prior to 2.2.0 this threshold was confusingly split
-in two different settings, one for the DR and one for the RP.  These
-settings are still supported, for compatibility reasons and documented
-in the man-page, but it is strongly recommended to change to the new
-syntax instead:
+in two different settings, one for the DR and one for the RP.  Those
+settings were removed in pimd 3.0, use the following syntax instead:
 
-    spt-threshold [rate <KBPS> | packets <NUM> | infinity] [interval <5-60>]
+    spt-threshold [rate <KBPS> | packets <NUM> | infinity] [interval <SEC>]
 
 Only slightly different from the Cisco `ip pim spt-threshold` setting,
 pimd can trigger a switch to SPT on a rate or number of packets and you
-can also tweak the poll interval.  It's recommended to keep the interval
-in the tens of seconds, the default is 100 sec.  The default threshold
+can also tweak the poll interval, at least 5 sec.  It's recommended to
+keep the interval in the tens of seconds, the default is 100 sec.  The default threshold
 is set to zero packets, which will cause a switch over to the SPT after
 the first multicast packet is received.
 
@@ -431,8 +427,8 @@ Configure with `--enable-test` to build the test tools, then:
 
     make check
 
-The automake suite in `test/` is empty: `make check` builds the test
-tools and runs no test.  What it used to run lives in `test/lab.sh`,
+Unless configured `--enable-fuzz` the automake suite in `test/` is
+empty: `make check` builds the test tools and runs no test.  What it used to run lives in `test/lab.sh`,
 which asserts more of the same and runs on both systems, but needs real
 root and named namespaces — neither of which automake's unprivileged
 `unshare -mrun` can give it.
@@ -451,8 +447,8 @@ loaded first, since a jail may not `kldload`:
 It is out of `make check`: automake drives `TESTS` under an
 unprivileged `unshare -mrun`, and the lab wants root, half an hour, and
 on FreeBSD a host-global sysctl
-(`net.inet.ip.mcast.loop`, restored when it finishes).  The [FreeBSD][]
-workflow runs it on every push instead.
+(`net.inet.ip.mcast.loop`, restored when it finishes).  The [Linux][]
+and [FreeBSD][] workflows run it on every push instead.
 
 A third suite, `test/freebsd-interop.sh`, runs pimd against an Arista
 vEOS under bhyve.  The other two have pimd at both ends of every
@@ -509,8 +505,8 @@ pimd was restored and maintained for many years by [Joachim Wiberg][] at
 [troglobit/pimd][upstream].  This repository is where it is maintained
 now, and where the FreeBSD work and the changes listed in the
 [ChangeLog][] happen.  Bugs, feature requests and patches go to [this
-repository's issue tracker][issues]; do not file them against the project
-this one forked from.  To contribute fixes or features, check out the
+repository's issue tracker][issues]; do not file them against
+troglobit/pimd.  To contribute fixes or features, check out the
 code from GitHub:
 
 	git clone https://github.com/ocochard/pimd
@@ -536,7 +532,6 @@ Stanford Junior University.
 [upstream]:        https://github.com/troglobit/pimd
 [issues]:          https://github.com/ocochard/pimd/issues
 [ChangeLog]:       https://github.com/ocochard/pimd/blob/master/ChangeLog.md
-[releases page]:   https://github.com/troglobit/pimd/releases
 [buildsystem]:     https://autotools.io/
 [RFC 7761]:        https://datatracker.ietf.org/doc/html/rfc7761
 [RFC 5059]:        https://datatracker.ietf.org/doc/html/rfc5059

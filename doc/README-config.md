@@ -3,9 +3,7 @@
 This is file contains help for configuring and using pimd, the
 PIM-SM/SSM multicast daemon.  For the latest pimd version, see
 <https://github.com/ocochard/pimd>, which is where pimd is maintained
-today.  It started out as a fork of <https://github.com/troglobit/pimd>;
-that repository does not carry the changes here and is not where issues
-about this pimd belong.
+and where issues about it belong.
 
 There is an older Japanese version of this file, it could need
 some updating help, in the meantime, see [README.config.jp][jp]

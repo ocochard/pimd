@@ -257,6 +257,15 @@ to move it, or
 to skip it.  Note that a core dump of the unprivileged half is lost with
 it, the kernel writing one relative to the process's root.
 .Pp
+On Linux the unprivileged half also runs under a seccomp filter, which
+kills it with
+.Dv SIGSYS
+on a system call it does not allow; where the architecture has no filter
+it runs with no-new-privs only.
+The BSDs have no such sandbox.
+.Nm pimctl Cm show status
+says which applies.
+.Pp
 The routing state lives in the unprivileged half, and the privileged
 parent does not restart it: when it dies the parent logs how, by its exit
 status or the signal that killed it, and exits too, with status 0 if the
@@ -350,6 +359,8 @@ Terminate execution gracefully, i.e. by sending good-bye messages to neighboring
 routers
 .It INT
 The same as TERM
+.It USR1 , USR2
+Ignored
 .El
 .Pp
 For convenience in sending signals,

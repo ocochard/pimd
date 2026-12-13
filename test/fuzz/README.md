@@ -309,7 +309,7 @@ a CI job of its own (`msan` in `ci-linux.yml`).
             -fsanitize=memory -fsanitize-memory-track-origins=2"	\
     LDFLAGS="-fsanitize=memory"
 make
-make check                          # the four corpora
+make check                          # the five corpora
 test/fuzz_pim -max_len=512 work test/fuzz/corpus/pim
 ```
 

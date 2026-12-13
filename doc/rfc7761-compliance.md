@@ -1080,8 +1080,8 @@ on the LAN still wanted, a Join(S,G,rpt) matched no branch, and pimd never
 sent one, so no router could override another's Prune(S,G,rpt) or take back
 its own.  The downstream machine is `rpt_pruned_oifs` and `rpt_pp_oifs` on
 the (S,G) entry now (`src/mrt.h`), with an Expiry and a Prune-Pending Timer per
-interface: `rpt_prune()` and `rpt_noinfo()` in `src/pim_jp_proto.c` are its
-transitions, PruneTmp and Prune-Pending-Tmp are resolved at the end of the
+interface: `rpt_ds_decide()` in `src/pim_jp.c` decides its transitions,
+`rpt_ds_apply()` in `src/route.c` and `rpt_prune()` in `src/pim_jp_proto.c` apply them, PruneTmp and Prune-Pending-Tmp are resolved at the end of the
 group set that carried the Join(\*,G), and `calc_oifs()` (`src/route.c`)
 subtracts the Prune state from what the entry inherits from `joins(*,G)` and
 from nothing else.  A Prune(S,G) no longer marks the interface pruned either,
@@ -1406,7 +1406,7 @@ and four timers moved onto it.  The Join Timer of sec. 4.5.4 and 4.5.5 is a
 deadline, `jp_expires` in `src/mrt.h`, rather than a count `age_routes()` took
 five seconds off: the tick still sends what has come due, the periodic Joins
 among them, and a timer set to run out before the next tick schedules a pass
-of its own, `jp_timer_run()`.  That was M8, every triggered Join and Prune
+of its own, `route_timers_run()` in `src/route.c`.  That was M8, every triggered Join and Prune
 built on the next tick, up to five seconds after the transition the sections
 send it on, the SPT switchover included; and T1, `t_override` drawn in whole
 seconds and then made the tick phase, so that an override Join could reach an

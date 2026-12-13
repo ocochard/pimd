@@ -61,7 +61,9 @@ tree as of 2026-09-28:
   - the fuzz corpus replay reaches **33.1%** of the 10060 its own build
     instruments -- fewer files, `main.c`, `ipc.c` and `pimctl.c` not being
     linked into the harnesses at all.  That half was last measured over 23
-    lab scenarios and has not been re-run since.
+    lab scenarios and has not been re-run since.  It was measured on
+    2026-09-22, the day before `fuzz_ipc` was added, which links `ipc.c`
+    into the corpus replay now.
 
 It was 72.2% of 12992 before the three administrative-boundary commits, and
 that pair is the clearest illustration in this file of what the number is not.
@@ -141,7 +143,9 @@ The top of that table, and what it settles:
     fuzz corpus.  mtrace is a message no lab sends, and the harness is the
     only thing that reaches the file at all.  Unlike `debug.c` above this
     one is a parser walking a network buffer, which is what makes its 0%
-    worth something.
+    worth something.  Both numbers predate the `mtrace` scenario of
+    `test/lab.sh` (2026-10-14), which sends an mrinfo request and an mtrace
+    query through three routers, so the lab's 0% is no longer current.
   - `src/privsep.c`: 49.3%, and that number is a floor rather than a
     finding, for the reason in the next section.
 
@@ -206,16 +210,18 @@ neighbour or an operator supplies), then the kernel and socket error paths
 
 A file at 0% is the interesting case, and there are two honest reasons for
 one: the code is legacy that nothing runs, or it is
-reachable only from a message no test sends (`src/trace.c`, mtrace).  The
+reachable only from a message no test sends (`src/trace.c` was one, until
+the `mtrace` scenario started sending mtrace and mrinfo).  The
 second is a test worth writing; the first is a line in `doc/TODO.org`.
 
 The two tables do not share a denominator, so do not subtract them.  Only
 the files a build produced counters for appear in its table, and the corpus
-replay links the harnesses rather than the daemon: `main.c`, `ipc.c` and
+replay links the harnesses rather than the daemon: `main.c` and
 `pimctl.c` are not in it at all, and its TOTAL is over the lines that are.
-Compare the two per file, which is where the interesting answer is anyway --
-`trace.c` is 0% from every lab scenario and a fifth of it from the corpus,
-mtrace being a message no lab sends.
+`ipc.c` is, through `fuzz_ipc`.  Compare the two per file, which is where
+the interesting answer is anyway -- in the snapshot above `trace.c` was 0%
+from every lab scenario and a fifth of it from the corpus, mtrace being a
+message no lab sent until the `mtrace` scenario.
 
 The number to compare against is the last one, not an absolute: the suite
 reaches what it reaches, and what matters is that a new scenario moves it

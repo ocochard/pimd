@@ -11,6 +11,9 @@ simple things, like speling errors or too frequent, or missing logs.
 pimd exists on [GitHub][github] for this exact purpose -- to fix bugs,
 collaboratively.
 
+To find your way around the code, start with
+[doc/ARCHITECTURE.md](../doc/ARCHITECTURE.md).
+
 We welcome any and all help in the form of bug reports, fixes, patches
 for new features -- *preferably as GitHub pull requests*, submitting a
 pull request practically guarantees inclusion ... other methods are of
@@ -35,7 +38,7 @@ days.  In fact, there exist no enforced maximum, but keeping it around
 100 chars is good practice.
 
 pimd use leading four spaces in functions and structs.  The next level
-use eight spaces, but the original authors used tab for that level.  A
+is a tab, as the original authors wrote it, and so is every level after.  A
 `switch()` has its `case` statements indented four spaces ... but then
 it is more or less [KNF][].
 
@@ -65,9 +68,9 @@ Run what the change can break, on the systems it can break on:
   `test/freebsd-interop.sh` if you have a vEOS image, since only a second
   implementation can tell a wrong encoding from a matching pair of wrong
   ones.
-- A wire decoder, `src/pim_encode.c`, `src/pim_assert.c` or `src/text.c`:
-  `test/cbmc/run.sh`, which proves them with CBMC and has to stay
-  green.  A new decoder or encoder comes with its proof, and with mutants
+- A wire decoder, `src/pim_encode.c`, `src/pim_assert.c`, `src/pim_jp.c` or
+  `src/text.c`: `test/cbmc/run.sh`, which proves them with CBMC and has
+  to stay green.  A new decoder or encoder comes with its proof, and with mutants
   -- copies of the code broken on purpose -- that the proof rejects.
 
 [test/README.md](../test/README.md) says what each suite needs and covers.
