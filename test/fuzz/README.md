@@ -113,6 +113,15 @@ test/pimsend bootstrap -u 192.0.2.5 -r 192.0.2.5 -p 200 -g 224.0.0.0 -m 4	\
     -o test/fuzz/corpus/pim/bootstrap.bin
 ```
 
+No option of `pimsend` writes a source count the message does not hold, so
+`join-srccount-lies.bin` is `join-sg.bin` with its join count raised from 1
+to 200 by hand, the 1600 bytes of sources it claims being 8:
+
+```sh
+cp test/fuzz/corpus/pim/join-sg.bin test/fuzz/corpus/pim/join-srccount-lies.bin
+printf '\310' | dd of=test/fuzz/corpus/pim/join-srccount-lies.bin bs=1 seek=23 conv=notrunc
+```
+
 The round trip closes the other way, a crasher put on the wire against a
 running daemon in a lab:
 
@@ -167,6 +176,22 @@ test/igmpv3 -i 10.0.1.2 -g 239.1.1.1 -v 2 -o test/fuzz/corpus/igmp/report-v2.bin
 
 `-o` has to come before the positional sources, `getopt()` stopping at the
 first of them.
+
+`report-v3-srccount-lies.bin` is `report-v3-allow.bin` with the source count
+of its record raised from 1 to 200 by hand, which `igmpv3` has no option
+for -- byte 31, behind the twenty of the IP header and the eight of the
+report's:
+
+```sh
+cp test/fuzz/corpus/igmp/report-v3-allow.bin test/fuzz/corpus/igmp/report-v3-srccount-lies.bin
+printf '\310' | dd of=test/fuzz/corpus/igmp/report-v3-srccount-lies.bin bs=1 seek=31 conv=notrunc
+```
+
+That seed and `join-srccount-lies.bin` reach the length tests of
+`igmpv3_parse_record()` and `pim_parse_jp_set()`, which no other seed did:
+with either test removed a plain build replays the corpus green, reading
+past the message into what an earlier packet left in the receive buffer,
+where a build under ASan stops on the poisoned tail (measured, 2026-12-13).
 
 The other seeds are not reports and no tool in the tree builds them, so they
 are committed as the bytes they are. Queries, the leave and the mtrace query
