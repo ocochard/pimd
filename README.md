@@ -76,7 +76,12 @@ Assert election follows the unicast routing table there.  The distance
 (preference) that RFC 7761 compares before it is another matter: it
 belongs to the routing protocol that provided the route, which the
 routing socket does not report, so it has to be configured per active
-interface.  If either the distance and/or the metric is missing in an
+interface.  On a build that does RPF over netlink, every Linux build and
+a FreeBSD one configured `--enable-netlink`, `assert-preference rib`
+derives it from the protocol that installed the route instead (0 for a
+connected route, 1 static, 110 OSPF, and so on), which is what Cisco and
+Arista routers on the same LAN advertise; turn it on only where every PIM
+router of the domain derives it too.  If either the distance and/or the metric is missing in an
 interface configuration, the following two defaults will be used, the
 metric only where the system reports none of its own:
 
@@ -107,6 +112,21 @@ its name, e.g., eth0.  Some common interface settings are:
    * `metric <1-1024>`: The cost for traversing this router.  Used with
      the `preference` value above, and only where the kernel reports no
      metric for the route itself.  Defaults to `default-route-metric`
+
+   * `passive`: Run IGMP on the interface but no PIM: no Hello is sent
+     and no neighbour is accepted, for a stub LAN with hosts and no routers
+
+   * `igmpv2 | igmpv3`: The IGMP compatibility mode of the link, default
+     `igmpv3`
+
+   * `igmp-accept-groups <group/len>`: The groups a host on this link may
+     join, every other membership report being ignored
+
+   * `accept-nbr-from <address[/len]>`: The routers whose PIM messages
+     this interface accepts, RFC 7761 sec. 6.2
+
+   * `scoped <network/len>`: An administrative boundary, RFC 2365: the
+     groups given are not forwarded across this interface, either way
 
 More interface settings are available, see the pimd(8) manual page for
 the full details.
@@ -185,6 +205,48 @@ of a default range that has been replaced go back to needing an RP.  All
 routers in the domain should agree on the ranges; nothing in PIM
 advertises them.
 
+Besides `rp-address` and the bootstrap mechanism, pimd learns RPs over
+Auto-RP, the discovery protocol of IOS, NX-OS and FRR: it listens for
+mapping messages on 224.0.1.40, UDP port 496, by default, and can play the
+other two roles as well.  A configured RP wins over a learned one, and
+`pimctl show rp` says where each came from.
+
+    autorp discovery [enable | disable]
+    autorp announce <address | ifname> [interval <SEC>] [holdtime <SEC>] [scope <TTL>]
+    autorp group-prefix <group> [masklen <LENGTH>] [deny]
+    autorp mapping-agent <address | ifname> [interval <SEC>] [holdtime <SEC>] [scope <TTL>]
+    autorp listener [enable | disable]
+    autorp accept-from <address>/<LENGTH>
+
+`announce` makes this router a candidate RP for the `autorp group-prefix`
+ranges, `mapping-agent` resolves what the candidates claim and tells the
+domain, and `listener` relays the two Auto-RP groups for a domain wider
+than one hop.  Nothing authenticates an Auto-RP message, so `accept-from`
+names the agents to believe and `autorp-limit` caps what they can make
+this router hold.
+
+Several routers can also be the RP for one address, RFC 4610 Anycast-RP,
+which copies Registers between the members with no MSDP:
+
+    anycast-rp <anycast-address> <member-address>
+
+one line per member of the set, this router's own unique address
+included, so the same lines serve every member.  On each of them the
+anycast address is also the RP for the groups, from `rp-address` or
+`rp-candidate`, and an address of the router, usually a /32 on a
+loopback.
+
+What a stranger can make this router do or hold is bounded by:
+
+   * `register-accept-from`, `crp-accept-from`, `crp-accept-group`: who
+     an RP takes Registers from, and who and which ranges a BSR takes
+     Candidate-RP Advertisements for
+   * `local-sg-limit`, `register-sg-limit`, `rpt-prune-limit`,
+     `rp-set-limit`, `autorp-limit`: the state hosts, Registers, Prunes,
+     Candidate-RPs and Auto-RP mappings can make it hold
+
+The pimd.conf(5) manual page has the syntax and defaults of each.
+
 In a PIM-SM domain there can be two, or more, paths from a designated
 router (DR) for a multicast sender to reach a receiver.  When receivers
 begin joining multicast groups all data is received via the *shared
@@ -237,7 +299,7 @@ everything works as expected, before adding it to your system's startup
 scripts, with any startup flags it might need.
 
     pimd [-hnrsv] [-f FILE] [-i NAME] [-d SYS[,SYS...]] [-l LEVEL] [-p FILE] \
-         [-t ID] [-u FILE] [-w SEC]
+         [-t ID] [-u FILE] [-U USER[:GROUP]] [-w SEC] [--no-privsep]
 
 * `-f FILE`: Use the specified configuration file rather than the
   default, `/etc/pimd.conf`
@@ -254,6 +316,17 @@ scripts, with any startup flags it might need.
 * `-w SEC`: Initial startup delay before probing interfaces
 * `-r`: Retry forever if not all configured interfaces are available at
   startup, e.g. wait for a DHCP lease
+* `-U USER[:GROUP]`: User the unprivileged half runs as, see below
+* `--no-privsep`: One process, root throughout, see below
+
+pimd separates privileges by default.  A small parent keeps root, opens
+the sockets and makes the multicast routing calls the kernel reserves for
+root; everything that parses a packet, a configuration file or a `pimctl`
+command runs in a child process as an unprivileged user (`nobody`, or
+`configure --with-privsep-user`), `chroot()`ed into `/var/empty`
+(`--with-privsep-chroot`) and, on Linux, under a seccomp filter.
+`pimctl show status` says which user, chroot and sandbox a running daemon
+has.  `--no-privsep` gives the single root process of earlier versions.
 
 For the long options, and the remaining ones, see `pimd -h` and the
 pimd(8) manual page.
@@ -450,11 +523,19 @@ on FreeBSD a host-global sysctl
 (`net.inet.ip.mcast.loop`, restored when it finishes).  The [Linux][]
 and [FreeBSD][] workflows run it on every push instead.
 
-A third suite, `test/freebsd-interop.sh`, runs pimd against an Arista
-vEOS under bhyve.  The other two have pimd at both ends of every
-exchange, so a message pimd encodes wrongly is a message pimd decodes
-wrongly in the same way and the run stays green; this one is what
-catches that.  It needs a vEOS-lab image — `vEOS64-lab-<version>.qcow2`,
+Two suites put another implementation on the wire.  The lab has pimd at
+both ends of every exchange, so a message pimd encodes wrongly is a
+message pimd decodes wrongly in the same way and the run stays green;
+these are what catch that.  `test/frr-interop.sh` runs FRRouting's pimd
+in the middle of the same jail or namespace chain, needs FRRouting
+installed (`net/frr10` on FreeBSD, `frr` on Debian and Ubuntu) and no VM,
+and both CI workflows run it on every push:
+
+    sh test/frr-interop.sh run all
+
+`test/freebsd-interop.sh` runs pimd against an Arista vEOS under bhyve,
+an implementation nobody here can read the source of, so a bug both open
+source daemons share is still caught.  It needs a vEOS-lab image — `vEOS64-lab-<version>.qcow2`,
 a free-account download from arista.com that cannot ship here — named
 with `-i`, so it too is run by hand:
 
