@@ -87,6 +87,7 @@ flowchart TB
     end
     subgraph proto["Protocol state machines (apply)"]
         hello["pim_proto.c<br/>Hello, neighbours, DR"]
+        bfd["bfd.c<br/>BFD sessions"]
         reg["pim_register.c<br/>Register, Register-Stop, Anycast-RP"]
         jpp["pim_jp_proto.c<br/>Join/Prune messages"]
         asp["pim_assert_proto.c<br/>Assert state"]
@@ -100,6 +101,7 @@ flowchart TB
         penc["pim_encode.c"]
         iparse["igmp_parse.c"]
         aparse["autorp_parse.c"]
+        bparse["bfd_parse.c"]
     end
     subgraph io["Packet I/O"]
         pim["pim.c<br/>PIM socket, checksum, dispatch"]
@@ -148,6 +150,8 @@ flowchart TB
 | `pim_encode.c` | Bounded writer (`struct pim_writer`) and encoders for every message pimd sends, Auto-RP included |
 | `igmp_parse.c`, `autorp_parse.c` | Same idea for IGMP/mtrace and Auto-RP |
 | `pim_proto.c` | Hello, neighbour table, DR election, helpers shared by the other `pim_*` files |
+| `bfd.c` | BFD sessions with the neighbours of a `phyint ... bfd`: sockets, timers, and `delete_pim_nbr()` when one that was up is lost |
+| `bfd_parse.c` | The BFD packet, both ways, and the decisions of RFC 5880: state machine, detection time, transmit wait |
 | `pim_register.c` | Register, Register-Stop, Null-Register, RFC 4610 Anycast-RP copies |
 | `pim_jp_proto.c` | Join/Prune receive, the per-neighbour message builder (`add_jp_entry()`, `send_jp_message()`) |
 | `pim_jp.c` | The downstream J/P state machines of RFC 7761 sec. 4.5 as pure functions (`jp_ds_decide()`, `rpt_ds_decide()`) |
@@ -195,6 +199,7 @@ the descriptors registered with `register_input_handler()`:
 | PIM socket | `pim_read()` → `accept_pim()` | `pim.c` |
 | Interface events (routing socket / netlink) | `ifevent_read()` | `routesock.c` / `netlink.c` |
 | Auto-RP UDP 496 | `autorp_read()` → `accept_autorp()` | `autorp.c` |
+| BFD UDP 3784 | `bfd_read()` → `bfd_receive()` | `bfd.c`, at the first neighbour that wants a session |
 | `pimctl` UNIX socket | `ipc_handle()` | `ipc.c` |
 
 Time is handled two ways:
@@ -352,6 +357,7 @@ classDiagram
 | Change Join/Prune behaviour | `pim_jp.c` (decision) and `pim_jp_proto.c` / `route.c` (apply) | `test/cbmc/jp.c`, `crafted` steps |
 | Change Assert behaviour | `pim_assert.c` (decision) and `pim_assert_proto.c` (state) | `test/cbmc/assert.c`, `shared-lan`, `assert-recover` |
 | Change RP selection | `rp.c`; BSR messages in `pim_bsr.c`; Auto-RP in `autorp.c` | `bsr-elect`, `static-rp`, `autorp*` scenarios |
+| Change BFD | `bfd_parse.c` (packet, decisions) and `bfd.c` (sessions) | `test/cbmc/bfd.c`, the `bfd` scenario, `frr-rp` and `arista-rp` |
 | Change forwarding / oif computation | `route.c` (`calc_oifs()`, `change_interfaces()`) | Most lab scenarios |
 | Change IGMP behaviour | `igmp_parse.c`, `igmp_proto.c` | `ssm`, `igmp-compat` scenarios, `fuzz_igmp` |
 | OS-specific code | `kern.c`, `routesock.c` / `netlink.c`, guarded as `defs.h` does | Build on Linux and a BSD |

@@ -24,7 +24,7 @@ pimctl_LDADD      = $(LIBOBJS)
 # about the pimd binary changes -- the library is static, built from the
 # same sources with the same flags, and is not installed.
 noinst_LIBRARIES  = libpimd.a
-libpimd_a_SOURCES = autorp.c autorp.h autorp_parse.c				\
+libpimd_a_SOURCES = autorp.c autorp.h autorp_parse.c bfd.c bfd.h bfd_parse.c	\
 		    config.c debug.c debug.h defs.h dvmrp.h			\
 		    igmp.c igmp_parse.c igmp_proto.c igmpv2.h igmpv3.h		\
 		    inet.c ipc.c kern.c mrt.c mrt.h pathnames.h		\

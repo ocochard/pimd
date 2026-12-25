@@ -78,6 +78,9 @@ extern int              log_nmsgs;
 #define DEBUG_KERN            0x00000800
 #define DEBUG_MFC             0x00001000
 
+/* Sessions with the neighbors, src/bfd.c */
+#define DEBUG_BFD             0x00002000
+
 /* PIM related */
 #define DEBUG_PIM_HELLO       0x00004000
 #define DEBUG_PIM_REGISTER    0x00008000

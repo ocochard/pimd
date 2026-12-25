@@ -474,6 +474,13 @@ extern char	*inet_fmt		(uint32_t addr, char *s, size_t len);
 extern char	*netname		(uint32_t addr, uint32_t mask, char *s, size_t len);
 extern uint32_t	inet_parse		(char *s, int n);
 
+/* bfd.c */
+extern int	bfd_socket		(int tx);
+extern void	bfd_session_add		(vifi_t vifi, uint32_t addr);
+extern void	bfd_session_del		(vifi_t vifi, uint32_t addr);
+extern void	stop_bfd		(void);
+extern int	dump_bfd		(FILE *fp);
+
 /* autorp.c */
 extern int	autorp_socket;
 extern int	autorp_enabled;
@@ -555,6 +562,7 @@ struct ipc_field {
 	{ (k), (w), (have) ? IPC_T_NUM : IPC_T_NONE, NULL, (long long)(v) }
 
 extern int	ipc_json		(void);
+extern char	*timetostr		(time_t t, char *buf, size_t len);
 extern void	ipc_table		(FILE *fp, const char *title, const char *name);
 extern void	ipc_row			(FILE *fp, const struct ipc_field *row);
 extern void	ipc_table_end		(FILE *fp);
@@ -578,6 +586,7 @@ extern void	k_set_rcvbuf		(int socket, int bufsize, int minsize);
 extern void	k_hdr_include		(int socket, int val);
 extern void	k_set_recvif		(int socket, int val);
 extern void	k_set_recvttl		(int socket, int val);
+extern ssize_t	k_recv			(int socket, void *buf, size_t len, uint32_t *from, vifi_t *vifi, int *ttl);
 extern void	k_set_pktinfo		(int socket, int val);
 extern void	k_set_ttl		(int socket, int t);
 #ifdef RAW_OUTPUT_IS_RAW

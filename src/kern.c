@@ -38,6 +38,9 @@
  */
 
 #include "defs.h"
+#ifdef IP_RECVIF
+#include <net/if_dl.h>		/* sockaddr_dl, the BSD arrival interface */
+#endif
 
 #ifdef RAW_OUTPUT_IS_RAW
 int curttl = 0;
@@ -348,6 +351,109 @@ void k_set_recvttl(int socket __attribute__((unused)), int val __attribute__((un
 	logit(LOG_ERR, errno, "Failed %s IP_RECVTTL on socket %d",
 	      ENABLINGSTR(val), socket);
 #endif
+}
+
+
+/*
+ * One datagram off a socket the two functions above were called on, with who
+ * sent it, the VIF it arrived on, NO_VIF where the kernel did not say or pimd
+ * has none there, and its TTL, -1 where the kernel did not say.  Returns what
+ * recvmsg(2) does.
+ */
+ssize_t k_recv(int socket, void *buf, size_t len, uint32_t *from, vifi_t *vifi, int *ttl)
+{
+    struct sockaddr_in sin;
+    struct cmsghdr *cmsg;
+    struct msghdr msgh;
+    union {
+	struct cmsghdr hdr;
+	char buf[256];
+    } cmbuf;
+    struct iovec iov;
+    ssize_t rc;
+
+    memset(&sin, 0, sizeof(sin));
+    memset(&msgh, 0, sizeof(msgh));
+    iov.iov_base        = buf;
+    iov.iov_len         = len;
+    msgh.msg_name       = &sin;
+    msgh.msg_namelen    = sizeof(sin);
+    msgh.msg_control    = cmbuf.buf;
+    msgh.msg_controllen = sizeof(cmbuf.buf);
+    msgh.msg_iov        = &iov;
+    msgh.msg_iovlen     = 1;
+
+    *vifi = NO_VIF;
+    *ttl  = -1;
+
+    rc = recvmsg(socket, &msgh, 0);
+    if (rc < 0)
+	return rc;
+
+    *from = sin.sin_addr.s_addr;
+
+    for (cmsg = CMSG_FIRSTHDR(&msgh); cmsg; cmsg = CMSG_NXTHDR(&msgh, cmsg)) {
+	if (cmsg->cmsg_level != IPPROTO_IP)
+	    continue;
+
+	switch (cmsg->cmsg_type) {
+#ifdef IP_PKTINFO
+	case IP_PKTINFO:
+	{
+	    struct in_pktinfo ipi;
+
+	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(ipi)))
+		break;
+
+	    memcpy(&ipi, CMSG_DATA(cmsg), sizeof(ipi));
+	    *vifi = find_vif((int)ipi.ipi_ifindex);
+	    break;
+	}
+#endif
+#ifdef IP_RECVIF
+	case IP_RECVIF:
+	{
+	    struct sockaddr_dl sdl;
+
+	    /* Variable length, and the index is what this wants: copy what
+	     * the kernel said it wrote and no more. */
+	    if (cmsg->cmsg_len < CMSG_LEN(offsetof(struct sockaddr_dl, sdl_data)))
+		break;
+
+	    memset(&sdl, 0, sizeof(sdl));
+	    memcpy(&sdl, CMSG_DATA(cmsg),
+		   MIN(cmsg->cmsg_len - CMSG_LEN(0), sizeof(sdl)));
+	    *vifi = find_vif((int)sdl.sdl_index);
+	    break;
+	}
+#endif
+#ifdef IP_RECVTTL
+	case IP_RECVTTL:
+	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(uint8_t)))
+		break;
+
+	    *ttl = *(uint8_t *)CMSG_DATA(cmsg);
+	    break;
+#endif
+#if defined(IP_TTL) && IP_TTL != IP_RECVTTL
+	case IP_TTL:
+	{
+	    int val;
+
+	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(val)))
+		break;
+
+	    memcpy(&val, CMSG_DATA(cmsg), sizeof(val));
+	    *ttl = val;
+	    break;
+	}
+#endif
+	default:
+	    break;
+	}
+    }
+
+    return rc;
 }
 
 

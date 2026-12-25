@@ -323,7 +323,8 @@ enum {
 	IPC_PIM_MFC,
 	IPC_PIM_RP,
 	IPC_PIM_CRP,
-	IPC_AUTORP
+	IPC_AUTORP,
+	IPC_BFD
 };
 
 static struct ipcmd {
@@ -350,6 +351,7 @@ static struct ipcmd {
 	{ IPC_PIM_RP,     "show rp", NULL, "Show Rendezvous-Point (RP) set" },
 	{ IPC_PIM_CRP,    "show crp", NULL, "Show candidate Rendezvous-Point (CRP) set" },
 	{ IPC_AUTORP,     "show autorp", NULL, "Show Auto-RP group-to-RP mappings" },
+	{ IPC_BFD,        "show bfd", NULL, "Show BFD sessions with PIM neighbors" },
 	{ IPC_PIM,        "show pim", "[detail]", "Show interfaces, neighbors and routes (default)"},
 
 	/* Aliases for what users type, hidden from help by a NULL description.
@@ -364,7 +366,7 @@ static struct ipcmd {
 	{ IPC_PIM,        "show", NULL, NULL }, /* hidden default */
 };
 
-static char *timetostr(time_t t, char *buf, size_t len)
+char *timetostr(time_t t, char *buf, size_t len)
 {
 	int sec, min, hour, day;
 	static char tmp[20];
@@ -1575,6 +1577,10 @@ void ipc_handle(int sd)
 
 	case IPC_AUTORP:
 		ipc_show(client, show_autorp, cmd, sizeof(cmd));
+		break;
+
+	case IPC_BFD:
+		ipc_show(client, dump_bfd, cmd, sizeof(cmd));
 		break;
 
 	case IPC_PIM:

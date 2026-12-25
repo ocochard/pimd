@@ -504,6 +504,14 @@
 #               then with it: shared out, all moved to R2 when R4's pimd
 #               stops while the kernel's route still names it, and back as
 #               they were when it returns.  Ends in real traffic across.
+#   bfd         The same diamond, about how soon a router that dies is missed.
+#               R3 and R4 run BFD with each other, "phyint ... bfd", and R4's
+#               pimd is killed: the sources R3 joined through it are on R2
+#               within seconds, while R1, which runs none, still lists R4 as
+#               a neighbour.  R3 runs it towards R2 as well, which does not,
+#               and has to keep that neighbour.  A forged packet that says
+#               the session is down is refused at a TTL of 254 and believed
+#               at 255, the control.  Takes about 2 minutes.
 #   ifnew       The rpt topology again, and the counterpart to ifgone: an
 #               interface that did not exist when pimd started appears
 #               under it.  A second link is created between R1 and R2 and
@@ -987,7 +995,7 @@
 # where scenario is "rpt" (default), "keepalive", "rp-lasthop",
 # "rp-offpath", "gif-tunnel", "gif-tunnel-staticrp", "shared-lan",
 # "shared-lan-spt", "assert-recover", "igmp-compat", "ssm", "ssm-range", "alias",
-# "altnet", "ecmp", "ifnew", "ifgone", "renumber", "register-filter", "crafted", "fuzz",
+# "altnet", "ecmp", "bfd", "ifnew", "ifgone", "renumber", "register-filter", "crafted", "fuzz",
 # "static-rp", "anycast", "anycast-dr", or "all"
 # for run.  "soak" runs only when named, never as part of "all".
 #
@@ -1131,10 +1139,10 @@ SCENARIO=${SCENARIO:-rpt}
 SCENARIOS="rpt solo privsep keepalive rp-lasthop rp-offpath gif-tunnel gif-tunnel-staticrp
 	   shared-lan shared-lan-spt assert-recover igmp-compat bsr-elect passive ssm ssm-range alias
 	   ifnew ifgone renumber rp-nbr-gone register-filter crafted fuzz static-rp autorp autorp-agent
-	   autorp-listener anycast anycast-dr altnet ecmp scale jp-pack mtrace"
+	   autorp-listener anycast anycast-dr altnet ecmp bfd scale jp-pack mtrace"
 SCENARIOS_BY_LENGTH="keepalive anycast rpt shared-lan assert-recover anycast-dr shared-lan-spt
 		     gif-tunnel-staticrp rp-lasthop rp-offpath gif-tunnel igmp-compat bsr-elect passive
-		     register-filter alias crafted ecmp static-rp autorp autorp-agent ssm fuzz ifnew ifgone
+		     register-filter alias crafted ecmp bfd static-rp autorp autorp-agent ssm fuzz ifnew ifgone
 		     renumber ssm-range autorp-listener altnet jp-pack mtrace solo rp-nbr-gone privsep scale"
 
 # keepalive: groups the source blasts at, and how long the entries must
@@ -1312,6 +1320,7 @@ MPING="$WORKDIR/mping"
 IGMPV3="$WORKDIR/igmpv3"
 PIMSEND="$WORKDIR/pimsend"
 MTQUERY="$WORKDIR/mtquery"
+BFDSEND="$WORKDIR/bfdsend"
 AUTORP="$WORKDIR/autorp"
 # mping joins the group it sends to, which would give the (S,G) entries a
 # leaf and hide the bug the keepalive scenario is after.  That scenario
@@ -1377,6 +1386,16 @@ ECMP_GROUP2=${ECMP_GROUP2:-232.1.1.2}
 # a change of the unicast route may go unnoticed, plus the Hello of a router
 # that has just come back.
 ECMP_WAIT=${ECMP_WAIT:-60}
+
+# bfd: the same topology and the same sources.  Three intervals missed are a
+# session lost, and BFD_WAIT is what R3 is given to act on it, a fraction of
+# the 105 seconds of a Hello Holdtime.
+BFD_INTERVAL=${BFD_INTERVAL:-200}	# ms
+BFD_WAIT=${BFD_WAIT:-5}
+BFD_R3=10.0.34.3			# R3 on its link to R4
+BFD_MAX_CALLOUTS=${BFD_MAX_CALLOUTS:-300}
+
+is_diamond() { [ "$SCENARIO" = ecmp ] || [ "$SCENARIO" = bfd ]; }
 
 # solo: one router, an end device on each of its two LANs and nothing else.
 # The link to the receiver is numbered 104 rather than 102 or 103, which
@@ -2505,7 +2524,7 @@ is_shared_lan() {
 
 set_scenario() {
 	case ${1:-$SCENARIO} in
-	rpt|solo|privsep|keepalive|rp-lasthop|rp-offpath|gif-tunnel|gif-tunnel-staticrp|shared-lan|shared-lan-spt|igmp-compat|bsr-elect|passive|ssm|ssm-range|alias|ifnew|ifgone|renumber|rp-nbr-gone|assert-recover|register-filter|crafted|fuzz|static-rp|autorp|autorp-agent|autorp-listener|anycast|anycast-dr|altnet|ecmp|scale|jp-pack|mtrace|soak)
+	rpt|solo|privsep|keepalive|rp-lasthop|rp-offpath|gif-tunnel|gif-tunnel-staticrp|shared-lan|shared-lan-spt|igmp-compat|bsr-elect|passive|ssm|ssm-range|alias|ifnew|ifgone|renumber|rp-nbr-gone|assert-recover|register-filter|crafted|fuzz|static-rp|autorp|autorp-agent|autorp-listener|anycast|anycast-dr|altnet|ecmp|bfd|scale|jp-pack|mtrace|soak)
 		SCENARIO=${1:-$SCENARIO} ;;
 	*) usage; exit 2 ;;
 	esac
@@ -2542,7 +2561,7 @@ set_scenario() {
 		ROUTERS=$DEFAULT_ROUTERS
 		EPAIRS=$ALTNET_EPAIRS
 		ED2_IF=$DEFAULT_ED2_IF
-	elif [ "$SCENARIO" = ecmp ]; then
+	elif is_diamond; then
 		BOXES=$ECMP_BOXES
 		ROUTERS=$ECMP_ROUTERS
 		EPAIRS=$ECMP_EPAIRS
@@ -2686,7 +2705,7 @@ ifaces() {
 		return
 	fi
 
-	if [ "$SCENARIO" = ecmp ]; then
+	if is_diamond; then
 		case $1 in
 		ed1) echo "${EP}101a" ;;
 		r1)  echo "${EP}101b ${EP}112a ${EP}114a" ;;
@@ -2808,7 +2827,7 @@ addrs() {
 		return
 	fi
 
-	if [ "$SCENARIO" = ecmp ]; then
+	if is_diamond; then
 		case $1 in
 		ed1) echo "${EP}101a 10.0.1.10/24" ;;
 		r1)  echo "${EP}101b $ECMP_RP/24 ${EP}112a 10.0.12.1/24 ${EP}114a 10.0.14.1/24" ;;
@@ -2987,7 +3006,7 @@ routes() {
 		return ;;
 	esac
 
-	if [ "$SCENARIO" = ecmp ]; then
+	if is_diamond; then
 		# The two LANs are reached through multipath_routes() below by
 		# the routers that have a choice; what is here is the rest
 		case $1 in
@@ -3026,7 +3045,7 @@ routes() {
 
 # "destination gateway gateway" triples: one route over two equal next hops.
 multipath_routes() {
-	[ "$SCENARIO" = ecmp ] || return 0
+	is_diamond || return 0
 
 	case $1 in
 	r1) echo "10.0.3.0/24 10.0.12.2 10.0.14.4" ;;
@@ -3164,6 +3183,22 @@ write_configs() {
 
 		: > "$WORKDIR/r2.conf"
 		: > "$WORKDIR/r3.conf"
+		return
+	fi
+
+	if [ "$SCENARIO" = bfd ]; then
+		# R1 and R2 run none, which makes each of them a control
+		for bf_r in r1 r2 r3 r4; do
+			echo "rp-address $ECMP_RP 224.0.0.0 masklen 4" \
+				> "$WORKDIR/$bf_r.conf"
+		done
+		cat <<-EOF >> "$WORKDIR/r3.conf"
+		multipath enable
+		phyint ${EP}134b bfd interval $BFD_INTERVAL multiplier 3
+		phyint ${EP}123b bfd
+		EOF
+		echo "phyint ${EP}134a bfd multiplier 3 interval $BFD_INTERVAL" \
+			>> "$WORKDIR/r4.conf"
 		return
 	fi
 
@@ -4248,6 +4283,10 @@ start() {
 	print "Building autorp (Auto-RP mapping agent) ..."
 	cc -O2 -o "$AUTORP" "$PIMD_SRC/test/autorp.c" || \
 		die "failed building $PIMD_SRC/test/autorp.c"
+
+	print "Building bfdsend (crafted BFD packet generator) ..."
+	cc -O2 -o "$BFDSEND" "$PIMD_SRC/test/bfdsend.c" || \
+		die "failed building $PIMD_SRC/test/bfdsend.c"
 
 	print "Disabling multicast loopback on the host (restored by the last stop) ..."
 	disable_mcast_loop
@@ -5472,6 +5511,7 @@ check() {
 	alias)      check_alias; return $? ;;
 	altnet)     check_altnet; return $? ;;
 	ecmp)       check_ecmp; return $? ;;
+	bfd)        check_bfd; return $? ;;
 	ifnew)      check_ifnew; return $? ;;
 	ifgone)     check_ifgone; return $? ;;
 	renumber)   check_renumber; return $? ;;
@@ -13143,6 +13183,162 @@ check_ecmp() {
 
 	print "8. Traffic crosses the diamond"
 	ecmp_stream "over two equal paths"
+	[ "$FAILED" -eq 0 ] || return 1
+
+	result
+}
+
+
+# Column $3 of router $1's BFD session with $2: 3 the state, 4 the transmit
+# interval and 5 the detection time, both in ms
+bfd_field() {
+	pimctl "$1" -t show bfd 2>/dev/null | awk -v n="$2" -v f="$3" '$2 == n { print $f }'
+}
+
+bfd_state_is() { [ "$(bfd_field "$1" "$2" 3)" = "$3" ]; }
+bfd_is_up()    { bfd_state_is "$1" "$2" Up; }
+bfd_lost_count() { grep -c "BFD session with $2 on .* is down" "$WORKDIR/$1.log" || true; }
+bfd_lost_more()  { [ "$(bfd_lost_count "$1" "$2")" -gt "$3" ]; }
+
+# Both ends of the R3-R4 link: a neighbour again, and the session with it up
+bfd_pair_is_up() {
+	has_neighbor r3 "$ECMP_R4" && bfd_is_up r3 "$ECMP_R4" && bfd_is_up r4 "$BFD_R3"
+}
+
+# bfd: a neighbour that dies is missed in a second instead of in its Hello
+# Holdtime, and one that does not run BFD, or whose packets are not its own,
+# is not lost for it.
+check_bfd() {
+	print "1. pimd is alive on every router, and R3 has both neighbours"
+	for r in $ROUTERS; do
+		if wait_for "$PIMD_START_WAIT" pimd_is_up "$r"; then
+			ok "$r: pimd answers on its pimctl socket"
+		else
+			fail "$r: pimd not answering, see $WORKDIR/$r.log"
+		fi
+	done
+	for n in "$ECMP_R2" "$ECMP_R4"; do
+		wait_for 60 has_neighbor r3 "$n" || fail "R3 never saw $n, nothing below can hold"
+	done
+	wait_for 60 has_neighbor r1 10.0.14.4 || fail "R1 never saw r4"
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "2. The session with R4 comes up at both ends, R2 having none"
+	if wait_for 30 bfd_pair_is_up; then
+		ok "R3 and R4 each have the other's session up"
+	else
+		fail "R3 has it $(bfd_field r3 "$ECMP_R4" 3), R4 $(bfd_field r4 "$BFD_R3" 3)"
+	fi
+	bf_tx=$(bfd_field r3 "$ECMP_R4" 4)
+	bf_detect=$(bfd_field r3 "$ECMP_R4" 5)
+	if [ "$bf_tx" = "$BFD_INTERVAL" ] && [ "$bf_detect" = $((BFD_INTERVAL * 3)) ]; then
+		ok "every ${bf_tx}ms, lost after ${bf_detect}ms, as configured"
+	else
+		fail "every '$bf_tx'ms and lost after '$bf_detect'ms, not $BFD_INTERVAL and three times that"
+	fi
+	if bfd_state_is r3 "$ECMP_R2" Down && has_neighbor r3 "$ECMP_R2"; then
+		ok "R2 answers no BFD and is a neighbour all the same"
+	else
+		fail "R3's session with r2 is '$(bfd_field r3 "$ECMP_R2" 3)', and it has to be a neighbour"
+	fi
+	if [ -z "$(pimctl r1 -t show bfd 2>/dev/null)" ]; then
+		ok "R1 has no session, no phyint of its pimd.conf asking for one"
+	else
+		fail "R1 runs BFD unasked: $(pimctl r1 -t show bfd)"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "3. Every source is joined through R4"
+	box_route_single r3 "$ECMP_SRC_NET" "$ECMP_R4" "$ECMP_R2"
+	ecmp_report
+	if wait_for "$ECMP_WAIT" ecmp_all_through "$ECMP_R4"; then
+		ok "$ECMP_SRC_NUM sources in each of two groups through r4"
+	else
+		fail "r4 has $(ecmp_count "$ECMP_GROUP1" "$ECMP_R4") of $ECMP_SRC_NUM sources"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "4. A forged packet is believed only if it can be from the link"
+	bf_n=$(bfd_lost_count r3 "$ECMP_R4")
+	box_run r4 "$BFDSEND" -t 254 -s 1 -i "$ECMP_R4" "$BFD_R3" || fail "bfdsend failed"
+	sleep 2
+	if [ "$(bfd_lost_count r3 "$ECMP_R4")" -eq "$bf_n" ] && bfd_is_up r3 "$ECMP_R4"; then
+		ok "a session down with a TTL of 254 is ignored"
+	else
+		fail "a packet with a TTL of 254 took the session down"
+	fi
+	box_run r4 "$BFDSEND" -t 255 -s 1 -i "$ECMP_R4" "$BFD_R3" || fail "bfdsend failed"
+	if wait_for "$BFD_WAIT" bfd_lost_more r3 "$ECMP_R4" "$bf_n"; then
+		ok "and with 255 it is not: the control"
+	else
+		fail "the same packet with a TTL of 255 did nothing, so the refusal above proves nothing"
+	fi
+	if wait_for 60 bfd_pair_is_up; then
+		ok "R4 is a neighbour again at its next Hello, and the session up"
+	else
+		fail "the session never came back: $(bfd_field r3 "$ECMP_R4" 3)"
+	fi
+	ecmp_report
+	if ! wait_for "$ECMP_WAIT" ecmp_all_through "$ECMP_R4"; then
+		fail "the sources never came back to r4"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	# Every packet moves a deadline, and a callout added for each instead
+	# of moved is a queue that doubles until pimd does nothing else
+	print "5. The sessions cost R3 few callouts, however long they have run"
+	bf_n=$(grep -c "setting timer:" "$WORKDIR/r3.log" || true)
+	pimctl r3 debug timeout >/dev/null 2>&1
+	sleep 3
+	pimctl r3 debug none >/dev/null 2>&1
+	bf_n=$(($(grep -c "setting timer:" "$WORKDIR/r3.log" || true) - bf_n))
+	if [ "$bf_n" -gt 0 ] && [ "$bf_n" -le "$BFD_MAX_CALLOUTS" ]; then
+		ok "$bf_n of them in 3s"
+	else
+		fail "$bf_n callouts set in 3s, expected 1 to $BFD_MAX_CALLOUTS"
+	fi
+
+	print "6. R4 dies without a word"
+	box_route_multipath r3 "$ECMP_SRC_NET" "$ECMP_R2" "$ECMP_R4"
+	ecmp_report
+	if wait_for "$ECMP_WAIT" ecmp_is_spread; then
+		ok "with both next hops and \"multipath\": $(ecmp_splits)"
+	else
+		fail "not shared out: $(ecmp_splits)"
+	fi
+	${SUDO} pkill -9 -F "$WORKDIR/r4.pid" 2>/dev/null || true
+	if wait_for "$BFD_WAIT" ecmp_all_through "$ECMP_R2" && no_neighbor r3 "$ECMP_R4"; then
+		ok "within ${BFD_WAIT}s R3 has lost r4 and every source is on r2"
+	else
+		fail "R3 still joins sources through r4: $(ecmp_splits)"
+	fi
+	if has_neighbor r1 10.0.14.4; then
+		ok "R1, without BFD, still has it: the control"
+	else
+		fail "R1 lost r4 as well, so it was not BFD that told R3"
+	fi
+	if has_neighbor r3 "$ECMP_R2"; then
+		ok "and R3 has kept r2"
+	else
+		fail "R3 lost r2"
+	fi
+
+	print "7. R4 comes back"
+	wait_for 15 box_daemon_gone "$WORKDIR/r4.daemon.pid" || true
+	start_pimd r4
+	if wait_for 60 bfd_pair_is_up; then
+		ok "a neighbour, and the session up"
+	else
+		fail "R3 has the session '$(bfd_field r3 "$ECMP_R4" 3)'"
+	fi
+
+	print "8. A reload starts the sessions again"
+	pimctl r3 restart >/dev/null 2>&1 || die "failed reloading pimd on r3"
+	if wait_for 60 bfd_pair_is_up; then
+		ok "the session is up at both ends"
+	else
+		fail "R3 has it '$(bfd_field r3 "$ECMP_R4" 3)', R4 '$(bfd_field r4 "$BFD_R3" 3)'"
+	fi
 	[ "$FAILED" -eq 0 ] || return 1
 
 	result

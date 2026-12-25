@@ -245,6 +245,8 @@ void zero_vif(struct uvif *v, int t)
     v->uv_nbr_acl	= (struct phaddr *)NULL;
     v->uv_grp_acl	= (struct vif_acl *)NULL;
     v->uv_grp_warn	= 0;
+    v->uv_bfd_interval	= 0;
+    v->uv_bfd_mult	= 0;
 
     RESET_TIMER(v->uv_hello_timer);
     v->uv_hello_trigger = 0;

@@ -39,6 +39,7 @@
 
 #include "defs.h"
 #include "autorp.h"
+#include "bfd.h"
 #include "queue.h"
 
 #define WARN(fmt, args...)    logit(LOG_WARNING, 0, "%s:%u - " fmt, config_file, lineno, ##args)
@@ -2311,6 +2312,34 @@ static int parse_phyint(char *s)
 		      INET_FMT(pa->pa_subnet), acl_masklen);
 		continue;
 	    } /* accept-nbr-from */
+
+	    if (EQUAL(w, "bfd")) {
+		v->uv_bfd_interval = BFD_INTERVAL_DEFAULT;
+		v->uv_bfd_mult     = BFD_MULT_DEFAULT;
+
+		for (t = s; !EQUAL((w = next_word(&s)), ""); t = s) {
+		    int mult = EQUAL(w, "multiplier");
+
+		    if (!mult && !EQUAL(w, "interval"))
+			break;
+
+		    w = next_word(&s);
+		    if (sscanf(w, "%u%c", &n, &c) != 1 ||
+			(mult ? n < 1 || n > 255
+			      : n < BFD_INTERVAL_MIN || n > BFD_INTERVAL_MAX)) {
+			WARN("Invalid bfd %s '%s' for phyint %s", mult ? "multiplier" : "interval",
+			     w, INET_FMT(local));
+			continue;
+		    }
+
+		    if (mult)
+			v->uv_bfd_mult = (uint8_t)n;
+		    else
+			v->uv_bfd_interval = n;
+		}
+		s = t;		/* the word that is neither, for the loop */
+		continue;
+	    } /* bfd */
 
 	    if (EQUAL(w, "ttl-threshold") || EQUAL(w, "threshold")) {
 		if (EQUAL((w = next_word(&s)), "")) {

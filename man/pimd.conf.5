@@ -493,7 +493,7 @@ or
 For more information, see the description of
 .Cm phyint ,
 below.
-.It Cm phyint Ar <address | ifname> Oo Cm disable | enable Oc Oo Cm passive Oc Oo Cm igmpv2 | igmpv3 Oc Oo Cm dr-priority Ar <1-4294967294> Oc Oo Cm ttl-threshold Ar <1-255> Oc Oo Cm distance Ar <1-255> Oc Oo Cm metric Ar <1-1024> Oc Oo Cm altnet Ar network Ns / Ns Ar len | Ar network Cm masklen Ar len Oc Oo Cm accept-nbr-from Ar address Ns / Ns Ar len | Ar address Cm masklen Ar len Oc Oo Cm scoped Ar network Ns / Ns Ar len | Ar network Cm masklen Ar len Oc Oo Cm igmp-accept-groups Ar group Ns / Ns Ar len | Ar group Cm masklen Ar len Oc
+.It Cm phyint Ar <address | ifname> Oo Cm disable | enable Oc Oo Cm passive Oc Oo Cm igmpv2 | igmpv3 Oc Oo Cm dr-priority Ar <1-4294967294> Oc Oo Cm ttl-threshold Ar <1-255> Oc Oo Cm distance Ar <1-255> Oc Oo Cm metric Ar <1-1024> Oc Oo Cm bfd Oo Cm interval Ar <50-60000> Oc Oo Cm multiplier Ar <1-255> Oc Oc Oo Cm altnet Ar network Ns / Ns Ar len | Ar network Cm masklen Ar len Oc Oo Cm accept-nbr-from Ar address Ns / Ns Ar len | Ar address Cm masklen Ar len Oc Oo Cm scoped Ar network Ns / Ns Ar len | Ar network Cm masklen Ar len Oc Oo Cm igmp-accept-groups Ar group Ns / Ns Ar len | Ar group Cm masklen Ar len Oc
 .Pp
 This setting selects and alters properties of the phyiscal interfaces
 .Nm pimd
@@ -584,6 +584,33 @@ over it.  Like
 .Cm default-route-metric ,
 which it defaults to (1024), this is only consulted where the kernel
 reports no metric for the route itself.
+.It Cm bfd Oo Cm interval Ar <50-60000> Oc Oo Cm multiplier Ar <1-255> Oc
+Run Bidirectional Forwarding Detection, RFC 5880 and RFC 5881, with every PIM
+neighbor on this interface.  A neighbor that stops without saying so is
+otherwise missed only when its Hello Holdtime runs out, 105 seconds by
+default; with BFD it is removed when a session that was up goes down, and
+whatever was joined through it is joined through another router, if there is
+one.  Off by default.
+.Pp
+.Cm interval
+is how often, in milliseconds, this router sends its packets and is ready to
+receive the neighbor's, default 300, and
+.Cm multiplier
+how many the neighbor may miss before it calls the session down, default 3.
+Each side uses the slower of the two intervals.
+.Pp
+Both routers have to run it.  A neighbor that does not, or whose session has
+not come up yet, or that takes its session down on purpose, is kept on its
+Hellos alone.  A neighbor lost to BFD is back at its next Hello.
+.Pp
+Packets go to UDP port 3784, which a packet filter has to pass, and are taken
+only with a TTL of 255, that is from the link itself.  There is no
+authentication and no Echo function.  The port can have one owner: where
+another BFD daemon holds it
+.Nm pimd
+logs a warning and runs without.
+.Cm pimctl show bfd
+lists the sessions.
 .It Cm altnet Ar <network/len>
 Alternative host(s)/network(s) to accept as locally attached multicast
 sources on a given interface. If a phyint is attached to multiple IP

@@ -52,6 +52,9 @@ enum priv_sock {
     PRIV_SOCK_IFEVENT,		/* the same, for interface events      */
     PRIV_SOCK_AUTORP,		/* UDP, bound to the Auto-RP port 496   */
     PRIV_SOCK_AUTORP_RELAY,	/* raw UDP, the Auto-RP listener's      */
+    PRIV_SOCK_BFD,		/* UDP, bound to the BFD port 3784      */
+    PRIV_SOCK_BFD_TX,		/* UDP, what BFD packets are sent from  */
+    PRIV_SOCK_NUM
 };
 
 /*

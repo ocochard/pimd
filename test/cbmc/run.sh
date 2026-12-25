@@ -157,6 +157,25 @@ mutant autorp-group-offset         "$h" "$s" proof_step  0 1 's/c->p + 2, sizeof
 mutant autorp-no-rp-count          "$h" "$s" proof_step  0 1 's/c->rpcnt -= 1;/;/'
 mutant autorp-loop-past-verdict    "$h" "$s" proof_next 32 6 's/== AUTORP_PARSE_BLOCK)/!= AUTORP_PARSE_PREFIX)/'
 
+# BFD, src/bfd_parse.c.  No loop in any of it.
+h="$here/bfd.c"
+s="$top/src/bfd_parse.c"
+proof  bfd-parse                   "$h" "$s" proof_parse  0 1
+proof  bfd-encode                  "$h" "$s" proof_encode 0 1
+proof  bfd-state                   "$h" "$s" proof_state  0 1
+mutant bfd-no-length-bound         "$h" "$s" proof_parse  0 1 's/len < BFD_LEN)/0)/'
+mutant bfd-length-field-past-end   "$h" "$s" proof_parse  0 1 's/ || p\[3\] > len//'
+mutant bfd-any-version             "$h" "$s" proof_parse  0 1 's/p\[0\] >> 5 != BFD_VERSION/0/'
+mutant bfd-zero-mult               "$h" "$s" proof_parse  0 1 's/!msg->detect_mult || //'
+mutant bfd-multipoint-taken        "$h" "$s" proof_parse  0 1 's/BFD_FLAG_MULTIPOINT | BFD_FLAG_AUTH/BFD_FLAG_AUTH/'
+mutant bfd-auth-taken              "$h" "$s" proof_parse  0 1 's/BFD_FLAG_MULTIPOINT | BFD_FLAG_AUTH/BFD_FLAG_MULTIPOINT/'
+mutant bfd-up-without-your-disc    "$h" "$s" proof_parse  0 1 's/!msg->your_disc \&\&/0 \&\&/'
+mutant bfd-min-rx-offset           "$h" "$s" proof_parse  0 1 's/get_u32(p + 16)/get_u32(p + 20)/'
+mutant bfd-encode-disc-swapped     "$h" "$s" proof_encode 0 1 's/put_u32(buf + 4, msg->my_disc)/put_u32(buf + 4, msg->your_disc)/'
+mutant bfd-encode-asks-for-echo    "$h" "$s" proof_encode 0 1 's/put_u32(buf + 20, 0)/put_u32(buf + 20, 1)/'
+mutant bfd-admin-down-ignored      "$h" "$s" proof_state  0 1 's/if (rcvd == BFD_ADMIN_DOWN)/if (0)/'
+mutant bfd-up-from-down            "$h" "$s" proof_state  0 1 's/if (rcvd == BFD_INIT)$/if (rcvd == BFD_INIT || rcvd == BFD_UP)/'
+
 # PIM, src/pim_parse.c
 h="$here/pim.c"
 s="$top/src/pim_parse.c"

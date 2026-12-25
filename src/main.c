@@ -71,7 +71,7 @@ static int sighandled = 0;
 #define GOT_SIGHUP      0x02
 #define GOT_SIGALRM     0x10
 
-#define NHANDLERS       5
+#define NHANDLERS       6
 static struct ihandler {
     int fd;			/* File descriptor               */
     ihfunc_t func;		/* Function to call with &fd_set */
@@ -819,6 +819,7 @@ static void restart(int signo)
     stop_all_vifs();
     k_stop_pim(igmp_socket);
     stop_autorp();
+    stop_bfd();
     ipc_exit();
 	
     nhandlers = 0;

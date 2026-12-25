@@ -46,6 +46,8 @@
 .Nm
 .Ar show autorp
 .Nm
+.Ar show bfd
+.Nm
 .Ar show pim Op detail
 .Sh DESCRIPTION
 .Nm
@@ -376,6 +378,16 @@ and the announcements it heard in
 A role this router does not play is
 .Cm null ,
 and a list it has nothing for is empty.
+.It Nm Ar show bfd
+Show the BFD sessions with the PIM neighbors of the interfaces that have
+.Cm bfd
+in
+.Xr pimd.conf 5 :
+the state, how often this router sends and after how long without a packet
+it calls the session down, both in milliseconds, how long the state has
+lasted, and why it last went down.
+A neighbor that does not run BFD stays
+.Cm Down .
 .It Nm Ar show pim Op detail
 Show the interfaces, neighbors, routing table, Candidate-RP state and RP
 set in one reply.

@@ -339,6 +339,8 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
     v->uv_flags |= VIFF_PIM_NBR;
 
   rebooted:
+    bfd_session_add(vifi, src);
+
     /* A new neighbour has come up, let it know we exist too */
     trigger_hello(vifi, new_nbr);
 
@@ -443,6 +445,7 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
 	logit(LOG_INFO, 0, "Deleting PIM neighbor %s", INET_FMT(nbr_delete->address));
 
     v = &uvifs[nbr_delete->vifi];
+    bfd_session_del(nbr_delete->vifi, nbr_delete->address);
 
     /* Delete the entry from the pim_nbrs chain */
     if (nbr_delete->prev)

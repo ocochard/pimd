@@ -133,6 +133,10 @@ its name, e.g., eth0.  Some common interface settings are:
    * `accept-nbr-from <address[/len]>`: The routers whose PIM messages
      this interface accepts, RFC 7761 sec. 6.2
 
+   * `bfd [interval <ms>] [multiplier <n>]`: Run BFD, RFC 5880, with the
+     PIM neighbors on this link, so that one that dies is missed in about
+     a second instead of 105.  The neighbor has to run it too
+
    * `scoped <network/len>`: An administrative boundary, RFC 2365: the
      groups given are not forwarded across this interface, either way
 

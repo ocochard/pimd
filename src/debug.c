@@ -64,6 +64,7 @@ static struct debugname {
     {	"pim-bsr",	    DEBUG_PIM_BOOTSTRAP,  5	    },
     {	"pim-bootstrap",    DEBUG_PIM_BOOTSTRAP,  5	    },
     {	"pim_bootstrap",    DEBUG_PIM_BOOTSTRAP,  5	    },
+    {	"bfd",		    DEBUG_BFD,		  2	    },
     {	"crp",		    DEBUG_PIM_CAND_RP,	  2	    },
     {	"pim_cand_rp",	    DEBUG_PIM_CAND_RP,	  5	    },
     {	"pim-cand-rp",	    DEBUG_PIM_CAND_RP,	  5	    },

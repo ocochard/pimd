@@ -23,6 +23,8 @@ which is what `anycast-rp` in `pimd.conf` implements; `rfc3618.txt` is MSDP, whi
 implement (its own cross-references to "section 13" and "section 15" mean sec. 10 and sec. 11),
 `rfc3446.txt` anycast RP over MSDP, and `rfc4611.txt` the MSDP deployment BCP, where the peer-RPF
 relaxations for a network without BGP are.
+BFD is `rfc5880.txt` (the protocol), `rfc5881.txt` (single hop over IP) and `rfc5882.txt` (what a
+client like PIM does with a session), implemented in `src/bfd.c` for `phyint ... bfd`.
 Two are not about PIM: `rfc1122.txt` (sec. 3.2.1.3) and `rfc6890.txt` are the address rules behind
 `inet_valid_host()`, and neither says anything about an RP in particular.
 
@@ -85,8 +87,8 @@ make check                       # run all, or: make check || cat test/test-suit
 make check TESTS=jp_pack         # single test, fuzz build only (from test/)
 ```
 
-`--enable-test` builds `mping`, `igmpv3`, `pimsend`, `autorp` and `mtquery`, and `make check` runs
-no test of its own outside a fuzz build; the labs compile their own copies of the five when they
+`--enable-test` builds `mping`, `igmpv3`, `pimsend`, `autorp`, `mtquery` and `bfdsend`, and `make check` runs
+no test of its own outside a fuzz build; the labs compile their own copies of the six when they
 start.
 `DEBUG="-l debug -d all"` at the top of `lab.sh` gets pimd logs and runtime `pimctl` dumps out of
 a scenario.
@@ -234,7 +236,7 @@ tree `--disable-hardening` and puts `-fno-strict-aliasing` back by hand, since
 `_FORTIFY_SOURCE` wraps what ASan interposes, while the aliasing flag is in that set without being
 hardening. `run all` walks its
 scenarios (`rpt`, `solo`, `keepalive`, `rp-lasthop`, `rp-offpath`, `gif-tunnel`, `gif-tunnel-staticrp`,
-`shared-lan`, `shared-lan-spt`, `assert-recover`, `ssm`, `ssm-range`, `alias`, `altnet`, `ecmp`, `ifnew`, `ifgone`,
+`shared-lan`, `shared-lan-spt`, `assert-recover`, `ssm`, `ssm-range`, `alias`, `altnet`, `ecmp`, `bfd`, `ifnew`, `ifgone`,
 `renumber`, `rp-nbr-gone`, `register-filter`, `crafted`, `fuzz`, `static-rp`, `autorp`, `autorp-agent`,
 `autorp-listener`, `anycast`, `anycast-dr`, `igmp-compat`, `bsr-elect`, `passive`, `privsep`, `scale`,
 `jp-pack`, `mtrace`; `soak` only when named); see the script
@@ -335,7 +337,12 @@ has two outgoing interfaces for one group, `ecmp` the only one where a route has
 hops, a diamond with R2 and R4 between R1 and R3: `multipath enable` on R3 shares sixteen sources
 over the two, each Join read off the router it went to, and a router whose pimd stops loses its
 sources to the other while the route still names it; its step 3 is a plain route change that has to
-reach every group of a source, which only the first one looked at used to see, `ifnew`, `ifgone` and
+reach every group of a source, which only the first one looked at used to see, `bfd` the same diamond
+about a router that dies without a word: R3 runs `phyint ... bfd` with R4 and has its sources on R2
+within seconds of a SIGKILL, R1 without BFD still listing R4 is the control, R2 answers no BFD and is
+kept, a forged Down from `test/bfdsend.c` is refused at a TTL of 254 and believed at 255, and step 5
+counts callouts, since a callout added per packet instead of moved passed every other step while the
+queue grew without bound, `ifnew`, `ifgone` and
 `renumber` the only ones about what pimd does when the interfaces change underneath it, though
 the last assertion of `rpt` is about that too -- it destroys the receiver's link and reads the
 oif list of the group R3 was forwarding, `delete_vif_from_mrt()` having been a stub that left a
@@ -552,6 +559,7 @@ chain `test/lab.sh` builds, through the same `lab-freebsd.sh` and `lab-linux.sh`
 runs on both systems and needs no VM, no vendor image and no account -- `net/frr10` on FreeBSD, the
 `frr` package on Debian and Ubuntu, found under `$FRR_LIB` and run as the packaged user (FRR's
 `privs_init()` exits when the user it runs as is not in the vty group, so root is not an option).
+`frr-rp` ends with BFD against FRR's `bfdd`, each side stopped in turn with SIGSTOP.
 Three scenarios: `frr-rp` (R1 is the BSR, FRR the Candidate-RP and the RP) and `pimd-rp` (the
 roles swapped, and FRR the first and last hop router for a LAN of its own, ED4) are mirrors, each
 ending in traffic counted in `mping` replies rather than in tables, and `autorp` is the only test
@@ -597,6 +605,7 @@ same way as its encoder passes one and fails the other:
   and Candidate-RP-Advertisement written by EOS, and EOS has to believe pimd's `(*,G)` Join and
   decapsulate its Register. Also asserts DR election on two links from both sides, with pimd losing
   one and winning the other.
+  Step 7 is BFD against EOS, turned on over eAPI, with the whole VM stopped as the router that dies.
 - `pimd-rp`, the roles reversed: R1 is the BSR and RP, the Arista is the first and last hop router
   for a LAN of its own. EOS parses pimd's Bootstrap (address, priority and hash mask length are
   asserted separately), R3 has to learn the same RP set *through* the Arista, and pimd has to
@@ -756,7 +765,7 @@ write or edit:
 
 - `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
   `src/pim_bsr.c`, `src/igmp_proto.c`, `src/trace.c`, `src/pim.c`, `src/igmp.c`, `src/autorp.c`,
-  and the decoders `src/pim_parse.c`, `src/igmp_parse.c`, `src/autorp_parse.c` — the files that
+  `src/bfd.c`, and the decoders `src/pim_parse.c`, `src/igmp_parse.c`, `src/autorp_parse.c`, `src/bfd_parse.c` — the files that
   walk attacker-supplied network buffers, and every `receive_*()` in them;
 - anywhere else that does pointer arithmetic over a received buffer, sizes an allocation, or copies
   into a fixed-size one.
@@ -805,7 +814,8 @@ nondeterministic buffer allocated at exactly its length, answers whether *any* i
 bounds, overflows, or breaks the decoder's contract, where a fuzzer samples. It works only on
 decoders shaped for it, which is the parse-then-apply split: each
 `receive_*()` split into a decode half in a file of its own (`src/autorp_parse.c` for Auto-RP,
-`src/pim_parse.c` for every PIM message, `src/igmp_parse.c` for the IGMPv3 report) and an apply half that never sees the bytes, and the decode half written as a loop-free step plus
+`src/pim_parse.c` for every PIM message, `src/igmp_parse.c` for the IGMPv3 report, `src/bfd_parse.c`
+for BFD, whose state machine is proven beside it) and an apply half that never sees the bytes, and the decode half written as a loop-free step plus
 a loop over it. The shape is measured, not taste: walking whole Auto-RP messages cost 5m19s at 64
 bytes and four times more per doubling, while the loop-free step is proven for every length a UDP
 payload can have in 4s, and the loop only needs a few blocks once the step is proven.

@@ -414,9 +414,9 @@ jobs:
           sudo apt-get -y install pkg-config ethtool iproute2 frr
           /usr/lib/frr/pimd --version | head -1
 
-      - name: Allow FRR's pimd a pathspace under AppArmor
+      - name: Allow FRR's pimd and bfdd a pathspace under AppArmor
         # Ubuntu's apparmor package (not the frr one) confines
-        # /usr/lib/frr/pimd, and the profile grants it exactly
+        # /usr/lib/frr/pimd, and bfdd likewise, and the profile grants exactly
         # @{run}/frr/<daemon>.pid and .vty -- no subdirectory -- while each
         # slot of this lab keeps its FRR state in a pathspace of its own
         # under /run/frr.  Without the override FRR's pimd exits before it
@@ -427,9 +427,11 @@ jobs:
         # is not the script's to do.  A runner is a throwaway machine and
         # this file is where that consent is given.
         run: |
-          printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n' | \
-                  sudo tee -a /etc/apparmor.d/local/pimd
-          sudo apparmor_parser -r /etc/apparmor.d/pimd
+          for d in pimd bfdd; do
+                  printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n' | \
+                          sudo tee -a /etc/apparmor.d/local/$d
+                  sudo apparmor_parser -r /etc/apparmor.d/$d
+          done
 
       - name: Build
         # No --enable-test here: this lab compiles its own mping from

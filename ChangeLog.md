@@ -16,6 +16,15 @@ issue of this repository is written out in full.
   next hop, so the groups of one source all go the same way.  Off by
   default.  `pimctl show status` says which it is.  The `ecmp` scenario of
   `test/lab.sh`.
+- BFD with PIM neighbors, RFC 5880 to 5882: `phyint IFNAME bfd [interval
+  MS] [multiplier N]` in `pimd.conf`, 300 ms and 3 by default.  A neighbor
+  that dies without a word is lost in about a second instead of after its
+  Hello Holdtime, 105 seconds unless changed, and what was joined through it
+  moves.  One that does not run BFD is kept as before.  Single hop,
+  asynchronous mode, no authentication and no Echo function.  Off by
+  default, and it needs UDP port 3784, so not beside another BFD daemon.
+  `pimctl show bfd` lists the sessions.  Tested against FRR's bfdd and
+  Arista EOS, and by the `bfd` scenario of `test/lab.sh`.
 
 ### Fixes
 - When the unicast route to a source moved, only one of the groups that

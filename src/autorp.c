@@ -59,9 +59,6 @@
 #include "autorp.h"
 
 #include <netinet/udp.h>
-#ifdef IP_RECVIF
-#include <net/if_dl.h>		/* sockaddr_dl, the BSD arrival interface */
-#endif
 
 /*
  * One mapping as it was heard: an RP, a prefix, and whether the prefix was
@@ -1045,99 +1042,22 @@ static int autorp_relay_group(uint8_t *msg, size_t len, uint32_t *group)
  * The datagram handler the event loop calls.  One message per call, the
  * sender taken from the kernel rather than from anything in the payload,
  * and with it the arrival interface and the TTL where the listener wants
- * them: recvmsg() rather than recvfrom() for those two alone.
+ * them.
  */
 static void autorp_read(int sd)
 {
-    struct sockaddr_in from;
-    struct cmsghdr *cmsg;
-    struct msghdr msgh;
-    char cmbuf[256];
-    struct iovec iov;
-    vifi_t iif = NO_VIF;
-    uint32_t group;
-    int ttl = -1;
+    uint32_t from, group;
+    vifi_t iif;
+    int ttl;
     ssize_t len;
 
-    memset(&from, 0, sizeof(from));
-    memset(&msgh, 0, sizeof(msgh));
-    iov.iov_base        = autorp_buf;
-    iov.iov_len         = RECV_BUF_SIZE;
-    msgh.msg_name       = &from;
-    msgh.msg_namelen    = sizeof(from);
-    msgh.msg_control    = cmbuf;
-    msgh.msg_controllen = sizeof(cmbuf);
-    msgh.msg_iov        = &iov;
-    msgh.msg_iovlen     = 1;
-
-    len = recvmsg(sd, &msgh, 0);
+    len = k_recv(sd, autorp_buf, RECV_BUF_SIZE, &from, &iif, &ttl);
     if (len < 0) {
 	if (errno == EINTR || errno == EAGAIN)
 	    return;
 
 	logit(LOG_WARNING, errno, "Failed recvmsg() on the Auto-RP socket");
 	return;
-    }
-
-    for (cmsg = CMSG_FIRSTHDR(&msgh); cmsg; cmsg = CMSG_NXTHDR(&msgh, cmsg)) {
-	if (cmsg->cmsg_level != IPPROTO_IP)
-	    continue;
-
-	switch (cmsg->cmsg_type) {
-#ifdef IP_PKTINFO
-	case IP_PKTINFO:
-	{
-	    struct in_pktinfo ipi;
-
-	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(ipi)))
-		break;
-
-	    memcpy(&ipi, CMSG_DATA(cmsg), sizeof(ipi));
-	    iif = find_vif(ipi.ipi_ifindex);
-	    break;
-	}
-#endif
-#ifdef IP_RECVIF
-	case IP_RECVIF:
-	{
-	    struct sockaddr_dl sdl;
-
-	    /* Variable length, and the index is what this wants: copy what
-	     * the kernel said it wrote and no more. */
-	    if (cmsg->cmsg_len < CMSG_LEN(offsetof(struct sockaddr_dl, sdl_data)))
-		break;
-
-	    memset(&sdl, 0, sizeof(sdl));
-	    memcpy(&sdl, CMSG_DATA(cmsg),
-		   MIN(cmsg->cmsg_len - CMSG_LEN(0), sizeof(sdl)));
-	    iif = find_vif((int)sdl.sdl_index);
-	    break;
-	}
-#endif
-#ifdef IP_RECVTTL
-	case IP_RECVTTL:
-	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(uint8_t)))
-		break;
-
-	    ttl = *(uint8_t *)CMSG_DATA(cmsg);
-	    break;
-#endif
-#if defined(IP_TTL) && IP_TTL != IP_RECVTTL
-	case IP_TTL:
-	{
-	    int val;
-
-	    if (cmsg->cmsg_len < CMSG_LEN(sizeof(val)))
-		break;
-
-	    memcpy(&val, CMSG_DATA(cmsg), sizeof(val));
-	    ttl = val;
-	    break;
-	}
-#endif
-	default:
-	    break;
-	}
     }
 
     /* Relayed before it is parsed, and only where both answers came back:
@@ -1153,17 +1073,17 @@ static void autorp_read(int sd)
 		logit(LOG_WARNING, 0, "Auto-RP: the listener has no %s for a datagram"
 		      " from %s, not relaying",
 		      ttl < 0 ? "TTL" : "arrival interface",
-		      INET_FMT(from.sin_addr.s_addr));
+		      INET_FMT(from));
 		autorp_listener_said = TRUE;
 	    }
-	} else if (autorp_accepted_from(from.sin_addr.s_addr) &&
+	} else if (autorp_accepted_from(from) &&
 		   autorp_relay_group((uint8_t *)autorp_buf, (size_t)len, &group)) {
-	    autorp_relay(from.sin_addr.s_addr, group, ttl, iif,
+	    autorp_relay(from, group, ttl, iif,
 			 (uint8_t *)autorp_buf, (size_t)len);
 	}
     }
 
-    accept_autorp(from.sin_addr.s_addr, autorp_buf, (size_t)len);
+    accept_autorp(from, autorp_buf, (size_t)len);
 }
 
 /*

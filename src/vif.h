@@ -142,6 +142,9 @@ struct uvif {
 				     * which drops the traffic and keeps
 				     * the membership                      */
     int		     uv_grp_warn;   /* Rate-limits the refusals above      */
+    uint32_t	     uv_bfd_interval; /* BFD with the neighbors here, in ms;
+				     * zero runs none, see src/bfd.c       */
+    uint8_t	     uv_bfd_mult;   /* and its Detect Mult                 */
     uint16_t	    uv_hello_timer; /* Timer for sending PIM hello msgs     */
     uint32_t	    uv_hello_trigger;/* The triggered Hello pending, 0 none,
 				     * see trigger_hello() in pim_proto.c   */

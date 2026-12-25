@@ -55,7 +55,9 @@
 #                   parsed by pimd.
 #                 - Register written by pimd, decapsulated by EOS.
 #                 - (*,G) Join written by pimd, believed by EOS.
-#               Takes about 2 minutes, most of it booting the VM.
+#                 - BFD on the link to R1, up at both ends, and each side
+#                   stopped in turn and missed by the other within seconds.
+#               Takes about 4 minutes, two of them booting the VM.
 #
 #   pimd-rp     The roles reversed: R1 is the BSR and the RP, and the Arista
 #               is the first hop router and the last hop one.  That needs a
@@ -469,6 +471,7 @@ RP_ADDR=$ARISTA_RP_ADDR
 # length is not configurable in pimd, RP_DEFAULT_IPV4_HASHMASKLEN in
 # src/pimd.h fixes it at 30.
 PIMD_BSR_PRIORITY=5
+BFD_INTERVAL=${BFD_INTERVAL:-300}	# ms
 PIMD_BSR_HASHLEN=30
 
 # assert-lan ------------------------------------------------------------
@@ -2859,7 +2862,80 @@ check() {
 		dprint "$(eos "show ip mroute")"
 	fi
 
+	[ "$FAILED" -eq 0 ] || return 1
+
+	check_bfd
 	return $((FAILED > 0))
+}
+
+# Column $3 of pimd's BFD session with $2 on router $1
+bfd_field()       { pimctl "$1" -t show bfd 2>/dev/null | awk -v n="$2" -v f="$3" '$2 == n { print $f }'; }
+bfd_is_up()       { [ "$(bfd_field "$1" "$2" 3)" = Up ]; }
+eos_no_neighbor() { ! eos_has_neighbor "$1"; }
+# EOS folds the row in two, the state ending the second half; one peer here
+eos_bfd_is_up() {
+	eos "show bfd peers" 2>/dev/null | \
+		awk -v p="$1" '$1 == p { seen = 1 } NF { st = $NF } END { exit !(seen && st == "Up") }'
+}
+no_neighbor()     { ! has_neighbor "$1" "$2"; }
+
+# RFC 5880 against EOS, on the link to R1 alone, so that R3 is the control.
+# Turned on here rather than from the start: nothing above is about it.  The
+# side that dies is stopped with SIGSTOP, the whole VM where it is EOS.
+check_bfd() {
+	print "7. BFD between pimd and EOS"
+	eos configure "interface Ethernet1" "bfd interval $BFD_INTERVAL min-rx $BFD_INTERVAL multiplier 3" \
+		"pim ipv4 bfd" end >/dev/null || fail "EOS did not take the BFD configuration"
+	echo "phyint ${EP}812b bfd interval $BFD_INTERVAL" >> "$WORKDIR/r1.conf"
+	pimctl r1 restart >/dev/null 2>&1
+
+	if wait_for 90 bfd_is_up r1 10.0.12.2 && wait_for 10 eos_bfd_is_up 10.0.12.1; then
+		ok "the session is up at both ends"
+	else
+		fail "pimd has it '$(bfd_field r1 10.0.12.2 3)'"
+		dprint "$(eos 'show bfd peers')"
+		return 1
+	fi
+	if [ "$(bfd_field r1 10.0.12.2 4)" = "$BFD_INTERVAL" ]; then
+		ok "and has left the one packet a second of a session that is down for ${BFD_INTERVAL}ms"
+	else
+		fail "pimd sends every '$(bfd_field r1 10.0.12.2 4)'ms, not $BFD_INTERVAL"
+	fi
+
+	${SUDO} pkill -STOP -f "^bhyve.* $VEOS_VM\$"
+	if wait_for 5 no_neighbor r1 10.0.12.2; then
+		ok "R1 misses a stopped EOS within 5s"
+	else
+		fail "R1 still has the Arista as a neighbour"
+	fi
+	if has_neighbor r3 10.0.23.2; then
+		ok "R3, without BFD, still has it: the control"
+	else
+		fail "R3 lost the Arista as well, so it was not BFD that told R1"
+	fi
+	${SUDO} pkill -CONT -f "^bhyve.* $VEOS_VM\$"
+	if wait_for 90 bfd_is_up r1 10.0.12.2 && wait_for 60 eos_bfd_is_up 10.0.12.1; then
+		ok "and the session is back once it runs"
+	else
+		fail "the session never came back, pimd has it '$(bfd_field r1 10.0.12.2 3)'"
+		dprint "$(eos 'show bfd peers')"
+		return 1
+	fi
+
+	# Both halves of it: the one that keeps the session is the child
+	${SUDO} pkill -STOP -f "$WORKDIR/r1.conf"
+	if wait_for 8 eos_no_neighbor 10.0.12.1; then
+		ok "EOS misses a stopped R1 within 8s"
+	else
+		fail "EOS still has R1 as a neighbour"
+		dprint "$(eos 'show bfd peers')"
+	fi
+	${SUDO} pkill -CONT -f "$WORKDIR/r1.conf"
+	if wait_for 90 bfd_is_up r1 10.0.12.2 && wait_for 60 eos_bfd_is_up 10.0.12.1; then
+		ok "and the session is back once it runs"
+	else
+		fail "the session never came back, pimd has it '$(bfd_field r1 10.0.12.2 3)'"
+	fi
 }
 
 # --- anycast ----------------------------------------------------------

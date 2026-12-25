@@ -136,7 +136,7 @@ static char  priv_chroot_path[sizeof(PRIVSEP_CHROOT) > 8
 static char *parent_conf;
 static char *parent_pid;
 static char *parent_sock;
-static int   parent_fd[PRIV_SOCK_AUTORP_RELAY + 1];
+static int   parent_fd[PRIV_SOCK_NUM];
 static pid_t parent_child = -1;
 
 static int parent_cleanup(void);
@@ -1052,7 +1052,7 @@ static int parent_socket(uint32_t kind)
 {
     int sd = -1;
 
-    if (kind < PRIV_SOCK_IGMP || kind > PRIV_SOCK_AUTORP_RELAY) {
+    if (kind < PRIV_SOCK_IGMP || kind >= PRIV_SOCK_NUM) {
 	errno = EINVAL;
 	return -1;
     }
@@ -1107,6 +1107,13 @@ static int parent_socket(uint32_t kind)
 	sd = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
 	break;
 
+    case PRIV_SOCK_BFD:
+    case PRIV_SOCK_BFD_TX:
+	/* Neither port is privileged: it is socket(2) the child may not
+	 * call, src/bfd.c opening these long after it was shut in. */
+	sd = bfd_socket(kind == PRIV_SOCK_BFD_TX);
+	break;
+
     case PRIV_SOCK_ROUTE:
     case PRIV_SOCK_IFEVENT:
 	/* Neither of these needs privilege -- a routing socket is readable
@@ -1154,7 +1161,7 @@ static void parent_release(void)
 {
     int i;
 
-    for (i = PRIV_SOCK_IGMP; i <= PRIV_SOCK_AUTORP_RELAY; i++) {
+    for (i = PRIV_SOCK_IGMP; i < PRIV_SOCK_NUM; i++) {
 	if (parent_fd[i] >= 0) {
 	    close(parent_fd[i]);
 	    parent_fd[i] = -1;
@@ -1549,7 +1556,7 @@ int priv_init(const char *user, const char *conf, const char *pid, const char *s
 
     strlcpy(priv_username, name, sizeof(priv_username));
 
-    for (i = 0; i <= PRIV_SOCK_AUTORP_RELAY; i++)
+    for (i = 0; i < PRIV_SOCK_NUM; i++)
 	parent_fd[i] = -1;
 
     parent_conf = strdup(conf);

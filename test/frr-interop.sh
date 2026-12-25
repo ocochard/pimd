@@ -59,6 +59,10 @@
 #                   data packet.
 #                 - (*,G) Join written by pimd, believed by FRR, measured
 #                   as traffic arriving at ED2 rather than as a table.
+#                 - BFD between pimd and FRR's bfdd on the first link: the
+#                   session up at both ends, and each side stopped in turn
+#                   and missed by the other within seconds, R3 without BFD
+#                   being the control.
 #
 #   pimd-rp     The roles reversed: FRR is the BSR, R1 the Candidate-RP and
 #               so the RP, and FRR is the first and last hop router for a
@@ -255,6 +259,7 @@ R3_ADDR=10.0.23.3
 # priority is not configurable per group range in the way pimd's is, and
 # 192 is what it advertises by default.
 PIMD_BSR_PRIORITY=${PIMD_BSR_PRIORITY:-5}
+BFD_INTERVAL=${BFD_INTERVAL:-300}	# ms, bfdd's default
 PIMD_CRP_PRIORITY=${PIMD_CRP_PRIORITY:-20}
 FRR_BSR_PRIORITY=${FRR_BSR_PRIORITY:-200}
 FRR_CRP_PRIORITY=${FRR_CRP_PRIORITY:-192}
@@ -504,6 +509,7 @@ check_req() {
 		    "package) or set FRR_LIB to where zebra and pimd live"
 	[ -x "$FRR_LIB/pimd" ] || die "$FRR_LIB/pimd not found"
 	[ -x "$FRR_LIB/zebra" ] || die "$FRR_LIB/zebra not found"
+	[ -x "$FRR_LIB/bfdd" ] || die "$FRR_LIB/bfdd not found"
 	[ -x "$VTYSH" ] || die "$VTYSH not found, FRR's vtysh is how this lab reads FRR"
 	id "$FRR_USER" >/dev/null 2>&1 || \
 		die "no such user \"$FRR_USER\"; FRR must run as its packaged" \
@@ -531,22 +537,28 @@ check_apparmor() {
 	[ -r /sys/kernel/security/apparmor/profiles ] || \
 		${SUDO} test -r /sys/kernel/security/apparmor/profiles || return 0
 
-	${SUDO} grep -q '^pimd (enforce)' /sys/kernel/security/apparmor/profiles \
-		2>/dev/null || return 0
-	grep -q 'frr' /etc/apparmor.d/local/pimd 2>/dev/null && return 0
+	aa_missing=
+	for d in pimd bfdd; do
+		${SUDO} grep -q "^$d (enforce)" /sys/kernel/security/apparmor/profiles \
+			2>/dev/null || continue
+		grep -q 'frr' "/etc/apparmor.d/local/$d" 2>/dev/null || aa_missing=yes
+	done
+	[ -n "$aa_missing" ] || return 0
 
 	# Printed rather than passed to die(): the override is two commands to
 	# copy, and die() would run them together on one line -- and turn the
 	# two characters the printf needs into real newlines.
 	cat >&2 <<-EOF
-	EXIT: AppArmor confines $FRR_LIB/pimd, and the profile it ships with
-	allows no pathspace under $FRR_RUNDIR, which is where each slot keeps
+	EXIT: AppArmor confines $FRR_LIB/pimd and bfdd, and the profiles of both
+	allow no pathspace under $FRR_RUNDIR, which is where each slot keeps
 	its FRR state.  The daemon exits before it opens anything, which looks
 	exactly like a crash.  Allow it once, with the override file the
 	profile itself points at, and run this again:
 
-	  printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n' | sudo tee /etc/apparmor.d/local/pimd
-	  sudo apparmor_parser -r /etc/apparmor.d/pimd
+	  for d in pimd bfdd; do
+	    printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n' | sudo tee /etc/apparmor.d/local/\$d
+	    sudo apparmor_parser -r /etc/apparmor.d/\$d
+	  done
 	EOF
 	exit 1
 }
@@ -581,6 +593,7 @@ write_configs() {
 		# Advertisement that never arrived behind pimd's own.
 		cat >> "$WORKDIR/r1.conf" <<-EOF
 			bsr-candidate $R1_ADDR priority $PIMD_BSR_PRIORITY interval 10
+			phyint $R1_FRR_IF bfd interval $BFD_INTERVAL
 		EOF
 		;;
 	pimd-rp)
@@ -646,6 +659,7 @@ write_frr_conf() {
 	{
 		echo "interface $FRR_R1_IF"
 		echo " ip pim"
+		[ "$SCENARIO" = frr-rp ] && echo " ip pim bfd"
 		echo "exit"
 		echo "interface $FRR_R3_IF"
 		echo " ip pim"
@@ -797,6 +811,13 @@ frr_start() {
 	wait_for "$FRR_START_WAIT" test -S "$FRR_DIR/pimd.vty" || \
 		die "FRR pimd never opened $FRR_DIR/pimd.vty"
 
+	if [ "$SCENARIO" = frr-rp ]; then
+		box_run "$FRR_BOX" "$FRR_LIB/bfdd" -d -N "$FRR_NS" >/dev/null 2>&1 || \
+			die "could not start FRR bfdd in $FRR_BOX"
+		wait_for "$FRR_START_WAIT" test -S "$FRR_DIR/bfdd.vty" || \
+			die "FRR bfdd never opened $FRR_DIR/bfdd.vty"
+	fi
+
 	wait_for "$FRR_START_WAIT" frr_is_up || \
 		die "FRR never answered vtysh, see $WORKDIR/r2.log"
 
@@ -804,7 +825,7 @@ frr_start() {
 }
 
 frr_stop() {
-	for d in pimd zebra; do
+	for d in pimd bfdd zebra; do
 		[ -f "$FRR_DIR/$d.pid" ] || continue
 		${SUDO} pkill -F "$FRR_DIR/$d.pid" 2>/dev/null || true
 	done
@@ -1290,7 +1311,70 @@ check_frr_rp() {
 		fail "$regs Registers over $SETTLED_PKTS settled packets, the Register-Stop was ignored"
 	fi
 
+	[ "$FAILED" -eq 0 ] || return 1
+
+	check_bfd
 	return $((FAILED > 0))
+}
+
+# Column $3 of pimd's BFD session with $2 on router $1
+bfd_field()    { pimctl "$1" -t show bfd 2>/dev/null | awk -v n="$2" -v f="$3" '$2 == n { print $f }'; }
+bfd_is_up()    { [ "$(bfd_field "$1" "$2" 3)" = Up ]; }
+frr_bfd_is_up() { frr_show "show bfd peers brief" 2>/dev/null | grep "$1" | grep -qw up; }
+no_neighbor()  { ! has_neighbor "$1" "$2"; }
+frr_no_neighbor() { ! frr_has_neighbor "$1"; }
+
+# RFC 5880 against bfdd, on the link to R1 alone, so that R3 is the control.
+# Each side is stopped with SIGSTOP, which is a router that dies without a
+# word, and both hold the other for a Hello Holdtime of 35s or more.
+check_bfd() {
+	print "7. BFD between pimd and FRR's bfdd"
+	if wait_for 60 bfd_is_up r1 "$FRR_ADDR" && wait_for 10 frr_bfd_is_up "$R1_ADDR"; then
+		ok "the session is up at both ends"
+	else
+		fail "pimd has it '$(bfd_field r1 "$FRR_ADDR" 3)'"
+		dprint "$(frr_show 'show bfd peers')"
+		return 1
+	fi
+	if [ "$(bfd_field r1 "$FRR_ADDR" 4)" = "$BFD_INTERVAL" ]; then
+		ok "and has left the one packet a second of a session that is down for ${BFD_INTERVAL}ms"
+	else
+		fail "pimd sends every '$(bfd_field r1 "$FRR_ADDR" 4)'ms, not $BFD_INTERVAL"
+	fi
+
+	for d in pimd bfdd; do ${SUDO} pkill -STOP -F "$FRR_DIR/$d.pid"; done
+	if wait_for 5 no_neighbor r1 "$FRR_ADDR"; then
+		ok "R1 misses a stopped FRR within 5s"
+	else
+		fail "R1 still has FRR as a neighbour"
+	fi
+	if has_neighbor r3 "$FRR_R3_ADDR"; then
+		ok "R3, without BFD, still has it: the control"
+	else
+		fail "R3 lost FRR as well, so it was not BFD that told R1"
+	fi
+	for d in pimd bfdd; do ${SUDO} pkill -CONT -F "$FRR_DIR/$d.pid"; done
+	if wait_for 60 has_neighbor r1 "$FRR_ADDR" && wait_for 30 bfd_is_up r1 "$FRR_ADDR" && \
+	   wait_for 60 frr_has_neighbor "$R1_ADDR" && wait_for 30 frr_bfd_is_up "$R1_ADDR"; then
+		ok "and both are neighbours again once it runs, with the session up"
+	else
+		fail "the session never came back, pimd has it '$(bfd_field r1 "$FRR_ADDR" 3)'"
+		return 1
+	fi
+
+	# Both halves of it: the one that keeps the session is the child
+	${SUDO} pkill -STOP -f "$WORKDIR/r1.conf"
+	if wait_for 5 frr_no_neighbor "$R1_ADDR"; then
+		ok "FRR misses a stopped R1 within 5s"
+	else
+		fail "FRR still has R1 as a neighbour"
+	fi
+	${SUDO} pkill -CONT -f "$WORKDIR/r1.conf"
+	if wait_for 60 bfd_is_up r1 "$FRR_ADDR" && wait_for 30 frr_bfd_is_up "$R1_ADDR"; then
+		ok "and the session is back once it runs"
+	else
+		fail "the session never came back, pimd has it '$(bfd_field r1 "$FRR_ADDR" 3)'"
+	fi
 }
 
 # pimd-rp: the mirror.  FRR writes the Bootstrap, pimd writes the
