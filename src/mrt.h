@@ -162,6 +162,10 @@ typedef struct srcentry {
     uint32_t		  preference;	/* The metric preference (for assers)*/
     struct cand_rp	 *cand_rp;	/* Used if this is rpentry_t	    */
     uint16_t		 adv_holdtime;	/* rpentry_t: RP advertized holdtime*/
+    uint32_t		 route_check;	/* The unicast routing check that last
+					 * looked its route up, and whether
+					 * there was one: route_check()	    */
+    int			 route_found;
 } srcentry_t;
 typedef srcentry_t rpentry_t;
 

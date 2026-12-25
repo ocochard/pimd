@@ -483,6 +483,8 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
 	    /* Browse all MRT entries for this source and reset the
 	     * upstream router. Note that the upstream router is not always
 	     * toward the source: it could be toward the RP for example.
+	     * The Join to the new one goes now, RFC 7761 sec. 4.5.5, which
+	     * change_interfaces() sees to only if the interface changes too.
 	     */
 	    for (mrt = src->mrtlink; mrt; mrt = mrt->srcnext) {
 		if (!(mrt->flags & MRTF_RP)) {
@@ -494,6 +496,7 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
 				      mrt->pruned_oifs,
 				      mrt->leaves,
 				      mrt->asserted_oifs, 0);
+		    jp_timer_fire(mrt);
 		}
 	    }
 	}
@@ -536,6 +539,8 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
 				      mrt->pruned_oifs,
 				      mrt->leaves,
 				      mrt->asserted_oifs, 0);
+		    if (mrt->upstream)
+			jp_timer_fire(mrt);
 		}
 
 		/* Update only the (S,G)RPbit entries for this group */

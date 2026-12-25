@@ -80,7 +80,6 @@ static uint16_t pim_spt_threshold_timer;/* Used for periodic check of spt-thresh
 					 * for the RP or the lasthop router. */
 
 /* to request and compare any route changes */
-static srcentry_t srcentry_save;
 static rpentry_t  rpentry_save;
 
 /*
@@ -102,18 +101,8 @@ void init_route(void)
     SET_TIMER(unicast_routing_timer, unicast_routing_interval);
     SET_TIMER(pim_spt_threshold_timer, spt_threshold.interval);
 
-    /* Initialize the srcentry and rpentry used to save the old routes
-     * during unicast routing change discovery process. */
-    srcentry_save.prev       = NULL;
-    srcentry_save.next       = NULL;
-    srcentry_save.address    = INADDR_ANY_N;
-    srcentry_save.mrtlink    = NULL;
-    srcentry_save.incoming   = NO_VIF;
-    srcentry_save.upstream   = NULL;
-    srcentry_save.metric     = ~0;
-    srcentry_save.preference = ~0;
-    srcentry_save.cand_rp    = NULL;
-
+    /* Initialize the rpentry used to save the old route during unicast
+     * routing change discovery process. */
     rpentry_save.prev       = NULL;
     rpentry_save.next       = NULL;
     rpentry_save.address    = INADDR_ANY_N;
@@ -2806,15 +2795,30 @@ static void route_timers_run(void *arg __attribute__((unused)))
 
 
 /*
+ * set_incoming() for a source, once in each unicast routing check however
+ * many groups it sends to: @check numbers the check.
+ */
+static int route_check(srcentry_t *src, uint32_t check)
+{
+    if (src->route_check != check) {
+	src->route_check = check;
+	src->route_found = set_incoming(src, PIM_IIF_SOURCE);
+    }
+
+    return src->route_found;
+}
+
+/*
  * One (S,G) entry's share of age_routes_pass(): its interface timers, a
  * change of the route to the source, the SPT switch and the Keepalive, its
  * Join and Register-Suppression timers, and the entry's own lifetime.  @rp is
  * the RP its group maps to, NULL for an RP-less group, which holds no
  * (S,G)RPbit entry, the one kind that reads it; @grp_action is what the
- * group's (*,G) timer asked for in the same pass.
+ * group's (*,G) timer asked for in the same pass; @ucast_check numbers the
+ * unicast routing check this pass makes, 0 when it makes none.
  */
 static void age_route_sg(mrtentry_t *mrt_srcs, grpentry_t *grp, rpentry_t *rp, int grp_action,
-			 uint64_t now, uint8_t ucast_flag, uint8_t rate_flag)
+			 uint64_t now, uint32_t ucast_check, uint8_t rate_flag)
 {
     uint8_t new_pruned_oifs[MAXVIFS];
     int update_src_iif;
@@ -2849,12 +2853,10 @@ static void age_route_sg(mrtentry_t *mrt_srcs, grpentry_t *grp, rpentry_t *rp, i
     }
 
     update_src_iif = FALSE;
-    if (ucast_flag == TRUE) {
+    if (ucast_check) {
 	if (!(mrt_srcs->flags & MRTF_RP)) {
 	    /* iif toward the source */
-	    srcentry_save.incoming = mrt_srcs->source->incoming;
-	    srcentry_save.upstream = mrt_srcs->source->upstream;
-	    if (set_incoming(mrt_srcs->source, PIM_IIF_SOURCE) != TRUE) {
+	    if (route_check(mrt_srcs->source, ucast_check) != TRUE) {
 		/* XXX: not in the spec!
 		 * Cannot find route toward that source.
 		 * This is bad. Delete the entry.
@@ -2863,9 +2865,10 @@ static void age_route_sg(mrtentry_t *mrt_srcs, grpentry_t *grp, rpentry_t *rp, i
 		return;
 	    }
 
-	    /* iif info found */
-	    if ((srcentry_save.incoming != mrt_srcs->source->incoming) ||
-		(srcentry_save.upstream != mrt_srcs->source->upstream)) {
+	    /* iif info found.  Compared with what this entry holds, the
+	     * source being shared by every group it sends to */
+	    if ((mrt_srcs->incoming != mrt_srcs->source->incoming) ||
+		(mrt_srcs->upstream != assert_rpf_prime(mrt_srcs, mrt_srcs->source->upstream))) {
 		pim_nbr_entry_t *old_upstream = mrt_srcs->upstream;
 
 		/* Route change has occur */
@@ -3067,7 +3070,8 @@ static void age_routes_pass(void)
     int grp_action;
     uint64_t now = timer_now();
     rpentry_t *rp;
-    uint8_t ucast_flag = FALSE;
+    static uint32_t ucast_checks;
+    uint32_t ucast_check = 0;
     uint8_t rate_flag = FALSE;
 
     /*
@@ -3075,7 +3079,9 @@ static void age_routes_pass(void)
      * and `data_rate_timer`
      */
     IF_TIMEOUT(unicast_routing_timer) {
-	ucast_flag = TRUE;
+	if (!++ucast_checks)
+	    ucast_checks = 1;
+	ucast_check = ucast_checks;
 	SET_TIMER(unicast_routing_timer, unicast_routing_interval);
     }
 
@@ -3098,7 +3104,7 @@ static void age_routes_pass(void)
 	rpentry_save.upstream = rp->upstream;
 
 	update_rp_iif = FALSE;
-	if (ucast_flag == TRUE) {
+	if (ucast_check) {
 	    /* Whether or not I am the RP: an RP address that became one
 	     * of mine since the last pass has to move onto the register
 	     * vif, with the zero metric of RFC 7761 sec. 4.6.3, and
@@ -3225,7 +3231,7 @@ static void age_routes_pass(void)
 		/* XXX: mrt_srcs was set before */
 		for (; mrt_srcs; mrt_srcs = mrt_srcs_next) {
 		    mrt_srcs_next = mrt_srcs->grpnext;
-		    age_route_sg(mrt_srcs, grp, rp, grp_action, now, ucast_flag, rate_flag);
+		    age_route_sg(mrt_srcs, grp, rp, grp_action, now, ucast_check, rate_flag);
 		} /* End of (S,G) loop */
 	    } /* End of (*,G) loop */
 	}
@@ -3236,7 +3242,7 @@ static void age_routes_pass(void)
 	grp_next = grp->rpnext;
 	for (mrt_srcs = grp->mrtlink; mrt_srcs; mrt_srcs = mrt_srcs_next) {
 	    mrt_srcs_next = mrt_srcs->grpnext;
-	    age_route_sg(mrt_srcs, grp, NULL, PIM_ACTION_NOTHING, now, ucast_flag, rate_flag);
+	    age_route_sg(mrt_srcs, grp, NULL, PIM_ACTION_NOTHING, now, ucast_check, rate_flag);
 	}
     }
 

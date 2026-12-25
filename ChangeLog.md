@@ -7,6 +7,12 @@ issue of this repository is written out in full.
 --------------
 
 ### Fixes
+- When the unicast route to a source moved, only one of the groups that
+  source sent to followed it.  The others went on joining the old upstream
+  router for as long as they lived.
+- When a PIM neighbor was lost and the new upstream router was on the same
+  interface, the Join to it waited for the periodic timer, up to a minute,
+  with no traffic meanwhile.  It is sent at once now.
 - `group-prefix` written on the `rp-candidate` line, which older
   documentation showed, made every word after it the candidate address in
   turn: the candidacy waited for an address named after the mask length,
