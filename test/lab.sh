@@ -1454,7 +1454,7 @@ IFNEW_WAIT=${IFNEW_WAIT:-30}
 # Everything any scenario can create, so stop() cleans up without having to
 # be told which one was running.
 ALL_BOXES="ed1 r1 r2 r3 r4 r5 ed2 ed3"
-ALL_EPAIRS="$EPAIRS $SHARED_EPAIRS ${EP}113 ${EP}104 ${EP}114 ${EP}134 $IFNEW_EPAIRS"
+ALL_EPAIRS="$EPAIRS $SHARED_EPAIRS ${EP}113 ${EP}104 ${EP}304 ${EP}114 ${EP}134 $IFNEW_EPAIRS"
 
 # Source and RP addresses the assertions expect.  set_scenario() puts
 # SRC_ADDR back from the default, the alias scenario moves it.
@@ -5607,6 +5607,12 @@ check() {
 	sleep 2
 	box_run ed1 "$MPING" -s -i ${EP}101a -t 5 -c 40 -w 60 "$GROUP" \
 		>"$WORKDIR/sender.log" 2>&1 || true
+	# Read for step 7 while the receiver is still joined: its leave takes
+	# the entries down within milliseconds
+	mfc_boxes=
+	for r in r3 r1; do
+		has_mfc "$r" "$GROUP" && mfc_boxes="$mfc_boxes $r"
+	done
 	kill "$receiver" 2>/dev/null || true
 	wait "$receiver" 2>/dev/null || true
 
@@ -5631,16 +5637,12 @@ check() {
 	fi
 
 	print "7. The kernel MFC in each vnet agrees with pimd"
-	if has_mfc r3 "$GROUP"; then
-		ok "r3 kernel has an MFC entry for $GROUP"
-	else
-		fail "r3 kernel MFC is empty, pimd never pushed the route down"
-	fi
-	if has_mfc r1 "$GROUP"; then
-		ok "r1 kernel has an MFC entry for $GROUP"
-	else
-		fail "r1 kernel MFC is empty"
-	fi
+	for r in r3 r1; do
+		case " $mfc_boxes " in
+		*" $r "*) ok "$r kernel has an MFC entry for $GROUP" ;;
+		*)	  fail "$r kernel MFC is empty, pimd never pushed the route down" ;;
+		esac
+	done
 	[ "$FAILED" -eq 0 ] || return 1
 
 	# Every stream above is joined before it starts, which is the easy
