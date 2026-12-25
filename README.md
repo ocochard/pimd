@@ -90,6 +90,12 @@ metric only where the system reports none of its own:
     default-route-distance   <1-255>     default: 101
     default-route-metric     <1-1024>    default: 1024
 
+Where a route has several equal-cost next hops pimd uses the one the kernel
+names, unless told to share the sources out over all of them that are PIM
+neighbors:
+
+    multipath enable
+
 By default pimd starts up on all interfaces it can find, using the above
 defaults.  To configure individual interfaces use:
 

@@ -241,6 +241,19 @@ struct rpfctl {
     uint32_t pref; /* MRIB.pref of it, RPF_PREF_UNKNOWN if the kernel has none */
 };
 
+/*
+ * One next hop of a unicast route, as k_req_nexthops() lists them for
+ * rpf_lookup() (src/route.c) to choose from.
+ */
+struct rpf_nexthop {
+    uint32_t addr;	/* the gateway */
+    vifi_t   vifi;	/* the interface it is reached by */
+    uint32_t metric;	/* its metric, RPF_METRIC_UNKNOWN where it has none of its own */
+};
+
+/* Next hops of one route considered, more than any router is given */
+#define RPF_NEXTHOPS_MAX	64
+
 /**
  * Local Variables:
  *  indent-tabs-mode: t

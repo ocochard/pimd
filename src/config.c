@@ -78,6 +78,7 @@
 #define CONF_RP_SET_LIMIT                       27
 #define CONF_CRP_ACCEPT_FROM                    28
 #define CONF_CRP_ACCEPT_GROUP                   29
+#define CONF_MULTIPATH                          30
 
 /*
  * Beginnings of a refactor of the static uvifs[] array
@@ -972,6 +973,8 @@ static int parse_option(char *word)
 	return CONF_CRP_ACCEPT_FROM;
     if (EQUAL(word, "crp-accept-group"))
 	return CONF_CRP_ACCEPT_GROUP;
+    if (EQUAL(word, "multipath"))
+	return CONF_MULTIPATH;
 
     return CONF_UNKNOWN;
 }
@@ -3256,6 +3259,39 @@ static int parse_assert_preference(char *s)
 }
 
 /**
+ * parse_multipath - Parse multipath option
+ * @s: String token
+ *
+ * Whether the RPF neighbor towards a source or an RP is chosen among all
+ * the equal-cost next hops of its route, rpf_lookup() in src/route.c, or is
+ * the one next hop the kernel names.
+ *
+ * Syntax:
+ * multipath [enable | disable]
+ *
+ * Returns:
+ * When parsing @s is successful this function returns %TRUE, otherwise %FALSE.
+ */
+static int parse_multipath(char *s)
+{
+    char *w;
+
+    w = next_word(&s);
+    if (EQUAL(w, "enable") || EQUAL(w, "")) {
+	multipath_rpf = TRUE;
+    } else if (EQUAL(w, "disable")) {
+	multipath_rpf = FALSE;
+    } else {
+	WARN("Invalid multipath option '%s', expected 'enable' or 'disable'", w);
+	return FALSE;
+    }
+
+    logit(LOG_INFO, 0, "multipath is %s", multipath_rpf ? "enabled" : "disabled");
+
+    return TRUE;
+}
+
+/**
  * parse_autorp - Parse autorp option
  * @s: String token
  *
@@ -3637,6 +3673,7 @@ void config_vifs_from_file(void)
     local_sg_limit = PIM_LOCAL_SG_LIMIT;
     register_sg_limit = PIM_REGISTER_SG_LIMIT;
     assert_pref_from_rib = FALSE;
+    multipath_rpf = FALSE;
     autorp_enabled = TRUE;
     autorp_limit = PIM_AUTORP_LIMIT;
     rp_set_limit = PIM_RP_SET_LIMIT;
@@ -3753,6 +3790,10 @@ void config_vifs_from_file(void)
 
 	    case CONF_ASSERT_PREFERENCE:
 		parse_assert_preference(s);
+		break;
+
+	    case CONF_MULTIPATH:
+		parse_multipath(s);
 		break;
 
 	    case CONF_AUTORP:

@@ -6,6 +6,17 @@ issue of this repository is written out in full.
 [UNRELEASED][]
 --------------
 
+### Changes
+- `multipath enable` in `pimd.conf` shares sources and RPs out over the
+  equal-cost next hops of their unicast route, instead of taking the one
+  next hop the kernel names.  Only next hops that are PIM neighbors take
+  part, so when a router stops speaking PIM its sources move to the others
+  at once, even though the unicast route still lists it; without the
+  keyword they are dropped.  The choice is a hash of the source and the
+  next hop, so the groups of one source all go the same way.  Off by
+  default.  `pimctl show status` says which it is.  The `ecmp` scenario of
+  `test/lab.sh`.
+
 ### Fixes
 - When the unicast route to a source moved, only one of the groups that
   source sent to followed it.  The others went on joining the old upstream
@@ -13,6 +24,8 @@ issue of this repository is written out in full.
 - When a PIM neighbor was lost and the new upstream router was on the same
   interface, the Join to it waited for the periodic timer, up to a minute,
   with no traffic meanwhile.  It is sent at once now.
+- On Linux, a route with some thirty next hops or more did not fit the
+  buffer its netlink reply was read into, and lost its metric.
 - `group-prefix` written on the `rp-candidate` line, which older
   documentation showed, made every word after it the candidate address in
   turn: the candidacy waited for an address named after the mask length,

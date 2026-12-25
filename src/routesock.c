@@ -52,7 +52,7 @@ static union sockunion {
     struct  sockaddr sa;
     struct  sockaddr_in sin;
     struct  sockaddr_dl sdl;
-} so_dst, so_ifp;
+} so_dst, so_gate, so_ifp;
 typedef union sockunion *sup;
 const char *rpf_backend = "routing socket";
 int routing_socket = -1;
@@ -71,6 +71,7 @@ static struct {
  * Local functions definitions.
  */
 static int getmsg(struct rt_msghdr *, int, struct rpfctl *rpfinfo);
+static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf);
 static int init_ifevent(void);
 static void ifevent_read(int fd);
 
@@ -286,31 +287,6 @@ void routesock_clean(void)
 /* get the rpf neighbor info */
 int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 {
-    int rlen, l, flags = RTF_STATIC;
-    sup su;
-    static int seq;
-    char *cp = m_rtmsg.m_space;
-    struct rpfctl rpfinfo;
-    struct timeval wtime;
-    fd_set fdbits;
-
-/* TODO: a hack!!!! */
-#ifdef HAVE_SA_LEN
-#define NEXTADDR(w, u)				\
-    if (rtm_addrs & (w)) {			\
-	l = ROUNDUP(u.sa.sa_len);		\
-	memcpy(cp, &(u), l);			\
-	cp += l;				\
-    }
-#else
-#define NEXTADDR(w, u)				\
-    if (rtm_addrs & (w)) {			\
-	l = ROUNDUP(sizeof(struct sockaddr));	\
-	memcpy(cp, &(u), l);			\
-	cp += l;				\
-    }
-#endif /* HAVE_SA_LEN */
-
     /* initialize */
     rpf->source.s_addr      = source;
     rpf->rpfneighbor.s_addr = INADDR_ANY_N;
@@ -342,9 +318,110 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	return FALSE;
     }
 
+    return route_get(source, INADDR_ANY_N, rpf);
+}
+
+/*
+ * What a neighbor's address is to the route towards @source: TRUE when it is
+ * one of its next hops, filled into @nh, FALSE when it is not.  @single is
+ * set where the route has a single next hop, whichever it is: the kernel then
+ * answers with that one, and only looks for the gateway it was given in a
+ * route that has several.
+ */
+static int nexthop_probe(uint32_t source, uint32_t addr, struct rpf_nexthop *nh, int *single)
+{
+    struct rpfctl rpf;
+
+    memset(&rpf, 0, sizeof(rpf));
+    rpf.iif = NO_VIF;
+    if (!route_get(source, addr, &rpf) || rpf.iif == NO_VIF)
+	return FALSE;
+
+    if (rpf.rpfneighbor.s_addr != addr) {
+	*single = TRUE;
+	return FALSE;
+    }
+
+    nh->addr   = addr;
+    nh->vifi   = rpf.iif;
+    nh->metric = rpf.metric;
+
+    return TRUE;
+}
+
+/*
+ * The next hops of the route to @source that are PIM neighbors, up to @max of
+ * them, and how many.  A routing socket reply holds one next hop and nothing
+ * of there being others, so each neighbor is asked about in turn, by its
+ * primary address and by the secondary ones of its Hellos, a route being free
+ * to name any of them.
+ */
+int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+{
+    const pim_nbr_entry_t *nbr;
+    int num = 0, single = FALSE;
+    vifi_t vifi;
+    uint16_t i;
+
+    for (vifi = 0; vifi < numvifs; vifi++) {
+	for (nbr = uvifs[vifi].uv_pim_neighbors; nbr; nbr = nbr->next) {
+	    if (num < max && nexthop_probe(source, nbr->address, &nh[num], &single))
+		num++;
+
+	    for (i = 0; !single && num < max && i < nbr->nsecaddrs; i++) {
+		if (nexthop_probe(source, nbr->secaddrs[i], &nh[num], &single))
+		    num++;
+	    }
+
+	    if (single || num >= max)
+		return num;
+	}
+    }
+
+    return num;
+}
+
+/*
+ * One RTM_GET for @source, through the gateway @gate unless it is
+ * INADDR_ANY_N, and its answer into @rpf.  FALSE where the kernel gave none.
+ */
+static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf)
+{
+    int rlen, l, flags = RTF_STATIC;
+    sup su;
+    static int seq;
+    char *cp = m_rtmsg.m_space;
+    struct rpfctl rpfinfo;
+    struct timeval wtime;
+    fd_set fdbits;
+
+/* TODO: a hack!!!! */
+#ifdef HAVE_SA_LEN
+#define NEXTADDR(w, u)				\
+    if (rtm_addrs & (w)) {			\
+	l = ROUNDUP(u.sa.sa_len);		\
+	memcpy(cp, &(u), l);			\
+	cp += l;				\
+    }
+#else
+#define NEXTADDR(w, u)				\
+    if (rtm_addrs & (w)) {			\
+	l = ROUNDUP(sizeof(struct sockaddr));	\
+	memcpy(cp, &(u), l);			\
+	cp += l;				\
+    }
+#endif /* HAVE_SA_LEN */
+
     /* prepare the routing socket params */
-    rtm_addrs |= RTA_DST;
-    rtm_addrs |= RTA_IFP;
+    rtm_addrs = RTA_DST | RTA_IFP;
+    if (gate != INADDR_ANY_N) {
+	rtm_addrs |= RTA_GATEWAY;
+	so_gate.sin.sin_family = AF_INET;
+#ifdef HAVE_SA_LEN
+	so_gate.sin.sin_len = sizeof(struct sockaddr_in);
+#endif
+	so_gate.sin.sin_addr.s_addr = gate;
+    }
     su = &so_dst;
     su->sin.sin_family = AF_INET;
 #ifdef HAVE_SA_LEN
@@ -393,6 +470,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
     rtm.rtm_inits       = rtm_inits;
 
     NEXTADDR(RTA_DST, so_dst);
+    NEXTADDR(RTA_GATEWAY, so_gate);
     NEXTADDR(RTA_IFP, so_ifp);
     rtm.rtm_msglen = l = cp - (char *)&m_rtmsg;
 

@@ -493,6 +493,17 @@
 #               secondary address: the RP's (S,G) Join finds R1 only
 #               through the Address List option of R1's Hello, RFC 7761
 #               sec. 4.3.4.  Takes about 2 minutes.
+#   ecmp        A diamond instead of a chain, R2 and R4 side by side between
+#               R1 and R3, so that R3 reaches the sources and the RP over one
+#               route with two equal next hops.  Sixteen sources in two
+#               groups, joined with IGMPv3 reports, and what is asserted is
+#               which router R3 joins each through, read off R3 and off the
+#               router that got the Join.  First with a single next hop that
+#               moves, where every group of a source has to follow, then with
+#               both and no "multipath" in pimd.conf, which is the control,
+#               then with it: shared out, all moved to R2 when R4's pimd
+#               stops while the kernel's route still names it, and back as
+#               they were when it returns.  Ends in real traffic across.
 #   ifnew       The rpt topology again, and the counterpart to ifgone: an
 #               interface that did not exist when pimd started appears
 #               under it.  A second link is created between R1 and R2 and
@@ -976,7 +987,7 @@
 # where scenario is "rpt" (default), "keepalive", "rp-lasthop",
 # "rp-offpath", "gif-tunnel", "gif-tunnel-staticrp", "shared-lan",
 # "shared-lan-spt", "assert-recover", "igmp-compat", "ssm", "ssm-range", "alias",
-# "altnet", "ifnew", "ifgone", "renumber", "register-filter", "crafted", "fuzz",
+# "altnet", "ecmp", "ifnew", "ifgone", "renumber", "register-filter", "crafted", "fuzz",
 # "static-rp", "anycast", "anycast-dr", or "all"
 # for run.  "soak" runs only when named, never as part of "all".
 #
@@ -1120,10 +1131,10 @@ SCENARIO=${SCENARIO:-rpt}
 SCENARIOS="rpt solo privsep keepalive rp-lasthop rp-offpath gif-tunnel gif-tunnel-staticrp
 	   shared-lan shared-lan-spt assert-recover igmp-compat bsr-elect passive ssm ssm-range alias
 	   ifnew ifgone renumber rp-nbr-gone register-filter crafted fuzz static-rp autorp autorp-agent
-	   autorp-listener anycast anycast-dr altnet scale jp-pack mtrace"
+	   autorp-listener anycast anycast-dr altnet ecmp scale jp-pack mtrace"
 SCENARIOS_BY_LENGTH="keepalive anycast rpt shared-lan assert-recover anycast-dr shared-lan-spt
 		     gif-tunnel-staticrp rp-lasthop rp-offpath gif-tunnel igmp-compat bsr-elect passive
-		     register-filter alias crafted static-rp autorp autorp-agent ssm fuzz ifnew ifgone
+		     register-filter alias crafted ecmp static-rp autorp autorp-agent ssm fuzz ifnew ifgone
 		     renumber ssm-range autorp-listener altnet jp-pack mtrace solo rp-nbr-gone privsep scale"
 
 # keepalive: groups the source blasts at, and how long the entries must
@@ -1345,6 +1356,28 @@ OFFPATH_EPAIRS="$DEFAULT_EPAIRS ${EP}113"
 ALTNET_BOXES="ed1 r1 r2 r3 ed2 ed3"
 ALTNET_EPAIRS="$DEFAULT_EPAIRS ${EP}304"
 
+# ecmp: a diamond, R1 at the top and R3 at the bottom with R2 and R4 side by
+# side between them, so that each end reaches the other's LAN over two next
+# hops of one route.  The sources are addresses ED1 does not have: what is
+# read is which router R3 joins each of them through, and an (S,G) needs a
+# route to its source and not a packet from it.  R4 comes before R3 in the
+# list because it owns the "a" end of the link they share.
+ECMP_BOXES="ed1 r1 r2 r4 r3 ed2"
+ECMP_ROUTERS="r1 r2 r4 r3"
+ECMP_EPAIRS="$DEFAULT_EPAIRS ${EP}114 ${EP}134"
+ECMP_SRC_NET=10.0.1.0/24
+ECMP_RP=10.0.1.1
+ECMP_R2=10.0.23.2			# R3's two next hops towards both
+ECMP_R4=10.0.34.4
+ECMP_SRC_BASE=${ECMP_SRC_BASE:-10.0.1.101}
+ECMP_SRC_NUM=${ECMP_SRC_NUM:-16}
+ECMP_GROUP1=${ECMP_GROUP1:-232.1.1.1}	# the same sources in both groups
+ECMP_GROUP2=${ECMP_GROUP2:-232.1.1.2}
+# Longer than UCAST_ROUTING_CHECK_INTERVAL in src/pimd.h, which is how long
+# a change of the unicast route may go unnoticed, plus the Hello of a router
+# that has just come back.
+ECMP_WAIT=${ECMP_WAIT:-60}
+
 # solo: one router, an end device on each of its two LANs and nothing else.
 # The link to the receiver is numbered 104 rather than 102 or 103, which
 # would read as a link to a second or third router; there is none here.
@@ -1402,7 +1435,7 @@ IFNEW_WAIT=${IFNEW_WAIT:-30}
 # Everything any scenario can create, so stop() cleans up without having to
 # be told which one was running.
 ALL_BOXES="ed1 r1 r2 r3 r4 r5 ed2 ed3"
-ALL_EPAIRS="$EPAIRS $SHARED_EPAIRS ${EP}113 ${EP}104 $IFNEW_EPAIRS"
+ALL_EPAIRS="$EPAIRS $SHARED_EPAIRS ${EP}113 ${EP}104 ${EP}114 ${EP}134 $IFNEW_EPAIRS"
 
 # Source and RP addresses the assertions expect.  set_scenario() puts
 # SRC_ADDR back from the default, the alias scenario moves it.
@@ -2472,7 +2505,7 @@ is_shared_lan() {
 
 set_scenario() {
 	case ${1:-$SCENARIO} in
-	rpt|solo|privsep|keepalive|rp-lasthop|rp-offpath|gif-tunnel|gif-tunnel-staticrp|shared-lan|shared-lan-spt|igmp-compat|bsr-elect|passive|ssm|ssm-range|alias|ifnew|ifgone|renumber|rp-nbr-gone|assert-recover|register-filter|crafted|fuzz|static-rp|autorp|autorp-agent|autorp-listener|anycast|anycast-dr|altnet|scale|jp-pack|mtrace|soak)
+	rpt|solo|privsep|keepalive|rp-lasthop|rp-offpath|gif-tunnel|gif-tunnel-staticrp|shared-lan|shared-lan-spt|igmp-compat|bsr-elect|passive|ssm|ssm-range|alias|ifnew|ifgone|renumber|rp-nbr-gone|assert-recover|register-filter|crafted|fuzz|static-rp|autorp|autorp-agent|autorp-listener|anycast|anycast-dr|altnet|ecmp|scale|jp-pack|mtrace|soak)
 		SCENARIO=${1:-$SCENARIO} ;;
 	*) usage; exit 2 ;;
 	esac
@@ -2508,6 +2541,11 @@ set_scenario() {
 		BOXES=$ALTNET_BOXES
 		ROUTERS=$DEFAULT_ROUTERS
 		EPAIRS=$ALTNET_EPAIRS
+		ED2_IF=$DEFAULT_ED2_IF
+	elif [ "$SCENARIO" = ecmp ]; then
+		BOXES=$ECMP_BOXES
+		ROUTERS=$ECMP_ROUTERS
+		EPAIRS=$ECMP_EPAIRS
 		ED2_IF=$DEFAULT_ED2_IF
 	else
 		BOXES=$DEFAULT_BOXES
@@ -2648,6 +2686,18 @@ ifaces() {
 		return
 	fi
 
+	if [ "$SCENARIO" = ecmp ]; then
+		case $1 in
+		ed1) echo "${EP}101a" ;;
+		r1)  echo "${EP}101b ${EP}112a ${EP}114a" ;;
+		r2)  echo "${EP}112b ${EP}123a" ;;
+		r4)  echo "${EP}114b ${EP}134a" ;;
+		r3)  echo "${EP}123b ${EP}134b ${EP}203a" ;;
+		ed2) echo "${EP}203b" ;;
+		esac
+		return
+	fi
+
 	if [ "$SCENARIO" = altnet ]; then
 		case $1 in
 		ed1) echo "${EP}101a" ;;
@@ -2753,6 +2803,18 @@ addrs() {
 		r1)  echo "${EP}101b 10.0.1.1/24 ${EP}112a 10.0.12.1/24" ;;
 		r2)  echo "${EPU}112b 10.0.12.2/24 ${EP}123a 10.0.23.2/24" ;;
 		r3)  echo "${EP}123b 10.0.23.3/24 ${EP}203a 10.0.3.1/24" ;;
+		ed2) echo "${EP}203b 10.0.3.10/24" ;;
+		esac
+		return
+	fi
+
+	if [ "$SCENARIO" = ecmp ]; then
+		case $1 in
+		ed1) echo "${EP}101a 10.0.1.10/24" ;;
+		r1)  echo "${EP}101b $ECMP_RP/24 ${EP}112a 10.0.12.1/24 ${EP}114a 10.0.14.1/24" ;;
+		r2)  echo "${EPU}112b 10.0.12.2/24 ${EP}123a $ECMP_R2/24" ;;
+		r4)  echo "${EP}114b 10.0.14.4/24 ${EP}134a $ECMP_R4/24" ;;
+		r3)  echo "${EP}123b 10.0.23.3/24 ${EP}134b 10.0.34.3/24 ${EP}203a 10.0.3.1/24" ;;
 		ed2) echo "${EP}203b 10.0.3.10/24" ;;
 		esac
 		return
@@ -2925,6 +2987,20 @@ routes() {
 		return ;;
 	esac
 
+	if [ "$SCENARIO" = ecmp ]; then
+		# The two LANs are reached through multipath_routes() below by
+		# the routers that have a choice; what is here is the rest
+		case $1 in
+		ed1) echo "default 10.0.1.1" ;;
+		r1)  echo "10.0.23.0/24 10.0.12.2 10.0.34.0/24 10.0.14.4" ;;
+		r2)  echo "$ECMP_SRC_NET 10.0.12.1 10.0.3.0/24 10.0.23.3" ;;
+		r4)  echo "$ECMP_SRC_NET 10.0.14.1 10.0.3.0/24 10.0.34.3" ;;
+		r3)  echo "10.0.12.0/24 $ECMP_R2 10.0.14.0/24 $ECMP_R4" ;;
+		ed2) echo "default 10.0.3.1" ;;
+		esac
+		return
+	fi
+
 	if [ "$SCENARIO" = altnet ]; then
 		# The rpt routes plus the second receiver LAN, which the
 		# sender's replies have to come back over
@@ -2945,6 +3021,16 @@ routes() {
 	r2)  echo "10.0.1.0/24 10.0.12.1 10.0.3.0/24 10.0.23.3" ;;
 	r3)  echo "10.0.1.0/24 10.0.23.2 10.0.12.0/24 10.0.23.2" ;;
 	ed2) echo "default 10.0.3.1" ;;
+	esac
+}
+
+# "destination gateway gateway" triples: one route over two equal next hops.
+multipath_routes() {
+	[ "$SCENARIO" = ecmp ] || return 0
+
+	case $1 in
+	r1) echo "10.0.3.0/24 10.0.12.2 10.0.14.4" ;;
+	r3) echo "$ECMP_SRC_NET $ECMP_R2 $ECMP_R4" ;;
 	esac
 }
 
@@ -3078,6 +3164,23 @@ write_configs() {
 
 		: > "$WORKDIR/r2.conf"
 		: > "$WORKDIR/r3.conf"
+		return
+	fi
+
+	if [ "$SCENARIO" = ecmp ]; then
+		# R1 has it from the start, for the replies ED2 sends back
+		# through it; R3 is given it half way, which makes the first
+		# half of the scenario the control for the second.
+		cat <<-EOF > "$WORKDIR/r1.conf"
+		# R1: first hop router and rendezvous point
+		multipath enable
+		rp-address $ECMP_RP 224.0.0.0 masklen 4
+		EOF
+
+		for ec_r in r2 r3 r4; do
+			echo "rp-address $ECMP_RP 224.0.0.0 masklen 4" \
+				> "$WORKDIR/$ec_r.conf"
+		done
 		return
 	fi
 
@@ -5368,6 +5471,7 @@ check() {
 	ssm-range)  check_ssm_range; return $? ;;
 	alias)      check_alias; return $? ;;
 	altnet)     check_altnet; return $? ;;
+	ecmp)       check_ecmp; return $? ;;
 	ifnew)      check_ifnew; return $? ;;
 	ifgone)     check_ifgone; return $? ;;
 	renumber)   check_renumber; return $? ;;
@@ -12809,6 +12913,241 @@ check_altnet() {
 	pimctl r3 show igmp groups 2>&1 || true
 	return 1
 }
+
+# The address of source number $1 of the ecmp scenario
+ecmp_src() {
+	echo "$ECMP_SRC_BASE" | awk -F. -v n="$1" '{ print $1 "." $2 "." $3 "." $4 + n - 1 }'
+}
+
+# "source upstream" for every ecmp source R3 holds in group $1.  A source
+# with no upstream router prints whatever pimctl does in its place.
+ecmp_upstreams() {
+	pimctl r3 show mrt detail 2>/dev/null | awk -v g="$1" -v net="${ECMP_SRC_BASE%.*}." '
+		index($1, net) == 1 && $2 == g { src = $1; next }
+		src && $1 == "Upstream" { print src, $3; src = "" }
+	'
+}
+
+# How many of them R3 joins through router $2
+ecmp_count() { ecmp_upstreams "$1" | awk -v r="$2" '$2 == r' | wc -l | tr -d ' '; }
+
+# Every source of both groups is joined through $1
+ecmp_all_through() {
+	[ "$(ecmp_count "$ECMP_GROUP1" "$1")" -eq "$ECMP_SRC_NUM" ] && \
+	[ "$(ecmp_count "$ECMP_GROUP2" "$1")" -eq "$ECMP_SRC_NUM" ]
+}
+
+# Every source of both groups is held, and both routers have some of them
+ecmp_is_spread() {
+	for ec_g in "$ECMP_GROUP1" "$ECMP_GROUP2"; do
+		ec_2=$(ecmp_count "$ec_g" "$ECMP_R2")
+		ec_4=$(ecmp_count "$ec_g" "$ECMP_R4")
+		[ $((ec_2 + ec_4)) -eq "$ECMP_SRC_NUM" ] || return 1
+		[ "$ec_2" -gt 0 ] && [ "$ec_4" -gt 0 ] || return 1
+	done
+}
+
+# R3's choice for both groups is what was saved in file $1
+ecmp_split_is() {
+	{ ecmp_upstreams "$ECMP_GROUP1"; ecmp_upstreams "$ECMP_GROUP2"; } | sort | \
+		cmp -s - "$1"
+}
+
+ecmp_split_save() {
+	{ ecmp_upstreams "$ECMP_GROUP1"; ecmp_upstreams "$ECMP_GROUP2"; } | sort >"$1"
+}
+
+# Router $1 holds R3's Join, on $2, for every source R3 joins through address
+# $3, and with "exactly" as $4 for no other: the Join, and the Prune to the
+# router a source was moved from, seen from the other end.
+ecmp_joined_at() {
+	for ec_g in "$ECMP_GROUP1" "$ECMP_GROUP2"; do
+		ec_n=1
+		while [ "$ec_n" -le "$ECMP_SRC_NUM" ]; do
+			ec_s=$(ecmp_src "$ec_n")
+			if [ "$(route_upstream r3 "$ec_s" "$ec_g")" = "$3" ]; then
+				sg_joined_on "$1" "$2" "$ec_s" "$ec_g" || return 1
+			elif [ "${4:-}" = exactly ] && has_sg "$1" "$ec_s" "$ec_g"; then
+				sg_joined_on "$1" "$2" "$ec_s" "$ec_g" && return 1
+			fi
+			ec_n=$((ec_n + 1))
+		done
+	done
+
+	return 0
+}
+
+ecmp_report() {
+	for ec_g in "$ECMP_GROUP1" "$ECMP_GROUP2"; do
+		group_report "$ec_g" -t allow -n "$ECMP_SRC_NUM" -b "$ECMP_SRC_BASE"
+	done
+}
+
+ecmp_multipath_is() {
+	[ "$(pimctl "$1" show status 2>/dev/null | sed -n 's/^Multipath RPF *: *//p')" = "$2" ]
+}
+
+ecmp_splits() {
+	echo "$(ecmp_count "$ECMP_GROUP1" "$ECMP_R2") through r2," \
+	     "$(ecmp_count "$ECMP_GROUP1" "$ECMP_R4") through r4"
+}
+
+# ED1 -> $GROUP -> ED2, on the shared tree and then the source's, counted in
+# mping replies: ED2 answers each packet, so a reply crossed the diamond in
+# both directions
+ecmp_stream() {
+	box_bg ed2 "$MPING" -r -i "$ED2_IF" -t 5 -W 120 "$GROUP" \
+		>"$WORKDIR/receiver.log" 2>&1
+	receiver=$!
+	sleep 3
+	box_run ed1 "$MPING" -s -i ${EP}101a -t 5 -c "$STREAM_PKTS" -w 90 "$GROUP" \
+		>"$WORKDIR/sender.log" 2>&1 || true
+	kill "$receiver" 2>/dev/null || true
+	replies=$(awk '/packets transmitted/ { print $4 }' "$WORKDIR/sender.log")
+	replies=${replies:-0}
+	if [ "$replies" -ge "$MIN_RECEIVED" ]; then
+		ok "ED1 -> $GROUP -> ED2 $1, $replies replies"
+	else
+		fail "only $replies replies $1, want >= $MIN_RECEIVED"
+	fi
+}
+
+# ecmp: R3 has two equal next hops towards the sources and the RP, and what
+# is asserted is which of the two routers each Join goes to.
+#
+# Steps 2 to 4 run without "multipath" and are the control: one next hop,
+# the kernel's, whatever PIM knows about it.  Step 3 is about something else
+# the scenario needs to be right first, a route change reaching every group
+# of a source and not only the first one looked at.
+check_ecmp() {
+	print "1. pimd is alive on every router, and R3 has both neighbours"
+	for r in $ROUTERS; do
+		if wait_for "$PIMD_START_WAIT" pimd_is_up "$r"; then
+			ok "$r: pimd answers on its pimctl socket"
+		else
+			fail "$r: pimd not answering, see $WORKDIR/$r.log"
+		fi
+	done
+	for n in "$ECMP_R2" "$ECMP_R4"; do
+		if wait_for 60 has_neighbor r3 "$n"; then
+			ok "R3 has $n as a neighbour"
+		else
+			fail "R3 never saw $n, nothing below can hold"
+		fi
+	done
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "2. One next hop: every source is joined through it"
+	box_route_single r3 "$ECMP_SRC_NET" "$ECMP_R2" "$ECMP_R4"
+	ecmp_report
+	if wait_for 30 ecmp_all_through "$ECMP_R2"; then
+		ok "$ECMP_SRC_NUM sources in each of two groups through r2"
+	else
+		fail "r2 has $(ecmp_count "$ECMP_GROUP1" "$ECMP_R2") and $(ecmp_count "$ECMP_GROUP2" "$ECMP_R2") of $ECMP_SRC_NUM sources"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "3. The route moves to the other router, and every group follows"
+	box_route_single r3 "$ECMP_SRC_NET" "$ECMP_R4" "$ECMP_R2"
+	if wait_for "$ECMP_WAIT" ecmp_all_through "$ECMP_R4"; then
+		ok "both groups moved to r4"
+	else
+		fail "r4 has $(ecmp_count "$ECMP_GROUP1" "$ECMP_R4") and $(ecmp_count "$ECMP_GROUP2" "$ECMP_R4") of $ECMP_SRC_NUM sources, the rest stayed on a route that is gone"
+	fi
+	if wait_for 30 ecmp_joined_at r2 ${EP}123a "$ECMP_R2" exactly && \
+	   wait_for 30 ecmp_joined_at r4 ${EP}134a "$ECMP_R4" exactly; then
+		ok "r4 has been joined for them and r2 pruned"
+	else
+		fail "r2 still holds a Join, or r4 has none"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "4. Two next hops, and no \"multipath\": the kernel's choice"
+	box_route_multipath r3 "$ECMP_SRC_NET" "$ECMP_R2" "$ECMP_R4"
+	if ecmp_multipath_is r3 disabled; then
+		ok "r3: multipath is off unless its pimd.conf asks for it"
+	else
+		fail "r3: show status does not say multipath is off"
+	fi
+	if [ "$MULTIPATH_LOOKUP" != first ]; then
+		skip "this kernel hashes the sources over the next hops by itself"
+	elif wait_for "$ECMP_WAIT" ecmp_all_through "$ECMP_R2"; then
+		ok "every source goes through the first next hop"
+	else
+		fail "without multipath: $(ecmp_splits)"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	print "5. With \"multipath enable\" the sources are shared out"
+	echo "multipath enable" >> "$WORKDIR/r3.conf"
+	pimctl r3 restart >/dev/null 2>&1 || die "failed reloading pimd on r3"
+	wait_for 60 ecmp_multipath_is r3 enabled || fail "r3: multipath is not on after the reload"
+	for n in "$ECMP_R2" "$ECMP_R4"; do
+		wait_for 60 has_neighbor r3 "$n" || fail "R3 lost $n across the reload"
+	done
+	ecmp_report
+	if wait_for "$ECMP_WAIT" ecmp_is_spread; then
+		ok "$(ecmp_splits)"
+	else
+		fail "not shared out: $(ecmp_splits)"
+	fi
+	[ "$FAILED" -eq 0 ] || return 1
+
+	# The choice is made per source, so the groups of one go together
+	ecmp_upstreams "$ECMP_GROUP1" | sort >"$WORKDIR/split1"
+	ecmp_upstreams "$ECMP_GROUP2" | sort >"$WORKDIR/split2"
+	if cmp -s "$WORKDIR/split1" "$WORKDIR/split2"; then
+		ok "a source goes the same way in both groups"
+	else
+		fail "the two groups are split differently"
+	fi
+	# Not "exactly": the reload prunes nothing, so each router holds what
+	# it was joined for in step 4 until those Joins run out
+	if wait_for 30 ecmp_joined_at r2 ${EP}123a "$ECMP_R2" && \
+	   wait_for 30 ecmp_joined_at r4 ${EP}134a "$ECMP_R4"; then
+		ok "r2 and r4 have each been joined for their own"
+	else
+		fail "r2 or r4 lacks a Join for a source R3 says it sent there"
+	fi
+	ecmp_split_save "$WORKDIR/split"
+
+	print "6. R4 stops speaking PIM with its route still in place"
+	ecmp_report
+	stop_one_pimd r4
+	if wait_for 15 ecmp_all_through "$ECMP_R2"; then
+		ok "every source moved to r2, none was dropped"
+	else
+		fail "with r4 gone: $(ecmp_splits)"
+	fi
+	if wait_for 15 ecmp_joined_at r2 ${EP}123a "$ECMP_R2"; then
+		ok "and r2 has been joined for all of them"
+	else
+		fail "r2 has not been joined for the sources r4 had"
+	fi
+
+	print "7. R4 comes back, and takes back the sources it had"
+	start_pimd r4
+	wait_for 60 has_neighbor r3 "$ECMP_R4" || fail "R3 never saw r4 again"
+	ecmp_report
+	if wait_for "$ECMP_WAIT" ecmp_split_is "$WORKDIR/split"; then
+		ok "$(ecmp_splits), as before"
+	else
+		fail "$(ecmp_splits), not the split of step 5"
+	fi
+	if wait_for 30 ecmp_joined_at r2 ${EP}123a "$ECMP_R2" exactly && \
+	   wait_for 30 ecmp_joined_at r4 ${EP}134a "$ECMP_R4" exactly; then
+		ok "r2 has been pruned for the ones it gave back"
+	else
+		fail "r2 still holds a Join for a source that went back to r4"
+	fi
+
+	print "8. Traffic crosses the diamond"
+	ecmp_stream "over two equal paths"
+	[ "$FAILED" -eq 0 ] || return 1
+
+	result
+}
+
 
 # IGMP version column of one interface in "pimctl show igmp interface",
 # empty if pimd has no VIF by that name.  The table has one row per VIF and

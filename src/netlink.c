@@ -58,6 +58,10 @@ static void ifevent_read(int fd);
 static int getroute(uint32_t dst, unsigned int flags, char *buf, size_t len);
 static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto);
 
+/* Room for one route in reply, its next hops included: a multipath one lists
+ * each of them, in some tens of bytes apiece */
+#define ROUTE_REPLY_MAX	4096
+
 static int addattr32(struct nlmsghdr *n, size_t maxlen, int type, uint32_t data)
 {
     int len = RTA_LENGTH(4);
@@ -288,7 +292,7 @@ void routesock_clean(void)
 int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 {
     int l;
-    char buf[512];
+    char buf[ROUTE_REPLY_MAX];
     struct nlmsghdr *n = (struct nlmsghdr *)buf;
 
     rpf->source.s_addr      = source;
@@ -421,7 +425,7 @@ static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto)
 {
 #ifdef RTM_F_FIB_MATCH
     int l;
-    char buf[512];
+    char buf[ROUTE_REPLY_MAX];
     struct nlmsghdr *n = (struct nlmsghdr *)buf;
     struct rtmsg *rtm;
     struct rtattr *rta[RTA_MAX + 1];
@@ -448,6 +452,111 @@ static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto)
 
     return FALSE;
 #endif
+}
+
+/*
+ * One entry of an RTA_MULTIPATH, @len bytes of it: FALSE for a next hop that
+ * is of no use, with no IPv4 gateway, out of an interface that is no VIF, or
+ * that the kernel does not forward through.
+ *
+ * Attributes and entries alike are walked by hand for the reason
+ * ifevent_read() gives: the macros disagree on signedness between the two
+ * systems, on a length whose padding is missing.
+ */
+static int nexthop_entry(const struct rtnexthop *rtnh, size_t len, struct rpf_nexthop *nh)
+{
+    const char *cp = (const char *)rtnh + NLMSG_ALIGN(sizeof(*rtnh));
+    size_t left = len - NLMSG_ALIGN(sizeof(*rtnh));
+    vifi_t vifi;
+
+    if (rtnh->rtnh_flags & (RTNH_F_DEAD | RTNH_F_LINKDOWN))
+	return FALSE;
+
+    for (vifi = 0; vifi < numvifs; vifi++) {
+	if (uvifs[vifi].uv_ifindex == rtnh->rtnh_ifindex)
+	    break;
+    }
+    if (vifi >= numvifs)
+	return FALSE;
+
+    nh->addr   = INADDR_ANY_N;
+    nh->vifi   = vifi;
+    nh->metric = RPF_METRIC_UNKNOWN;
+
+    while (left >= sizeof(struct rtattr)) {
+	const struct rtattr *rta = (const struct rtattr *)cp;
+	size_t alen = rta->rta_len;
+
+	if (alen < sizeof(*rta) || alen > left)
+	    break;
+
+	if (alen == RTA_LENGTH(sizeof(uint32_t))) {
+	    if (rta->rta_type == RTA_GATEWAY)
+		memcpy(&nh->addr, cp + RTA_LENGTH(0), sizeof(nh->addr));
+	    else if (rta->rta_type == RTA_PRIORITY)
+		memcpy(&nh->metric, cp + RTA_LENGTH(0), sizeof(nh->metric));
+	}
+
+	alen = NLMSG_ALIGN(alen);
+	if (alen > left)
+	    break;
+	cp   += alen;
+	left -= alen;
+    }
+
+    return nh->addr != INADDR_ANY_N;
+}
+
+/*
+ * The next hops of the multipath route to @source, up to @max of them, and
+ * how many: 0 for a route with one.  Linux lists them for the FIB entry only,
+ * having picked one already in the answer to an ordinary lookup; FreeBSD has
+ * no such flag and lists them always.
+ */
+int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+{
+    char buf[ROUTE_REPLY_MAX];
+    struct nlmsghdr *n = (struct nlmsghdr *)buf;
+    struct rtattr *rta[RTA_MAX + 1];
+    unsigned int flags = 0;
+    const char *cp;
+    size_t left;
+    int l, num = 0;
+
+#ifdef RTM_F_FIB_MATCH
+    flags = RTM_F_FIB_MATCH;
+#endif
+    l = getroute(source, flags, buf, sizeof(buf));
+    if (l < (int)NLMSG_LENGTH(sizeof(struct rtmsg)) || n->nlmsg_type != RTM_NEWROUTE)
+	return 0;
+
+    memset(rta, 0, sizeof(rta));
+    parse_rtattr(rta, RTA_MAX, RTM_RTA((struct rtmsg *)NLMSG_DATA(n)),
+		 l - (int)NLMSG_LENGTH(sizeof(struct rtmsg)));
+    if (!rta[RTA_MULTIPATH])
+	return 0;
+
+    cp   = RTA_DATA(rta[RTA_MULTIPATH]);
+    left = (size_t)RTA_PAYLOAD(rta[RTA_MULTIPATH]);
+
+    while (num < max && left >= NLMSG_ALIGN(sizeof(struct rtnexthop))) {
+	const struct rtnexthop *rtnh = (const struct rtnexthop *)cp;
+	size_t len = rtnh->rtnh_len;
+
+	if (len < NLMSG_ALIGN(sizeof(*rtnh)) || len > left)
+	    break;
+
+	if (nexthop_entry(rtnh, len, &nh[num]))
+	    num++;
+
+	len = NLMSG_ALIGN(len);
+	if (len > left)
+	    break;
+	cp   += len;
+	left -= len;
+    }
+
+    return num;
 }
 
 /*

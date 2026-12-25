@@ -209,7 +209,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	    goto sender_ok;
 	}
 
-	k_req_incoming(new_bsr_address, &rpfc);
+	rpf_lookup(new_bsr_address, &rpfc);
 	if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N) {
 	    /* coudn't find a route to the BSR */
 	    return FALSE;

@@ -234,7 +234,7 @@ tree `--disable-hardening` and puts `-fno-strict-aliasing` back by hand, since
 `_FORTIFY_SOURCE` wraps what ASan interposes, while the aliasing flag is in that set without being
 hardening. `run all` walks its
 scenarios (`rpt`, `solo`, `keepalive`, `rp-lasthop`, `rp-offpath`, `gif-tunnel`, `gif-tunnel-staticrp`,
-`shared-lan`, `shared-lan-spt`, `assert-recover`, `ssm`, `ssm-range`, `alias`, `altnet`, `ifnew`, `ifgone`,
+`shared-lan`, `shared-lan-spt`, `assert-recover`, `ssm`, `ssm-range`, `alias`, `altnet`, `ecmp`, `ifnew`, `ifgone`,
 `renumber`, `rp-nbr-gone`, `register-filter`, `crafted`, `fuzz`, `static-rp`, `autorp`, `autorp-agent`,
 `autorp-listener`, `anycast`, `anycast-dr`, `igmp-compat`, `bsr-elect`, `passive`, `privsep`, `scale`,
 `jp-pack`, `mtrace`; `soak` only when named); see the script
@@ -331,7 +331,11 @@ boundary interface out of the list" from "forward nothing at all", so step 6d pu
 LANs behind R3 and scopes the group on one of them, where `APPLY_SCOPE()`, since gone from
 `src/route.c`, cleared an entry's whole oif list as soon as any vif of the router scoped the group
 -- the only place in this file where a router
-has two outgoing interfaces for one group, `ifnew`, `ifgone` and
+has two outgoing interfaces for one group, `ecmp` the only one where a route has two equal next
+hops, a diamond with R2 and R4 between R1 and R3: `multipath enable` on R3 shares sixteen sources
+over the two, each Join read off the router it went to, and a router whose pimd stops loses its
+sources to the other while the route still names it; its step 3 is a plain route change that has to
+reach every group of a source, which only the first one looked at used to see, `ifnew`, `ifgone` and
 `renumber` the only ones about what pimd does when the interfaces change underneath it, though
 the last assertion of `rpt` is about that too -- it destroys the receiver's link and reads the
 oif list of the group R3 was forwarding, `delete_vif_from_mrt()` having been a stub that left a

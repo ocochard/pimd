@@ -279,6 +279,27 @@ box_route_change() {
 	fi
 }
 
+# What an RPF lookup gets out of a multipath route when nothing asks for the
+# rest of it: always the first next hop here, one hashed on the destination
+# on Linux.
+MULTIPATH_LOOKUP=first
+
+# One route over two next hops, in place of whatever route there is.  Adding
+# a second gateway to a route is what makes the two a nexthop group here.
+box_route_multipath() {
+	box_run "$1" route -q delete "$2" >/dev/null 2>&1 || true
+	box_run "$1" route -q add "$2" "$3" >/dev/null && \
+		box_run "$1" route -q add "$2" "$4" >/dev/null
+}
+
+# Back to a single next hop.  "route change" on a nexthop group only swaps
+# one member of it.
+box_route_single() {
+	box_run "$1" route -q delete "$2" "$4" >/dev/null 2>&1 || true
+	box_run "$1" route -q delete "$2" >/dev/null 2>&1 || true
+	box_run "$1" route -q add "$2" "$3" >/dev/null
+}
+
 # route(8) learned -metric in FreeBSD 16 (2e2d402d061d); 15.x rejects it
 # as a bad keyword, before it reaches the kernel, so a "get" is enough to
 # ask without touching a table.
@@ -388,6 +409,12 @@ create_box() {
 	while [ $# -ge 2 ]; do
 		box_run "$box" route -q add "$1" "$2" >/dev/null
 		shift 2
+	done
+
+	set -- $(multipath_routes "$box")
+	while [ $# -ge 3 ]; do
+		box_route_multipath "$box" "$1" "$2" "$3"
+		shift 3
 	done
 
 	# After the routes: a metric is a property of one that already exists

@@ -303,6 +303,7 @@ extern uint16_t          pim_cand_rp_adv_timer;
 extern uint32_t		default_route_metric;
 extern uint32_t		default_route_distance;
 extern int		assert_pref_from_rib;
+extern int		multipath_rpf;
 
 /* igmp_proto.c */
 extern uint32_t		igmp_query_interval;
@@ -696,6 +697,7 @@ extern void	send_pim_bootstrap	(void);
 /* route.c */
 extern uint32_t	local_sg_entries;
 extern void	init_route		(void);
+extern int	rpf_lookup		(uint32_t source, struct rpfctl *rpf);
 extern int	set_incoming		(srcentry_t *srcentry_ptr, int srctype);
 extern pim_nbr_entry_t *find_pim_nbr	(uint32_t source);
 extern pim_nbr_entry_t *find_pim_nbr_on_vif (vifi_t vifi, uint32_t addr);
@@ -741,6 +743,7 @@ extern uint32_t	jp_timer_left		(mrtentry_t *mrt);
 extern int	init_routesock		(void);
 extern void     routesock_clean         (void);
 extern int	k_req_incoming		(uint32_t source, struct rpfctl *rpfp);
+extern int	k_req_nexthops		(uint32_t source, struct rpf_nexthop *nh, int max);
 extern int	routing_socket;
 extern int	ifevent_socket;
 extern const char *rpf_backend;

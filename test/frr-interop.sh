@@ -472,6 +472,7 @@ renames()      { :; }
 aliases()      { :; }
 tunnels()      { :; }
 route_metrics() { :; }
+multipath_routes() { :; }
 route_protos() { :; }
 
 # --- helpers ----------------------------------------------------------

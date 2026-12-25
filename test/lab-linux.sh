@@ -173,6 +173,19 @@ box_route_change() {
 	fi
 }
 
+# What an RPF lookup gets out of a multipath route when nothing asks for the
+# rest of it: one next hop hashed on the destination here, the first of them
+# on FreeBSD.
+MULTIPATH_LOOKUP=hash
+
+# One route over two next hops, in place of whatever route there is
+box_route_multipath() {
+	box_run "$1" ip route replace "$2" nexthop via "$3" nexthop via "$4"
+}
+
+# Back to a single next hop, $3; $4 is the one that goes
+box_route_single() { box_run "$1" ip route replace "$2" via "$3"; }
+
 route_has_metric() { :; }
 
 # The same route, plus the protocol that is to look as if it installed it:
@@ -304,6 +317,12 @@ create_box() {
 	while [ $# -ge 2 ]; do
 		box_run "$box" ip route add "$1" via "$2"
 		shift 2
+	done
+
+	set -- $(multipath_routes "$box")
+	while [ $# -ge 3 ]; do
+		box_route_multipath "$box" "$1" "$2" "$3"
+		shift 3
 	done
 
 	set -- $(route_metrics "$box")

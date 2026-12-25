@@ -48,7 +48,10 @@
  * "routing socket" here would be one where the archive member got in after
  * all.
  *
- * What it answers is one small fixed routing table, so the same input gives
+ * k_req_nexthops() is the fourth, called only under `multipath enable`, and
+ * answers that no route here has more than one next hop.
+ *
+ * What k_req_incoming() answers is one small fixed routing table, so the same input gives
  * the same answers on every machine and in CI: the harness's two subnets
  * are directly connected, and everything else is reached through the
  * neighbor on the first of them, which is what a router with a default
@@ -73,6 +76,16 @@ int kern_routesock(int ifevent)
 	errno = ENOSYS;
 
 	return -1;
+}
+
+/* Every route of the table below has one next hop */
+int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+{
+	(void)source;
+	(void)nh;
+	(void)max;
+
+	return 0;
 }
 
 int k_req_incoming(uint32_t source, struct rpfctl *rpf)

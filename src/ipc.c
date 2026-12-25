@@ -1248,6 +1248,8 @@ static int show_status(FILE *fp)
 	 * interface's `distance`. */
 	ipc_kv_str(fp, "Assert preference", assert_pref_from_rib ? "rib" : "configured");
 
+	ipc_kv_str(fp, "Multipath RPF", multipath_rpf ? "enabled" : "disabled");
+
 	/* Whether the half that parses the wire is the one holding root, and
 	 * what keeps it in.  Nothing else about a running router says so, and
 	 * "separated" that quietly stopped being true is exactly the failure

@@ -140,7 +140,7 @@ flowchart TB
 | `config.c` | `pimd.conf`: `config_vifs_from_kernel()` builds VIFs from `getifaddrs()`, then `config_vifs_from_file()` applies one `parse_*()` per keyword |
 | `privsep.c`, `privsep.h` | Privilege separation: parent loop, request wire format, chroot, seccomp |
 | `kern.c` | Every multicast routing syscall: VIF add/delete, MFC change/delete, counters |
-| `routesock.c` / `netlink.c` | `k_req_incoming()`, the unicast RPF lookup, and interface events; exactly one is compiled (`--enable-netlink`, implied on Linux) |
+| `routesock.c` / `netlink.c` | `k_req_incoming()`, the unicast RPF lookup, `k_req_nexthops()`, all the next hops of a route, which `rpf_lookup()` in `route.c` chooses from under `multipath enable`, and interface events; exactly one is compiled (`--enable-netlink`, implied on Linux) |
 | `vif.c`, `vif.h` | `struct uvif` and `uvifs[]`, start/stop of VIFs, the register VIF, neighbour and querier ageing |
 | `pim.c` | Raw PIM socket, checksum and destination checks, `accept_pim()` dispatch by type, `send_pim()` |
 | `igmp.c` | Raw IGMP socket (also the mrouter socket), `accept_igmp()` dispatch, kernel upcalls |

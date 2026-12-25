@@ -322,6 +322,26 @@ times 255 group-to-RP entries.  Measured at about 180 bytes an entry, so the
 default allows some 44 MB of RP set in the worst an unauthenticated domain can
 produce, and a real one of fifty ranges with four RPs apiece costs 40 kB.
 Raising this raises both numbers by the same factor.
+.It Cm multipath Oo Cm enable | Cm disable Oc
+Whether to use every equal-cost next hop of a unicast route.  With
+.Cm disable ,
+the default, the router a source or an RP is joined through is the one next
+hop the kernel names for it.  With
+.Cm enable
+.Nm pimd
+chooses one itself, among the next hops of lowest metric that are PIM
+neighbors, by a hash of the source (or RP) address and the next hop's.
+.Pp
+All the groups of one source go the same way, so what is shared out is
+sources, and a single source is not split.  Routers on a LAN with the same
+next hops make the same choice.  A next hop that stops speaking PIM loses
+its sources to the others even while the unicast route still names it, and
+no other source moves; it gets them back when it returns, within 20 seconds.
+Next hop weights are ignored.  On a build that does its RPF lookups over a
+routing socket this takes a kernel that answers for one gateway of a
+multipath route, as
+.Fx
+does; elsewhere it changes nothing.
 .It Cm assert-preference Oo Cm configured | Cm rib Oc
 Where the metric preference of a PIM Assert comes from.  RFC 7761
 sec. 4.6.3 says it is the administrative distance of the routing

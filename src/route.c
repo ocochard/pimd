@@ -144,6 +144,93 @@ int scoped_addr(vifi_t vifi, uint32_t addr)
 }
 
 
+/* Scrambles a 32 bit value, the finalizer of MurmurHash3 */
+static uint32_t rpf_mix(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x85ebca6b;
+    x ^= x >> 13;
+    x *= 0xc2b2ae35;
+    x ^= x >> 16;
+
+    return x;
+}
+
+/*
+ * RPF_interface and MRIB.next_hop of RFC 7761 sec. 4.1.5 for a source, an RP
+ * or a BSR: the route the kernel gives, k_req_incoming(), and with
+ * `multipath enable` a choice among all the equal-cost next hops of it.
+ *
+ * Only next hops that are PIM neighbors take part, which a kernel choosing
+ * for itself cannot know, so a router that stops speaking PIM loses its
+ * share to the others while the unicast route still names it.  With none
+ * left the kernel's own answer stands.
+ *
+ * The choice is the next hop whose hash with the source is the highest, the
+ * Highest Random Weight of RFC 2991: every router of a LAN with the same next
+ * hops makes the same one, a next hop that goes moves the sources it had and
+ * no other, and one that comes back takes only those back.  The next hop is
+ * in the hash, so routers in a row do not all split alike.  Weights are not
+ * looked at.
+ */
+int rpf_lookup(uint32_t source, struct rpfctl *rpf)
+{
+    struct rpf_nexthop nh[RPF_NEXTHOPS_MAX];
+    struct rpf_nexthop *best = NULL;
+    uint32_t metric, hash, best_hash = 0;
+    int found, num, i;
+
+    found = k_req_incoming(source, rpf);
+    if (!multipath_rpf || IN_LINK_LOCAL_RANGE(source))
+	return found;
+
+    /* On a subnet of ours, or an address of ours: no gateway to choose */
+    if (rpf->iif != NO_VIF && rpf->rpfneighbor.s_addr == source)
+	return found;
+
+    num = k_req_nexthops(source, nh, RPF_NEXTHOPS_MAX);
+
+    /* Next hops of unequal metric can share a route, where the kernel
+     * forwards through the lowest alone */
+    metric = rpf->metric;
+    for (i = 0; i < num; i++) {
+	if (nh[i].metric < metric)
+	    metric = nh[i].metric;
+    }
+
+    for (i = 0; i < num; i++) {
+	if (nh[i].metric != RPF_METRIC_UNKNOWN && nh[i].metric != metric)
+	    continue;
+
+	if (uvifs[nh[i].vifi].uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
+	    continue;
+
+	if (!find_pim_nbr_nexthop(nh[i].vifi, nh[i].addr))
+	    continue;
+
+	hash = rpf_mix(rpf_mix(ntohl(source)) ^ ntohl(nh[i].addr));
+	if (best && (hash < best_hash ||
+		     (hash == best_hash && ntohl(nh[i].addr) <= ntohl(best->addr))))
+	    continue;
+
+	best      = &nh[i];
+	best_hash = hash;
+    }
+
+    if (!best)
+	return found;
+
+    rpf->iif                = best->vifi;
+    rpf->rpfneighbor.s_addr = best->addr;
+    rpf->metric             = metric;
+
+    IF_DEBUG(DEBUG_RPF)
+	logit(LOG_DEBUG, 0, "For src %s, %s chosen among %d next hops",
+	      INET_FMT(source), INET_FMT(best->addr), num);
+
+    return TRUE;
+}
+
 /* Return the PIM neighbor toward a source */
 /* If route not found or if a local source or if a directly connected source,
  * but is not PIM router, or if the first hop router is not a PIM router,
@@ -156,7 +243,7 @@ pim_nbr_entry_t *find_pim_nbr(uint32_t source)
     if (local_address(source) != NO_VIF)
 	return NULL;
 
-    k_req_incoming(source, &rpfc);
+    rpf_lookup(source, &rpfc);
     if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N)
 	return NULL;
 
@@ -295,7 +382,7 @@ int set_incoming(srcentry_t *src, int type)
     } else {
 	/* TODO: probably need to check the case if the iif is disabled */
 	/* Use the lastest resource: the kernel unicast routing table */
-	k_req_incoming(src_addr, &rpfc);
+	rpf_lookup(src_addr, &rpfc);
 	if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N) {
 	    /* couldn't find a route */
 	    if (!IN_LINK_LOCAL_RANGE(src_addr)) {

@@ -77,6 +77,9 @@ uint32_t	default_route_distance = UCAST_DEFAULT_ROUTE_DISTANCE;
  */
 int		assert_pref_from_rib   = FALSE;
 
+/* `multipath enable`, off unless a pimd.conf asks for it: see rpf_lookup() */
+int		multipath_rpf          = FALSE;
+
 /*
  * How long a rescan waits after the kernel said an interface changed, in
  * milliseconds.  One interface coming up is several notifications, and an
