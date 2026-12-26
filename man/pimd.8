@@ -355,7 +355,12 @@ to race conditions.
 .It HUP
 Restart
 .Nm
-and reload configuration file
+and reload configuration file.
+On a router that is an RP this drops what it knew of the active sources, and a
+source its designated router no longer sends Registers for is not heard of again
+until that router's Register-Suppression timer expires, 30 to 90 seconds after
+the last Register-Stop: a stream that crosses the RP can be interrupted for that
+long.
 .It TERM
 Terminate execution gracefully, i.e. by sending good-bye messages to neighboring
 routers
