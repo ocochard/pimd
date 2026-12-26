@@ -72,6 +72,17 @@ All of `src/` except `main.c` builds into a static library, `libpimd.a`, that `p
 `main.c`; the fuzz harnesses of `test/fuzz/` link the same library.  `pimctl` is a separate,
 small program (`pimctl.c`, `text.c`, `tempfile.c`).
 
+The same files are compiled a second time with `PIM_IPV` set to 6 into
+`libpim6d.a`, which is `pim6d`, the daemon for IPv6.  An address is a `pim_addr_t`, of the family
+`pim_addr.h` was compiled for, and only its helpers look inside one: over IPv6 it is a struct, so
+`==` or `&` on it does not compile.  Of the files below, `igmp.c`, `trace.c`, `autorp.c` and
+`autorp_parse.c` are pimd's alone, and pim6d has in their place `mld.c` (the MLD socket, dispatch,
+upcalls), `pim6.c` (the PIM socket) and `kern6.c` (the `MRT6_*` calls and the packet I/O of an IPv6
+socket).  Two things follow from IPv6 rather than from the code: a VIF's `uv_lcl_addr` is the
+link-local address its neighbors know it by, the others being in `uv_secaddrs`
+(`vif_global_addr()`), and a link-local address says nothing without the interface it came in on,
+which is `rx_ifindex` while a message is being handled.
+
 ```mermaid
 flowchart TB
     subgraph ctl["Control and introspection"]
@@ -359,7 +370,8 @@ classDiagram
 | Change RP selection | `rp.c`; BSR messages in `pim_bsr.c`; Auto-RP in `autorp.c` | `bsr-elect`, `static-rp`, `autorp*` scenarios |
 | Change BFD | `bfd_parse.c` (packet, decisions) and `bfd.c` (sessions) | `test/cbmc/bfd.c`, the `bfd` scenario, `frr-rp` and `arista-rp` |
 | Change forwarding / oif computation | `route.c` (`calc_oifs()`, `change_interfaces()`) | Most lab scenarios |
-| Change IGMP behaviour | `igmp_parse.c`, `igmp_proto.c` | `ssm`, `igmp-compat` scenarios, `fuzz_igmp` |
+| Change IGMP behaviour | `igmp_parse.c`, `igmp_proto.c` | `ssm`, `igmp-compat` scenarios, `fuzz_igmp`; MLD shares both files |
+| Change what is only MLD or IPv6 | `mld.c`, `pim6.c`, `kern6.c`, `pim_addr.h` | `test/lab6.sh`, `fuzz_mld`, `fuzz_pim6`, `PIM_IPV=6 test/cbmc/run.sh` |
 | OS-specific code | `kern.c`, `routesock.c` / `netlink.c`, guarded as `defs.h` does | Build on Linux and a BSD |
 | A new privileged kernel call | `privsep.c` / `privsep.h` (op, `priv_*()`, `parent_loop()` case), `kern.c` | `privsep` scenario; seccomp allowlist on Linux |
 

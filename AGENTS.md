@@ -11,7 +11,9 @@ report or a support question there, and never cite its issue tracker as this pro
 Its old issue numbers are still the right citation for a bug that was reported there, spelled
 `troglobit/pimd#NNN` as `src/config.c` and `ChangeLog.md` already do (`test/lab.sh` writes the full
 issue URL).
-IPv4 only. Version 3.4.0 (`configure.ac`).
+Version 3.4.0 (`configure.ac`). `pimd` is the IPv4 daemon and `pim6d` the IPv6 one, the same sources
+compiled with `-DPIM_IPV=6`: write an address as a `pim_addr_t` and use the helpers of
+`src/pim_addr.h` on it, never `==`, `&` or `ntohl()`, or the second build breaks.
 
 The specs themselves are checked into `doc/`, so check behaviour against them rather than from
 memory: `rfc7761.txt` is the current PIM-SM standard (STD 83) and the one to cite, `rfc4601.txt`
@@ -25,6 +27,7 @@ implement (its own cross-references to "section 13" and "section 15" mean sec. 1
 relaxations for a network without BGP are.
 BFD is `rfc5880.txt` (the protocol), `rfc5881.txt` (single hop over IP) and `rfc5882.txt` (what a
 client like PIM does with a session), implemented in `src/bfd.c` for `phyint ... bfd`.
+MLD, for `pim6d`, is `rfc2710.txt` (MLDv1) and `rfc3810.txt` (MLDv2).
 Two are not about PIM: `rfc1122.txt` (sec. 3.2.1.3) and `rfc6890.txt` are the address rules behind
 `inet_valid_host()`, and neither says anything about an RP in particular.
 
@@ -346,7 +349,10 @@ queue grew without bound, `ifnew`, `ifgone` and
 `renumber` the only ones about what pimd does when the interfaces change underneath it, though
 the last assertion of `rpt` is about that too -- it destroys the receiver's link and reads the
 oif list of the group R3 was forwarding, `delete_vif_from_mrt()` having been a stub that left a
-stopped VIF in every interface set of every entry; the step before it is the only place the (S,G)
+stopped VIF in every interface set of every entry; step 10 before it has R3 send on its own link to
+the RP (`mping -l`, the loopback Linux wants before it forwards what a router sends itself) and counts
+the TTLs that reach ED2, one for each lap a packet made through its own Registers (M61); the
+step before that is the only place the (S,G)
 Keepalive Timer of RFC 7761 sec. 4.2 is read, R3 being the one router in this file that none of
 pimd's control-plane refreshes reaches -- last hop, nothing joined downstream of it, registering
 nothing -- so its entry timer sits at 205 under traffic only if the data itself restarts it, and
@@ -549,6 +555,17 @@ when pimd could not be made the assert winner, so that the resend case went unte
 `doc/rfc7761-compliance.md` is the list these come from: every entry there ends with a `Test:` note
 naming what reproduces it, or `none`, so which deviations are covered and which are only written
 down is answerable from that file rather than by grepping the labs.
+
+`test/lab6.sh` is the lab of `pim6d`, one script with both backends in it; `test/README.md` has the
+table of its scenarios, two of which put FRR's `pim6d` in the middle of the chain. **Never run it, or
+`pim6d` itself, on a FreeBSD host you care about**: `ip6_mroute` can panic when the daemon stops or an
+interface goes away, so it is a Linux box or a throwaway VM with a patched kernel, and CI runs it on
+Linux only. A second receiver in one box needs `SO_REUSEPORT` on FreeBSD, which `test/mcast6.c` sets.
+MLDv1 reports never reach a daemon there (`icmp6_input()` drops what is sent to a group the router has
+not joined), so `mld` skips that step. `PIM_IPV=6 test/cbmc/run.sh` proves the decoders and encoders
+as `pim6d` compiles them (about four and a half minutes at 16 cores), and `fuzz_config6`, `fuzz_pim6`,
+`fuzz_mld` and `fuzz_ipc6` are its harnesses, over the router of `test/fuzz/topology.h` with each
+address a number in the last 32 bits of an IPv6 one.
 
 Two tests put a second PIM implementation on the wire, and everything else here has pimd on both
 ends -- where a field pimd encodes wrongly it also decodes wrongly and the run stays green.
@@ -763,7 +780,7 @@ to audit or security-review C code here, instead of improvising a checklist.
 Apply its checklist to your own diff as well, unasked and whatever the task was called, whenever you
 write or edit:
 
-- `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
+- `src/mld.c`, `src/pim6.c`, `src/kern6.c`, `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
   `src/pim_bsr.c`, `src/igmp_proto.c`, `src/trace.c`, `src/pim.c`, `src/igmp.c`, `src/autorp.c`,
   `src/bfd.c`, and the decoders `src/pim_parse.c`, `src/igmp_parse.c`, `src/autorp_parse.c`, `src/bfd_parse.c` — the files that
   walk attacker-supplied network buffers, and every `receive_*()` in them;

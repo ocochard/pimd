@@ -1,0 +1,140 @@
+.\"                                      Hey, EMACS: -*- nroff -*-
+.Dd Dec 26, 2026
+.Dt PIM6D 8 SMM
+.Os
+.Sh NAME
+.Nm pim6d
+.Nd PIM-SM/SSM multicast routing daemon for IPv6
+.Sh SYNOPSIS
+.Nm pim6d
+.Op Fl hnrsv
+.Op Fl f Ar FILE
+.Op Fl d Ar SYS[,SYS,...]
+.Op Fl i Ar NAME
+.Op Fl p Ar FILE
+.Op Fl -disable-vifs
+.Op Fl l Ar LEVEL
+.Op Fl t Ar ID
+.Op Fl u Ar FILE
+.Op Fl U Ar USER Ns Op : Ns Ar GROUP
+.Op Fl -no-privsep
+.Op Fl w Ar SEC
+.Sh DESCRIPTION
+.Nm
+routes IPv6 multicast with PIM-SM and PIM-SSM, RFC 7761, and learns who
+listens on its links with MLDv1, RFC 2710, and MLDv2, RFC 3810.
+It is
+.Xr pimd 8
+built from the same source for the other address family: the options, the
+configuration file and the signals are the ones of
+.Xr pimd 8
+and
+.Xr pimd.conf 5 ,
+and this page has only what differs.
+The two daemons run side by side, each with files of its own, and neither
+knows of the other.
+.Sh DIFFERENCES
+.Bl -tag -width Ds
+.It Addresses
+Every address, group and prefix of the configuration file is an IPv6 one,
+and a length goes up to 128.
+.Bd -literal -offset indent
+bsr-candidate 2001:db8::1 priority 5
+rp-candidate  2001:db8::1 priority 20
+group-prefix  ff00::/8
+rp-address    2001:db8::1 ff0e::/16
+.Ed
+.It Neighbors
+Routers know each other by the link-local address of the interface, which
+is the one
+.Ic pimctl show neighbor
+and
+.Ic pimctl show interface
+list, and an interface without one is not used.
+The other addresses of an interface are in the Address List of its Hello and in
+.Ic pimctl show neighbor detail .
+An RP or a BSR needs an address the whole domain can reach, never a
+link-local one.
+.It MLD for IGMP
+.Cm mld-query-interval ,
+.Cm mld-querier-timeout
+and, on a
+.Cm phyint
+line,
+.Cm mldv1 , mldv2
+and
+.Cm mld-accept-groups
+stand for the settings of
+.Xr pimd.conf 5
+that have
+.Cm igmp
+in their name, MLDv1 being the counterpart of IGMPv2 and MLDv2 the one of
+IGMPv3.
+In the same way
+.Ic pimctl show mld
+stands for
+.Ic pimctl show igmp .
+.It Source specific groups
+The default
+.Cm ssm-range
+is ff3x::/32, for every scope
+.Ar x .
+.It Not there
+Auto-RP and
+.Xr mtrace 8
+are IPv4 protocols:
+.Nm
+has neither the
+.Cm autorp
+settings nor the traceroute replies.
+An RP embedded in a group address, RFC 3956, is not read from it; such a group
+needs an RP like any other.
+.El
+.Sh FILES
+.Bl -tag -width /var/run/pim6d.sock -compact
+.It Pa /etc/pim6d.conf
+Main configuration file
+.It Pa /var/run/pim6d.pid
+Pidfile, of the privileged process
+.It Pa /var/run/pim6d.sock
+.Ux Ns -domain
+socket used for communication with
+.Xr pimctl 8 ,
+which needs
+.Fl i Ar pim6d
+where
+.Xr pimd 8
+runs as well
+.El
+.Sh SEE ALSO
+.Xr pimd.conf 5 ,
+.Xr pimctl 8 ,
+.Xr pimd 8
+.Sh BUGS
+On
+.Fx
+the multicast forwarding code of the kernel,
+.Xr ip6_mroute 4 ,
+has defects that can panic the system when
+.Nm
+stops or when an interface goes away while it runs.
+Do not run it there on a kernel without the fixes.
+.Pp
+On
+.Fx
+an MLDv1 report never reaches
+.Nm :
+it is sent to the group it reports, and the kernel drops ICMPv6 messages to a
+group the router has not joined itself.
+MLDv2 listeners are not affected.
+.Pp
+A packet that no longer fits in the link once it is in a Register goes to the
+RP in fragments.
+RFC 7761 sec. 4.4.1 asks for the source to be told instead, with an ICMPv6
+Packet Too Big message, which
+.Nm
+does not send.
+.Pp
+.Cm ttl-threshold
+has no effect: the IPv6 forwarding code of the supported kernels applies no
+threshold.

@@ -7,6 +7,15 @@ issue of this repository is written out in full.
 --------------
 
 ### Changes
+- `pim6d`, the same daemon for IPv6: PIM-SM and PIM-SSM over IPv6, with
+  MLDv1 (RFC 2710) and MLDv2 (RFC 3810).  Built from the same sources with
+  an address type of its own, and installed beside `pimd`, with
+  `/etc/pim6d.conf`, a man page and a systemd unit.  Bootstrap, static and
+  Anycast RPs, BFD, privilege separation and `pimctl` (`pimctl -i pim6d`)
+  are there; Auto-RP, mtrace, embedded RP (RFC 3956) and ICMPv6 Packet Too
+  Big from a DR are not.  Tested on Linux against itself and FRR's pim6d,
+  see `test/lab6.sh`.  A FreeBSD kernel can panic when `pim6d` stops, unless
+  `ip6_mroute` has been fixed: do not run it there without
 - `multipath enable` in `pimd.conf` shares sources and RPs out over the
   equal-cost next hops of their unicast route, instead of taking the one
   next hop the kernel names.  Only next hops that are PIM neighbors take

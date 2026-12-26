@@ -1,0 +1,20 @@
+[Unit]
+Description=PIM-SM/SSM multicast routing daemon for IPv6
+Documentation=man:pim6d
+Documentation=man:pimctl
+Documentation=man:pimd.conf
+# ConditionPathExists=@SYSCONFDIR@/pim6d.conf
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-@SYSCONFDIR@/default/pim6d
+ExecStart=@SBINDIR@/pim6d -ns $PIM6D_OPTS
+# pim6d exits 1 when its unprivileged half died rather than stopped, see
+# pimd(8); the routing state was in that half, so a restart is all there is
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

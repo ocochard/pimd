@@ -28,6 +28,7 @@ depcomp
 install-sh
 missing
 pimd.service
+pim6d.service
 stamp-h1
 
 # gcov, from a --enable-coverage build: the .gcno is written beside each

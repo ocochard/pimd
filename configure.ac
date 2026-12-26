@@ -6,7 +6,7 @@ AM_SILENT_RULES([yes])
 
 AC_CONFIG_SRCDIR([src/main.c])
 AC_CONFIG_HEADERS([config.h])
-AC_CONFIG_FILES([Makefile src/Makefile test/Makefile pimd.service])
+AC_CONFIG_FILES([Makefile src/Makefile test/Makefile pimd.service pim6d.service])
 
 # Check for standard programs, headers, and functions
 AC_PROG_CC

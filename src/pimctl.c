@@ -205,6 +205,7 @@ static int ipc_connect(void)
 	char *names[] = {
 		PACKAGE_NAME,	/* this daemon */
 		"pimd",		/* PIM SM/SSM    */
+		"pim6d",	/* and over IPv6 */
 		"pimdd",	/* PIM DM        */
 		"pim6sd",	/* PIM SM (IPv6) */
 		NULL

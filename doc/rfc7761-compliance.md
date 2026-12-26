@@ -1087,6 +1087,13 @@ the RP, and no packet may reach ED2 twice (43 arrived of 15 sent at a TTL of
 on FreeBSD only: on Linux its slow stream leaves the shared tree after one
 lap.*
 
+M62, open, `pim6d` only: sec. 4.4.1 has an IPv6 DR do Path MTU Discovery to the
+RP and answer a packet that does not fit in the tunnel with an ICMPv6 Packet
+Too Big.  `send_msg()` (`src/pim6.c`) leaves it to the kernel to fragment the
+Register, whatever the size, and tells the source nothing.  The packet arrives,
+at the cost of the fragments.  *Test: `mld` step 7 in `test/lab6.sh` sends one
+of 1500 bytes and reads that it arrives; none asks for the ICMPv6 message.*
+
 M1 was the (S,G,rpt) state of sec. 4.5.3, 4.5.6 and 4.5.7, which pimd kept on
 the one (S,G) entry and its one `joined_oifs`/`pruned_oifs` pair.  A received
 Prune(S,G,rpt) went to the (S,G) machine and took a Join(S,G) another router

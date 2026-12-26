@@ -4,8 +4,9 @@ SUBDIRS       += test
 endif
 
 # Installed and shipped; the rest of doc/, rules/ and include/ only shipped
-dist_man_MANS  = man/pimd.conf.5 man/pimd.8 man/pimctl.8
-dist_doc_DATA  = README.md ChangeLog.md LICENSE doc/LICENSE.mrouted pimd.conf
+dist_man_MANS  = man/pimd.conf.5 man/pimd.8 man/pim6d.8 man/pimctl.8
+dist_doc_DATA  = README.md ChangeLog.md LICENSE doc/LICENSE.mrouted pimd.conf	\
+		 pim6d.conf
 EXTRA_DIST     = include/README include/netinet/pim.h			\
 		 include/dragonfly/netinet/ip_mroute.h			\
 		 doc/ARCHITECTURE.md doc/AUTHORS doc/CREDITS doc/FAQ.md	\
@@ -17,7 +18,7 @@ EXTRA_DIST     = include/README include/netinet/pim.h			\
 		 rules/security.cocci rules/control.c rules/run.sh
 
 if SYSTEMD
-systemd_DATA   = pimd.service
+systemd_DATA   = pimd.service pim6d.service
 endif
 
 # distcheck installs as a user, so the unit goes under its install tree

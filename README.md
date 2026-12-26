@@ -38,6 +38,12 @@ known to disagree with RFC 7761 the disagreement is written down in
 [doc/rfc7761-compliance.md][compliance], each entry naming the section it
 is measured against and the test that reproduces it, if any.
 
+`pim6d`, built from the same sources, is the same router for IPv6, with MLD
+where pimd has IGMP.  It has a configuration file of its own,
+`/etc/pim6d.conf`, and runs beside pimd; [pim6d(8)](man/pim6d.8) lists what
+differs.  Do not run it on a FreeBSD kernel without the fixes its BUGS section
+names: the kernel can panic when it stops.
+
 pimd is developed, built and tested on both FreeBSD and Linux, and CI
 covers both: the [Linux][] workflow builds with gcc and clang and runs
 the network namespace test suite, the [FreeBSD][] one builds in a VM and
