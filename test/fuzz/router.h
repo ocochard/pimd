@@ -51,9 +51,11 @@ void fuzz_router_build(void);
  * One PIM message into the daemon, with an IP header of the harness's own
  * around it and the checksum computed last -- which is what the prologue of
  * fuzz_router_build() is made of, and what fuzz_pim.c hands its input to.
- * The message is copied, so the caller's buffer may be const.
+ * The message is copied, so the caller's buffer may be const.  @src is a
+ * number of fuzz/topology.h, in host order: pim6d knows a sender by its
+ * link-local address or by the other one, whichever @dst goes with.
  */
-void fuzz_pim_feed(uint32_t src, uint32_t dst, const uint8_t *msg, size_t len);
+void fuzz_pim_feed(uint32_t src, pim_addr_t dst, const uint8_t *msg, size_t len);
 
 /*
  * One packet into a receive buffer, and the end of it made a boundary the

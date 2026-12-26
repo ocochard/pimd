@@ -12,6 +12,12 @@ header comment of its own file; this is the map.
 | `fuzz_igmp.c`      | `accept_igmp()`: IGMP, mtrace, and the kernel upcalls | `corpus/igmp/`      |
 | `fuzz_ipc.c`       | `ipc_handle()`: the pimctl command parser and `show_*()` | `corpus/ipc/`     |
 | `fuzz_autorp.c`    | `accept_autorp()`: the Auto-RP datagram parser        | `corpus/autorp/`    |
+| `fuzz_mld.c`       | `accept_mld()`: MLD and the IPv6 kernel upcalls       | `corpus/mld/`       |
+
+`fuzz_config6`, `fuzz_pim6` and `fuzz_ipc6` are the same files compiled for
+`pim6d`, over `src/libpim6d.a`, with `corpus/config6/`, `corpus/pim6/` and, a
+`pimctl` command having no address family, `corpus/ipc/`.  See "The IPv6
+harnesses" below.
 
 `stubs.c` supplies what `main.c` would have defined, since a harness brings
 its own `main()`, and `replay.c` is a `main()` of its own for builds without
@@ -49,7 +55,11 @@ test/fuzz_pim -max_len=512 work test/fuzz/corpus/pim		# hunt
 test/fuzz_igmp -max_len=512 work test/fuzz/corpus/igmp		# hunt
 test/fuzz_ipc -max_len=1024 work test/fuzz/corpus/ipc		# hunt
 test/fuzz_autorp -max_len=512 work test/fuzz/corpus/autorp	# hunt
-make check							# replay all five
+test/fuzz_config6 -max_len=4096 work test/fuzz/corpus/config6	# hunt
+test/fuzz_pim6 -max_len=512 work test/fuzz/corpus/pim6		# hunt
+test/fuzz_mld -max_len=512 work test/fuzz/corpus/mld		# hunt
+test/fuzz_ipc6 -max_len=1024 work test/fuzz/corpus/ipc		# hunt
+make check							# replay them all
 ```
 
 The scratch directory comes first on purpose: libFuzzer writes every new unit
@@ -267,6 +277,33 @@ nc -U /var/run/pimd.sock < crash-<sha1>
 
 `pimctl` itself is no use for that: it translates what the user types into
 the exact command the daemon matches, which is the half a crasher is not.
+
+The IPv6 harnesses
+------------------
+
+The router of `topology.h` is the same one for `pim6d`: an address there is a
+number, and the number is the last 32 bits of the IPv6 address, behind
+2001:db8::/96 for a host, ff0e::/96 for a group and fe80::/96 for what a
+router is known by on its link.  So 10.0.1.1 is 2001:db8::a00:101 and
+fe80::a00:101, 239.1.1.1 is ff0e::ef01:101, and a /24 is a /120.
+
+A `corpus/pim6/` input is one PIM message, as in `corpus/pim/`, and the seeds
+are the same shapes with addresses of the other family.  The harness sends
+from the link-local address of the sender what goes to ALL-PIM-ROUTERS, and
+from the global one the rest, since the first is refused from anything else.
+
+A `corpus/mld/` input is one ICMPv6 message, which is all the kernel hands
+over.  Its Code byte, which MLD does not use, says what the kernel would say
+beside it: bit 0 the interface, bit 1 a global source address, bit 2 a hop
+limit of 2.  A type of 0 is a kernel upcall, a `struct mrt6msg` of 40 bytes: a
+zero, the message type at offset 1 (1 no cache entry, 2 wrong interface, 3 a
+whole packet, which follows), the interface index at 2 in host order, the
+source at 8 and the group at 24.
+
+No tool of this tree writes either, so the seeds are committed as bytes.
+Under clang 21 (2026-12-26) they reach 595, 3017, 2867 and 734 edges in
+`fuzz_config6`, `fuzz_pim6`, `fuzz_mld` and `fuzz_ipc6`, and five minutes on
+three workers each took that to 899, 4307, 3711 and 827 and found nothing.
 
 Did it reach a parser?
 ----------------------

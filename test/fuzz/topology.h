@@ -33,6 +33,10 @@
  * RP-less group of M48 and M49 in doc/rfc7761-compliance.md: source trees
  * kept on grp_norp_list and no shared tree, and every reader of a group's RP
  * asked what it does when there is none.
+ *
+ * pim6d's router is the same one: the number of an address here is the last
+ * 32 bits of an IPv6 one, behind the prefix fuzz_addr() and fuzz_link() give
+ * it, so that a /24 is a /120.
  */
 
 #ifndef PIMD_FUZZ_TOPOLOGY_H_
@@ -49,7 +53,7 @@
 #define FUZZ_NUMVIFS		3
 
 #define FUZZ_MASK24		0xffffff00
-#define FUZZ_MASK24_LEN		24
+#define FUZZ_MASK24_LEN		(PIM_ADDR_BITS - 8)
 
 #define FUZZ_IF0_NAME		"fz0"
 #define FUZZ_IF0_NET		0x0a000100	/* 10.0.1.0/24 */
@@ -71,5 +75,71 @@
 /* What fuzz/mrib.c answers with, the two numbers an assert compares */
 #define FUZZ_METRIC_CONNECTED	1
 #define FUZZ_METRIC_REMOTE	1024
+
+#if PIM_IPV == 4
+#define FUZZ_IF0_TEXT		"10.0.1.1"
+#define FUZZ_NBR0_TEXT		"10.0.1.2"
+
+static inline pim_addr_t fuzz_addr(uint32_t num)
+{
+	return htonl(num);
+}
+
+/* The address a router is known by on its link */
+static inline pim_addr_t fuzz_link(uint32_t num)
+{
+	return fuzz_addr(num);
+}
+#else
+#define FUZZ_IF0_TEXT		"2001:db8::10.0.1.1"
+#define FUZZ_NBR0_TEXT		"2001:db8::10.0.1.2"
+
+static inline pim_addr_t fuzz_prefix(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint32_t num)
+{
+	pim_addr_t addr = { .s6_addr = { b0, b1, b2, b3 } };
+
+	num = htonl(num);
+	memcpy(&addr.s6_addr[12], &num, sizeof(num));
+
+	return addr;
+}
+
+/* 2001:db8::/96 for a host, ff0e::/96 for a group */
+static inline pim_addr_t fuzz_addr(uint32_t num)
+{
+	if (IN_MULTICAST(num))
+		return fuzz_prefix(0xff, 0x0e, 0, 0, num);
+
+	return fuzz_prefix(0x20, 0x01, 0x0d, 0xb8, num);
+}
+
+static inline pim_addr_t fuzz_link(uint32_t num)
+{
+	return fuzz_prefix(0xfe, 0x80, 0, 0, num);
+}
+#endif
+
+/* The interface that number is on, by its index: 10.0.1.0/24 or 10.0.2.0/24 */
+static inline int fuzz_ifindex(uint32_t num)
+{
+	return (num & FUZZ_MASK24) == FUZZ_IF1_NET ? FUZZ_VIF1 : FUZZ_VIF0;
+}
+
+/* @v as config_vifs_from_kernel() leaves it for an interface of one address,
+ * and over IPv6 a link-local one beside it, which is the VIF's */
+static inline void fuzz_vif_set(struct uvif *v, const char *name, uint32_t num)
+{
+	strlcpy(v->uv_name, name, sizeof(v->uv_name));
+	v->uv_lcl_addr   = fuzz_link(num);
+	v->uv_subnetmask = addr_mask(PIM_IPV == 4 ? FUZZ_MASK24_LEN : 64);
+	v->uv_subnet     = addr_and(v->uv_lcl_addr, v->uv_subnetmask);
+	v->uv_ifindex    = fuzz_ifindex(num);
+#if PIM_IPV == 6
+	v->uv_subnetbcast = ADDR_NONE;
+	v->uv_secaddrs[0] = fuzz_addr(num);
+	v->uv_secplens[0] = FUZZ_MASK24_LEN;
+	v->uv_nsecaddrs   = 1;
+#endif
+}
 
 #endif /* PIMD_FUZZ_TOPOLOGY_H_ */

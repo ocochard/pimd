@@ -159,17 +159,25 @@ const uint32_t fuzz_senders[4] = {
  * reader of active_rp_grp -- met no generated message outside the SSM range.
  */
 static const char fuzz_conf[] =
-	"bsr-candidate 10.0.1.1 priority 5 interval 30\n"
-	"rp-candidate 10.0.1.1 priority 20 interval 30\n"
-	"rp-address 10.0.1.1 239.0.0.0/8\n"
-	"rp-address 10.0.1.2 239.2.0.0/16\n"
+	"bsr-candidate " FUZZ_IF0_TEXT " priority 5 interval 30\n"
+	"rp-candidate " FUZZ_IF0_TEXT " priority 20 interval 30\n"
+#if PIM_IPV == 4
+	"rp-address " FUZZ_IF0_TEXT " 239.0.0.0/8\n"
+	"rp-address " FUZZ_NBR0_TEXT " 239.2.0.0/16\n"
+#else
+	"rp-address " FUZZ_IF0_TEXT " ff0e::239.0.0.0/104\n"
+	"rp-address " FUZZ_NBR0_TEXT " ff0e::239.2.0.0/112\n"
+#endif
 	"spt-threshold packets 0 interval 100\n"
+#if PIM_IPV == 4
 	/* A mapping agent, so that an Auto-RP announcement reaches the half
 	 * of src/autorp.c that caches and resolves one: a router that is not
 	 * an agent refuses type 1 at the first test, and fuzz_autorp would
 	 * be walking one branch of two.  Nothing is ever sent -- the sockets
 	 * of a harness are -1 -- so this costs the parser nothing. */
-	"autorp mapping-agent 10.0.1.1 interval 60 holdtime 180\n";
+	"autorp mapping-agent 10.0.1.1 interval 60 holdtime 180\n"
+#endif
+	;
 
 static char fuzz_conf_path[PATH_MAX];
 static int  fuzz_conf_fd = -1;
@@ -184,8 +192,8 @@ static void fuzz_unlink(void)
 
 /*
  * Small builders, for the prologue only: what an input carries is never
- * built here.  Encoded addresses are RFC 7761 sec. 4.9.1, IPv4 and native
- * encoding.
+ * built here.  Encoded addresses are RFC 7761 sec. 4.9.1, of the family of
+ * this build and native encoding.
  */
 static uint8_t *put_byte(uint8_t *p, unsigned val)
 {
@@ -210,14 +218,14 @@ static uint8_t *put_long(uint8_t *p, uint32_t val)
 }
 
 /* Network order already, unlike everything above */
-static uint8_t *put_addr(uint8_t *p, uint32_t addr)
+static uint8_t *put_addr(uint8_t *p, pim_addr_t addr)
 {
 	memcpy(p, &addr, sizeof(addr));
 
 	return p + sizeof(addr);
 }
 
-static uint8_t *put_euaddr(uint8_t *p, uint32_t addr)
+static uint8_t *put_euaddr(uint8_t *p, pim_addr_t addr)
 {
 	p = put_byte(p, PIM_ADDRF);
 	p = put_byte(p, ADDRT_NATIVE);
@@ -225,7 +233,7 @@ static uint8_t *put_euaddr(uint8_t *p, uint32_t addr)
 	return put_addr(p, addr);
 }
 
-static uint8_t *put_egaddr(uint8_t *p, uint32_t group)
+static uint8_t *put_egaddr(uint8_t *p, pim_addr_t group)
 {
 	p = put_byte(p, PIM_ADDRF);
 	p = put_byte(p, ADDRT_NATIVE);
@@ -235,7 +243,7 @@ static uint8_t *put_egaddr(uint8_t *p, uint32_t group)
 	return put_addr(p, group);
 }
 
-static uint8_t *put_esaddr(uint8_t *p, uint32_t source, unsigned flags)
+static uint8_t *put_esaddr(uint8_t *p, pim_addr_t source, unsigned flags)
 {
 	p = put_byte(p, PIM_ADDRF);
 	p = put_byte(p, ADDRT_NATIVE);
@@ -249,9 +257,10 @@ static uint8_t *put_esaddr(uint8_t *p, uint32_t source, unsigned flags)
  * The checksum, in place and last, the way every sender computes it and the
  * way `pimsend -x` recomputes it after a mutation.  A Register is
  * checksummed over its header alone (RFC 7761 sec. 4.9.3), and pimd accepts
- * either for one, so this is what a conformant DR would send.
+ * either for one, so this is what a conformant DR would send.  IPv6 adds a
+ * pseudo header.
  */
-static void fuzz_pim_cksum(uint8_t *msg, size_t len)
+static void fuzz_pim_cksum(pim_addr_t src, pim_addr_t dst, uint8_t *msg, size_t len)
 {
 	size_t sumlen = len;
 	uint16_t sum;
@@ -266,7 +275,13 @@ static void fuzz_pim_cksum(uint8_t *msg, size_t len)
 	    len >= sizeof(pim_header_t) + sizeof(pim_register_t))
 		sumlen = sizeof(pim_header_t) + sizeof(pim_register_t);
 
+#if PIM_IPV == 4
+	(void)src;
+	(void)dst;
 	sum = inet_cksum((uint16_t *)msg, sumlen);
+#else
+	sum = pim_cksum(src, dst, msg, sumlen);
+#endif
 	memcpy(msg + 2, &sum, sizeof(sum));
 }
 
@@ -281,7 +296,28 @@ void fuzz_buf_load(char *buf, const void *pkt, size_t len)
 		fuzz_poison(buf + len, RECV_BUF_SIZE - len);
 }
 
-void fuzz_pim_feed(uint32_t src, uint32_t dst, const uint8_t *msg, size_t len)
+#if PIM_IPV == 6
+/* What pim_read() of src/pim6.c does with a message: there is no IP header in
+ * the buffer, the kernel says the addresses and the interface beside it */
+void fuzz_pim_feed(uint32_t src, pim_addr_t dst, const uint8_t *msg, size_t len)
+{
+	pim_addr_t from;
+
+	if (len > RECV_BUF_SIZE)
+		return;
+
+	from = addr_eq(dst, allpimrouters_group) || addr_is_linklocal(dst) ? fuzz_link(src)
+									    : fuzz_addr(src);
+
+	fuzz_buf_load(pim_recv_buf, msg, len);
+	fuzz_pim_cksum(from, dst, (uint8_t *)pim_recv_buf, len);
+
+	rx_ifindex = fuzz_ifindex(src);
+	pim_dispatch(from, dst, FUZZ_TTL, pim_recv_buf, len);
+	rx_ifindex = 0;
+}
+#else
+void fuzz_pim_feed(uint32_t src, pim_addr_t dst, const uint8_t *msg, size_t len)
 {
 	struct ip *ip;
 	uint8_t *body;
@@ -298,12 +334,12 @@ void fuzz_pim_feed(uint32_t src, uint32_t dst, const uint8_t *msg, size_t len)
 	ip->ip_ttl = FUZZ_TTL;
 	ip->ip_p   = IPPROTO_PIM;
 	ip->ip_len = htons(MIN_IP_HEADER_LEN + len);
-	ip->ip_src.s_addr = src;
+	ip->ip_src.s_addr = fuzz_addr(src);
 	ip->ip_dst.s_addr = dst;
 
 	body = (uint8_t *)pim_recv_buf + MIN_IP_HEADER_LEN;
 	memcpy(body, msg, len);
-	fuzz_pim_cksum(body, len);
+	fuzz_pim_cksum(fuzz_addr(src), dst, body, len);
 
 	/* And the packet ends here, whatever a parser makes of a length
 	 * field inside it */
@@ -313,6 +349,7 @@ void fuzz_pim_feed(uint32_t src, uint32_t dst, const uint8_t *msg, size_t len)
 
 	accept_pim((ssize_t)(MIN_IP_HEADER_LEN + len));
 }
+#endif
 
 /*
  * A Hello with the three options every pimd sends: Holdtime, DR Priority
@@ -345,6 +382,14 @@ static void fuzz_send_hello(uint32_t src, unsigned genid, unsigned dr_prio)
 	p = put_short(p, PIM_HELLO_GENID_LEN);
 	p = put_long(p, genid);
 
+#if PIM_IPV == 6
+	/* The address a route or an RP names the router by is not the one it
+	 * says Hello from */
+	p = put_short(p, PIM_HELLO_ADDR_LIST);
+	p = put_short(p, PIM_ENCODE_UNI_ADDR_LEN);
+	p = put_euaddr(p, fuzz_addr(src));
+#endif
+
 	fuzz_pim_feed(src, allpimrouters_group, msg, (size_t)(p - msg));
 }
 
@@ -352,27 +397,28 @@ static void fuzz_send_hello(uint32_t src, unsigned genid, unsigned dr_prio)
  * A Join with one group set and one joined source, which is a Join(*,G)
  * when the source is the RP carrying the WC and RPT bits and a Join(S,G)
  * otherwise (sec. 4.9.5.1).  Sent to the group, upstream neighbor this
- * router, so the receiver acts on it.
+ * router, so the receiver acts on it.  Every address is a number of
+ * fuzz/topology.h.
  */
 static void fuzz_send_join(uint32_t src, uint32_t upstream, uint32_t group, uint32_t source,
 			   unsigned flags)
 {
-	uint8_t msg[64];
+	uint8_t msg[128];
 	uint8_t *p = msg;
 
 	p = put_byte(p, (PIM_VERSION << 4) | PIM_JOIN_PRUNE);
 	p = put_byte(p, 0);
 	p = put_short(p, 0);
 
-	p = put_euaddr(p, upstream);
+	p = put_euaddr(p, fuzz_link(upstream));
 	p = put_byte(p, 0);			/* Reserved */
 	p = put_byte(p, 1);			/* One group set */
 	p = put_short(p, (unsigned)PIM_JOIN_PRUNE_HOLDTIME);
 
-	p = put_egaddr(p, group);
+	p = put_egaddr(p, fuzz_addr(group));
 	p = put_short(p, 1);			/* One joined source */
 	p = put_short(p, 0);			/* No pruned sources */
-	p = put_esaddr(p, source, flags);
+	p = put_esaddr(p, fuzz_addr(source), flags);
 
 	fuzz_pim_feed(src, allpimrouters_group, msg, (size_t)(p - msg));
 }
@@ -438,19 +484,8 @@ static void fuzz_vifs_reset(void)
 		zero_vif(v, vifi == PIMREG_VIF);
 	}
 
-	v = &uvifs[FUZZ_VIF0];
-	strlcpy(v->uv_name, FUZZ_IF0_NAME, sizeof(v->uv_name));
-	v->uv_lcl_addr   = htonl(FUZZ_IF0_ADDR);
-	v->uv_subnetmask = htonl(FUZZ_MASK24);
-	v->uv_subnet     = v->uv_lcl_addr & v->uv_subnetmask;
-	v->uv_ifindex    = FUZZ_VIF0;
-
-	v = &uvifs[FUZZ_VIF1];
-	strlcpy(v->uv_name, FUZZ_IF1_NAME, sizeof(v->uv_name));
-	v->uv_lcl_addr   = htonl(FUZZ_IF1_ADDR);
-	v->uv_subnetmask = htonl(FUZZ_MASK24);
-	v->uv_subnet     = v->uv_lcl_addr & v->uv_subnetmask;
-	v->uv_ifindex    = FUZZ_VIF1;
+	fuzz_vif_set(&uvifs[FUZZ_VIF0], FUZZ_IF0_NAME, FUZZ_IF0_ADDR);
+	fuzz_vif_set(&uvifs[FUZZ_VIF1], FUZZ_IF1_NAME, FUZZ_IF1_ADDR);
 
 	v = &uvifs[PIMREG_VIF];
 	strlcpy(v->uv_name, "pimreg", sizeof(v->uv_name));
@@ -531,18 +566,18 @@ void fuzz_router_build(void)
 	 * neighbors on the first give up the election on priority, and the
 	 * one on the second wins it on its address.
 	 */
-	fuzz_send_hello(htonl(FUZZ_NBR0_ADDR), 0x1000, 0);
-	fuzz_send_hello(htonl(FUZZ_NBR1_ADDR), 0x2000, 0);
-	fuzz_send_hello(htonl(FUZZ_NBR2_ADDR), 0x3000, PIM_HELLO_DR_PRIO_DEFAULT);
+	fuzz_send_hello(FUZZ_NBR0_ADDR, 0x1000, 0);
+	fuzz_send_hello(FUZZ_NBR1_ADDR, 0x2000, 0);
+	fuzz_send_hello(FUZZ_NBR2_ADDR, 0x3000, PIM_HELLO_DR_PRIO_DEFAULT);
 
-	fuzz_send_join(htonl(FUZZ_NBR2_ADDR), htonl(FUZZ_IF1_ADDR), htonl(FUZZ_GROUP),
-		       htonl(FUZZ_IF0_ADDR), USADDR_S_BIT | USADDR_WC_BIT | USADDR_RP_BIT);
-	fuzz_send_join(htonl(FUZZ_NBR2_ADDR), htonl(FUZZ_IF1_ADDR), htonl(FUZZ_GROUP),
-		       htonl(FUZZ_SOURCE), USADDR_S_BIT);
+	fuzz_send_join(FUZZ_NBR2_ADDR, FUZZ_IF1_ADDR, FUZZ_GROUP,
+		       FUZZ_IF0_ADDR, USADDR_S_BIT | USADDR_WC_BIT | USADDR_RP_BIT);
+	fuzz_send_join(FUZZ_NBR2_ADDR, FUZZ_IF1_ADDR, FUZZ_GROUP,
+		       FUZZ_SOURCE, USADDR_S_BIT);
 	/* And a source tree for the group no RP covers, the state an RP-less
 	 * group lives on */
-	fuzz_send_join(htonl(FUZZ_NBR2_ADDR), htonl(FUZZ_IF1_ADDR), htonl(FUZZ_GROUP_NORP),
-		       htonl(FUZZ_SOURCE), USADDR_S_BIT);
+	fuzz_send_join(FUZZ_NBR2_ADDR, FUZZ_IF1_ADDR, FUZZ_GROUP_NORP,
+		       FUZZ_SOURCE, USADDR_S_BIT);
 }
 
 void fuzz_router_init(char *name)
@@ -586,10 +621,17 @@ void fuzz_router_init(char *name)
 		exit(1);
 	}
 
+#if PIM_IPV == 4
 	allpimrouters_group = htonl(INADDR_ALL_PIM_ROUTERS);
 	allhosts_group	    = htonl(INADDR_ALLHOSTS_GROUP);
 	allrouters_group    = htonl(INADDR_ALLRTRS_GROUP);
 	allreports_group    = htonl(INADDR_ALLRPTS_GROUP);
+#else
+	allpimrouters_group = fuzz_prefix(0xff, 0x02, 0, 0, 0x0d);
+	allhosts_group	    = fuzz_prefix(0xff, 0x02, 0, 0, 0x01);
+	allrouters_group    = fuzz_prefix(0xff, 0x02, 0, 0, 0x02);
+	allreports_group    = fuzz_prefix(0xff, 0x02, 0, 0, 0x16);
+#endif
 
 	tmp = getenv("TMPDIR");
 	if (!tmp || !*tmp)

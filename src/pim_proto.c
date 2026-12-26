@@ -743,7 +743,7 @@ static int parse_pim_hello(char *msg, size_t len, pim_addr_t src, pim_hello_opts
 
     IF_DEBUG(DEBUG_PIM_HELLO) {
 	if (opts->addr_list_refused == PIM_HELLO_ADDRS_LEN)
-	    logit(LOG_INFO, 0, "PIM HELLO Address List from %s: length %u is not a list of IPv4 addresses",
+	    logit(LOG_INFO, 0, "PIM HELLO Address List from %s: length %u is not a list of addresses",
 		  INET_FMT(src), opts->bad_len);
 	else if (opts->addr_list_refused == PIM_HELLO_ADDRS_FAMILY)
 	    logit(LOG_INFO, 0, "PIM HELLO Address List from %s: address family %u type %u is not IPv4",

@@ -1,6 +1,6 @@
 #!/bin/bash -eu
 #
-# Build the five fuzz harnesses of test/fuzz/ the way OSS-Fuzz wants them
+# Build the fuzz harnesses of test/fuzz/ the way OSS-Fuzz wants them
 #
 # This is the canonical copy: the build.sh of the projects/pimd/ directory in
 # google/oss-fuzz is two lines that exec this one, so that a harness added
@@ -17,7 +17,7 @@
 # objects in src/libpimd.a, is built by make with $CFLAGS in force.
 #
 # The source lists below are test/Makefile.am's, and have to stay that way:
-# fuzz_config is the harness and the stubs, the other four add the router the
+# fuzz_config is the harness and the stubs, the others add the router the
 # packets arrive at.  A file added to FUZZ_ROUTER there is added here too.
 
 cd "$(dirname "$0")/../../.."
@@ -45,18 +45,28 @@ fuzz_cppflags="-I$PWD/src -I$PWD/include -I$PWD"
 # routesock.c out of the link: mrib.c defines every symbol either of them
 # exports to anything but main.c, so the archive members are never pulled in
 # and an RPF lookup answers the same on every machine.  See its header.
-for harness in config pim igmp ipc autorp; do
+for harness in config pim igmp ipc autorp config6 pim6 mld ipc6; do
+	source=${harness%6}
+	corpus=$harness
+	family=
+	lib=src/libpimd.a
 	case $harness in
+	*6|mld)	family=-DPIM_IPV=6 lib=src/libpim6d.a ;;
+	esac
+	case $harness in
+	ipc6)	corpus=ipc ;;
+	esac
+	case $source in
 	config)	sources="test/fuzz/fuzz_config.c test/fuzz/stubs.c" ;;
-	*)	sources="test/fuzz/fuzz_$harness.c test/fuzz/router.c test/fuzz/mrib.c test/fuzz/stubs.c" ;;
+	*)	sources="test/fuzz/fuzz_$source.c test/fuzz/router.c test/fuzz/mrib.c test/fuzz/stubs.c" ;;
 	esac
 
 	# shellcheck disable=SC2086  # $CFLAGS and $sources are lists
-	$CC $CFLAGS $fuzz_cppflags $sources src/libpimd.a $LIB_FUZZING_ENGINE \
+	$CC $CFLAGS $fuzz_cppflags $family $sources $lib $LIB_FUZZING_ENGINE \
 	    -o "$OUT/fuzz_$harness"
 
 	# The seeds of test/fuzz/corpus/, one readable file per shape of input,
 	# are what a hunt starts from here as well; the fleet keeps its own
 	# corpus on top of them.
-	(cd "test/fuzz/corpus/$harness" && zip -q -r "$OUT/fuzz_${harness}_seed_corpus.zip" .)
+	(cd "test/fuzz/corpus/$corpus" && zip -q -r "$OUT/fuzz_${harness}_seed_corpus.zip" .)
 done

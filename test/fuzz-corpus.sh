@@ -23,9 +23,11 @@ set -u
 rc=0
 found=0
 
-for h in config pim igmp ipc autorp; do
+for h in config pim igmp ipc autorp config6 pim6 mld ipc6; do
 	bin="./fuzz_${h}_replay"
 	dir="$srcdir/fuzz/corpus/$h"
+	# A pimctl command has no address family
+	[ "$h" = ipc6 ] && dir="$srcdir/fuzz/corpus/ipc"
 
 	[ -x "$bin" ] || continue
 

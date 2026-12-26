@@ -89,6 +89,8 @@
 #include "defs.h"
 #include "queue.h"
 
+#include "topology.h"
+
 #include <fcntl.h>
 #include <limits.h>
 #include <unistd.h>
@@ -102,13 +104,6 @@
  * and libFuzzer spends its time in memcpy() rather than in config.c.
  */
 #define FUZZ_MAX_SIZE	(64 * 1024)
-
-/* The two phyints, chosen to look like the smallest machine that can route */
-#define FUZZ_IF0_NAME	"fz0"
-#define FUZZ_IF0_ADDR	0x0a000101	/* 10.0.1.1/24 */
-#define FUZZ_IF1_NAME	"fz1"
-#define FUZZ_IF1_ADDR	0x0a000201	/* 10.0.2.1/24 */
-#define FUZZ_MASK24	0xffffff00
 
 static char fuzz_path[PATH_MAX];
 static int  fuzz_fd = -1;
@@ -149,21 +144,10 @@ static void fuzz_vifs_reset(void)
 		zero_vif(v, FALSE);
 	}
 
-	v = &uvifs[1];
-	strlcpy(v->uv_name, FUZZ_IF0_NAME, sizeof(v->uv_name));
-	v->uv_lcl_addr   = htonl(FUZZ_IF0_ADDR);
-	v->uv_subnetmask = htonl(FUZZ_MASK24);
-	v->uv_subnet     = v->uv_lcl_addr & v->uv_subnetmask;
-	v->uv_ifindex    = 1;
+	fuzz_vif_set(&uvifs[FUZZ_VIF0], FUZZ_IF0_NAME, FUZZ_IF0_ADDR);
+	fuzz_vif_set(&uvifs[FUZZ_VIF1], FUZZ_IF1_NAME, FUZZ_IF1_ADDR);
 
-	v = &uvifs[2];
-	strlcpy(v->uv_name, FUZZ_IF1_NAME, sizeof(v->uv_name));
-	v->uv_lcl_addr   = htonl(FUZZ_IF1_ADDR);
-	v->uv_subnetmask = htonl(FUZZ_MASK24);
-	v->uv_subnet     = v->uv_lcl_addr & v->uv_subnetmask;
-	v->uv_ifindex    = 2;
-
-	numvifs = 3;
+	numvifs = FUZZ_NUMVIFS;
 }
 
 /*

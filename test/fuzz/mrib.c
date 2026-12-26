@@ -79,7 +79,7 @@ int kern_routesock(int ifevent)
 }
 
 /* Every route of the table below has one next hop */
-int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+int k_req_nexthops(pim_addr_t source, struct rpf_nexthop *nh, int max)
 {
 	(void)source;
 	(void)nh;
@@ -90,7 +90,7 @@ int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
 
 int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 {
-	uint32_t addr = ntohl(source);
+	uint32_t addr;
 
 	rpf->source = source;
 	rpf->iif = NO_VIF;
@@ -104,6 +104,12 @@ int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 	 */
 	if (addr_is_linklocal(source))
 		return FALSE;
+
+	/* The number of fuzz/topology.h, 0 for an address that has none */
+	memcpy(&addr, (const uint8_t *)&source + sizeof(source) - sizeof(addr), sizeof(addr));
+	addr = ntohl(addr);
+	if (!addr_eq(source, fuzz_addr(addr)))
+		addr = 0;
 
 	if ((addr & FUZZ_MASK24) == FUZZ_IF0_NET) {
 		rpf->iif = FUZZ_VIF0;
@@ -123,7 +129,7 @@ int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 	 * of the neighbors the harness installs there.
 	 */
 	rpf->iif = FUZZ_VIF0;
-	rpf->rpfneighbor = htonl(FUZZ_NBR0_ADDR);
+	rpf->rpfneighbor = fuzz_link(FUZZ_NBR0_ADDR);
 	rpf->metric = FUZZ_METRIC_REMOTE;
 
 	return TRUE;

@@ -152,7 +152,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	uint8_t msg[FUZZ_MAX_SIZE];
 	unsigned sender, type;
-	uint32_t dst;
+	pim_addr_t dst;
 
 	if (size > sizeof(msg))
 		return 0;
@@ -180,19 +180,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		case PIM_BOOTSTRAP:
 			/* Both destinations are legal for this one, RFC 5059
 			 * sec. 3.5.2 being why */
-			dst = (size > 1 && (msg[1] & 0x04)) ? htonl(FUZZ_IF0_ADDR)
+			dst = (size > 1 && (msg[1] & 0x04)) ? fuzz_link(FUZZ_IF0_ADDR)
 							    : allpimrouters_group;
 			break;
 
 		default:
-			dst = htonl(FUZZ_IF0_ADDR);
+			dst = fuzz_addr(FUZZ_IF0_ADDR);
 			break;
 	}
 
 	fuzz_router_reset();
 	fuzz_router_build();
 
-	fuzz_pim_feed(htonl(fuzz_senders[sender]), dst, msg, size);
+	fuzz_pim_feed(fuzz_senders[sender], dst, msg, size);
 
 	/* Not only for tidiness: what the message allocated has to go before
 	 * the next input, or a leak reads as unbounded growth

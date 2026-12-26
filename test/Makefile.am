@@ -52,6 +52,10 @@ dist-hook:
 #                off the wire with no neighbour relationship behind them
 #   fuzz_ipc     the pimctl socket: ipc.c's command parser and the show_*()
 #                it dispatches to
+#   fuzz_mld     the MLD socket of pim6d, kernel upcalls included
+#
+# fuzz_config6, fuzz_pim6 and fuzz_ipc6 are the harnesses of the same name
+# compiled for IPv6, over src/libpim6d.a.
 #
 # All but fuzz_config run inside the router of fuzz/router.c.  fuzz/mrib.c
 # defines k_req_incoming(), so neither netlink.c nor routesock.c is pulled
@@ -89,8 +93,25 @@ fuzz_igmp_replay_LDADD     = $(FUZZ_LDADD)
 fuzz_autorp_replay_LDADD   = $(FUZZ_LDADD)
 fuzz_ipc_replay_LDADD      = $(FUZZ_LDADD)
 
+FUZZ6_LDADD        = $(top_builddir)/src/libpim6d.a
+FUZZ6_CPPFLAGS     = $(AM_CPPFLAGS) -DPIM_IPV=6
+noinst_PROGRAMS   += fuzz_config6_replay fuzz_pim6_replay fuzz_mld_replay	\
+		     fuzz_ipc6_replay
+fuzz_config6_replay_SOURCES  = $(fuzz_config_replay_SOURCES)
+fuzz_pim6_replay_SOURCES     = $(fuzz_pim_replay_SOURCES)
+fuzz_mld_replay_SOURCES      = fuzz/fuzz_mld.c    $(FUZZ_ROUTER) fuzz/replay.c
+fuzz_ipc6_replay_SOURCES     = $(fuzz_ipc_replay_SOURCES)
+fuzz_config6_replay_CPPFLAGS = $(FUZZ6_CPPFLAGS)
+fuzz_pim6_replay_CPPFLAGS    = $(FUZZ6_CPPFLAGS)
+fuzz_mld_replay_CPPFLAGS     = $(FUZZ6_CPPFLAGS)
+fuzz_ipc6_replay_CPPFLAGS    = $(FUZZ6_CPPFLAGS)
+fuzz_config6_replay_LDADD    = $(FUZZ6_LDADD)
+fuzz_pim6_replay_LDADD       = $(FUZZ6_LDADD)
+fuzz_mld_replay_LDADD        = $(FUZZ6_LDADD)
+fuzz_ipc6_replay_LDADD       = $(FUZZ6_LDADD)
+
 if HAVE_LIBFUZZER
-# Per program, so that only these five link libFuzzer's main()
+# Per program, so that only these link libFuzzer's main()
 LIBFUZZER_CC       = $(AM_CFLAGS) -fsanitize=fuzzer
 LIBFUZZER_LD       = $(AM_LDFLAGS) -fsanitize=fuzzer
 
@@ -115,5 +136,27 @@ fuzz_pim_LDADD      = $(FUZZ_LDADD)
 fuzz_igmp_LDADD     = $(FUZZ_LDADD)
 fuzz_autorp_LDADD   = $(FUZZ_LDADD)
 fuzz_ipc_LDADD      = $(FUZZ_LDADD)
+
+noinst_PROGRAMS   += fuzz_config6 fuzz_pim6 fuzz_mld fuzz_ipc6
+fuzz_config6_SOURCES = $(fuzz_config_SOURCES)
+fuzz_pim6_SOURCES    = $(fuzz_pim_SOURCES)
+fuzz_mld_SOURCES     = fuzz/fuzz_mld.c    $(FUZZ_ROUTER)
+fuzz_ipc6_SOURCES    = $(fuzz_ipc_SOURCES)
+fuzz_config6_CPPFLAGS= $(FUZZ6_CPPFLAGS)
+fuzz_pim6_CPPFLAGS   = $(FUZZ6_CPPFLAGS)
+fuzz_mld_CPPFLAGS    = $(FUZZ6_CPPFLAGS)
+fuzz_ipc6_CPPFLAGS   = $(FUZZ6_CPPFLAGS)
+fuzz_config6_CFLAGS  = $(LIBFUZZER_CC)
+fuzz_pim6_CFLAGS     = $(LIBFUZZER_CC)
+fuzz_mld_CFLAGS      = $(LIBFUZZER_CC)
+fuzz_ipc6_CFLAGS     = $(LIBFUZZER_CC)
+fuzz_config6_LDFLAGS = $(LIBFUZZER_LD)
+fuzz_pim6_LDFLAGS    = $(LIBFUZZER_LD)
+fuzz_mld_LDFLAGS     = $(LIBFUZZER_LD)
+fuzz_ipc6_LDFLAGS    = $(LIBFUZZER_LD)
+fuzz_config6_LDADD   = $(FUZZ6_LDADD)
+fuzz_pim6_LDADD      = $(FUZZ6_LDADD)
+fuzz_mld_LDADD       = $(FUZZ6_LDADD)
+fuzz_ipc6_LDADD      = $(FUZZ6_LDADD)
 endif
 endif
