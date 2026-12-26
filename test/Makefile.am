@@ -5,6 +5,7 @@
 # and a licensed Arista vEOS image, cbmc/run.sh cbmc(1) and minutes per
 # proof; coverage.sh reports over a --enable-coverage build and runs nothing.
 EXTRA_DIST         = README.md lab.sh lab-freebsd.sh lab-linux.sh	\
+		     lab6.sh						\
 		     frr-interop.sh freebsd-interop.sh veos-bhyve.sh	\
 		     coverage.sh cbmc/run.sh cbmc/autorp.c cbmc/pim.c	\
 		     cbmc/igmp.c cbmc/encode.c cbmc/text.c cbmc/assert.c	\
@@ -21,7 +22,7 @@ AM_LDFLAGS         = @PIMD_LDFLAGS@
 AM_CPPFLAGS        = -I$(top_srcdir)/src -I$(top_srcdir)/include
 
 # One source each, named after the program, which is automake's default
-noinst_PROGRAMS    = mping igmpv3 pimsend autorp mtquery bfdsend
+noinst_PROGRAMS    = mping igmpv3 pimsend autorp mtquery bfdsend mcast6
 
 # The corpus goes in whether or not this build has the harnesses, so the
 # replay test has something to replay wherever a tarball is unpacked, and by

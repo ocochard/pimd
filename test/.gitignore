@@ -8,6 +8,7 @@ mping
 pimsend
 mtquery
 bfdsend
+mcast6
 fuzz_autorp
 fuzz_autorp_replay
 fuzz_config
