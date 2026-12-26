@@ -738,6 +738,13 @@ check_mld() {
 
 	print "6. A stream, on the shared tree of a static RP"
 	stream mld $GROUP "ed2"
+
+	print "7. One packet that fills the link, in a Register"
+	receiver big ed2 tor3 ff0e::7
+	assert 25 "the Join reached the RP" has_sg r2 ANY ff0e::7
+	tool ed1 send -i tor1 -c 1 -s 1452 ff0e::7
+	wait_for 45 test -s "$WORKDIR/big.log"
+	assert 1 "ed2 has it" test "$(received big.log $SRC ff0e::7)" -eq 1
 }
 
 check_anycast() {
@@ -978,7 +985,9 @@ run_one() {
 	if [ "$FAILED" -eq 0 ]; then
 		print "RESULT: PASS ($1)"
 	else
-		print "RESULT: $FAILED FAILED ($1), logs in $WORKDIR"
+		rm -rf "$WORKDIR.$1.failed"
+		mv "$WORKDIR" "$WORKDIR.$1.failed"
+		print "RESULT: $FAILED FAILED ($1), logs in $WORKDIR.$1.failed"
 	fi
 	return "$FAILED"
 }

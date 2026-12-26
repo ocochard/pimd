@@ -1,7 +1,7 @@
 pimd Test Suites
 ================
 
-Three labs live in this directory, and none of them is part of `make check`.
+Four labs live in this directory, and none of them is part of `make check`.
 
 * The **vnet jail and network namespace lab**, `lab.sh`, is one set of
   scenarios over two backends: vnet jails and epairs on FreeBSD, named
@@ -20,10 +20,14 @@ Three labs live in this directory, and none of them is part of `make check`.
   third reading of the same RFCs and one nobody here can read the source
   of.  A bug the two open source daemons happen to share is exactly the
   bug the FRR lab cannot see, so it is worth the VM it costs.
+* The **IPv6 lab**, `lab6.sh`, runs `pim6d` on the same kind of chains and
+  LAN, with FRR's `pim6d` for the middle router in two of its scenarios.
+  CI runs it on Linux.  Do not run it on a FreeBSD machine whose kernel has
+  not had its `ip6_mroute` fixed, other than a throwaway VM: it can panic.
 
 None of them is in `TESTS`: automake drives that under an unprivileged
 `unshare -mrun`, and a lab box has to outlive the command that built it,
-so all three want real root, and on FreeBSD a couple of kernel modules
+so all of them want real root, and on FreeBSD a couple of kernel modules
 loaded beforehand.
 The vEOS lab also needs a licensed VM image, which is why it is the one
 CI cannot run.  There used to be a fourth suite, a set of Linux-only
@@ -37,6 +41,7 @@ Table of Contents
 * [The Linux suite, and where it went](#the-linux-suite-and-where-it-went)
 * [The vnet jail and network namespace lab](#the-vnet-jail-and-network-namespace-lab)
 * [The FRR interoperability lab](#the-frr-interoperability-lab)
+* [The IPv6 lab](#the-ipv6-lab)
 * [The Arista vEOS interoperability lab](#the-arista-veos-interoperability-lab)
 * [What any of it reaches](#what-any-of-it-reaches)
 * [The CBMC proofs](#the-cbmc-proofs)
@@ -356,6 +361,36 @@ the override the profile itself points at:
 It is not applied automatically: a test script that edits the host's
 mandatory access control policy behind your back is worse than one that
 stops and tells you which two commands to run.
+
+
+The IPv6 lab
+------------
+
+```sh
+sudo sh test/lab6.sh run all            # or run chain ssm ...
+sudo sh test/lab6.sh -s 3 run mld       # in a slot of its own
+sudo sh test/lab6.sh start chain        # leave it up; then stop
+```
+
+One script with both system backends in it, `mcast6.c` for the hosts (a
+sender, a receiver, and one MLD message of any kind), and `SANITIZE=yes` as
+in `lab.sh`.  A scenario that fails keeps its work directory as
+`/tmp/pimd-lab6.SLOT.SCENARIO.failed`.
+
+| Scenario     | What it is about |
+|--------------|------------------|
+| `chain`      | Bootstrap, a membership, Registers and the switch to the source tree, and a source on the RP's own link |
+| `shared-lan` | Three routers on a LAN: DR and querier election, an Assert, and the winner dying |
+| `ssm`        | (S,G) state from an MLDv2 source list, and the reports that make no sense for the range |
+| `mld`        | Queries of both versions on the wire, joins and leaves of both, what is refused, `mld-accept-groups`, and a full size packet in a Register |
+| `anycast`    | An RFC 4610 set, with the two routers that do not know each other as its control |
+| `bfd`        | A neighbor lost within seconds, over link-local addresses |
+| `renumber`   | The source's network, the links' addresses, a link-local address, and an interface that goes and comes back |
+| `privsep`    | Which user the unprivileged half runs as, a reload, and `--no-privsep` |
+| `frr-rp`, `pim6d-rp` | FRR as BSR and RP, then as first and last hop router, skipped where `/usr/lib/frr/pim6d` is not there |
+
+On FreeBSD the kernel drops an MLDv1 report before any daemon sees it, a
+report being sent to the group it is about, so `mld` skips the step about one.
 
 
 The Arista vEOS interoperability lab

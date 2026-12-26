@@ -105,6 +105,8 @@ jobs:
         run: |
           cbmc --version
           ./test/cbmc/run.sh
+      - name: The same for the IPv6 addresses of pim6d
+        run: PIM_IPV=6 ./test/cbmc/run.sh
 
   analyzer:
     # gcc's own path-sensitive analyser, -fanalyzer, which walks each
@@ -195,7 +197,8 @@ jobs:
 
       - name: Hunt for a minute per harness
         run: |
-          mkdir -p work/config work/pim work/igmp work/ipc work/autorp
+          mkdir -p work/config work/pim work/igmp work/ipc work/autorp	\
+              work/config6 work/pim6 work/mld work/ipc6
           test/fuzz_config -max_len=4096 -max_total_time=60 -seed=1	\
               -artifact_prefix=$PWD/ work/config test/fuzz/corpus/config
           test/fuzz_pim -max_len=512 -max_total_time=60 -seed=1		\
@@ -206,6 +209,14 @@ jobs:
               -artifact_prefix=$PWD/ work/ipc test/fuzz/corpus/ipc
           test/fuzz_autorp -max_len=512 -max_total_time=60 -seed=1	\
               -artifact_prefix=$PWD/ work/autorp test/fuzz/corpus/autorp
+          test/fuzz_config6 -max_len=4096 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/config6 test/fuzz/corpus/config6
+          test/fuzz_pim6 -max_len=512 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/pim6 test/fuzz/corpus/pim6
+          test/fuzz_mld -max_len=512 -max_total_time=60 -seed=1		\
+              -artifact_prefix=$PWD/ work/mld test/fuzz/corpus/mld
+          test/fuzz_ipc6 -max_len=1024 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/ipc6 test/fuzz/corpus/ipc
 
       - name: Keep whatever it found
         if: failure()
@@ -271,7 +282,8 @@ jobs:
 
       - name: Hunt for a minute per harness
         run: |
-          mkdir -p work/config work/pim work/igmp work/ipc work/autorp
+          mkdir -p work/config work/pim work/igmp work/ipc work/autorp	\
+              work/config6 work/pim6 work/mld work/ipc6
           test/fuzz_config -max_len=4096 -max_total_time=60 -seed=1	\
               -artifact_prefix=$PWD/ work/config test/fuzz/corpus/config
           test/fuzz_pim -max_len=512 -max_total_time=60 -seed=1		\
@@ -282,6 +294,14 @@ jobs:
               -artifact_prefix=$PWD/ work/ipc test/fuzz/corpus/ipc
           test/fuzz_autorp -max_len=512 -max_total_time=60 -seed=1	\
               -artifact_prefix=$PWD/ work/autorp test/fuzz/corpus/autorp
+          test/fuzz_config6 -max_len=4096 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/config6 test/fuzz/corpus/config6
+          test/fuzz_pim6 -max_len=512 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/pim6 test/fuzz/corpus/pim6
+          test/fuzz_mld -max_len=512 -max_total_time=60 -seed=1		\
+              -artifact_prefix=$PWD/ work/mld test/fuzz/corpus/mld
+          test/fuzz_ipc6 -max_len=1024 -max_total_time=60 -seed=1	\
+              -artifact_prefix=$PWD/ work/ipc6 test/fuzz/corpus/ipc
 
       - name: Keep whatever it found
         if: failure()
@@ -455,6 +475,56 @@ jobs:
           sudo sh test/frr-interop.sh -j 2 run all || rc=$?
           if [ -n "${rc:-}" ]; then
                   for f in /tmp/pimd-frr*/*.log; do
+                          test -f "$f" || continue
+                          echo "===== $f ====="
+                          sudo tail -n 200 "$f"
+                  done
+          fi
+          exit ${rc:-0}
+
+  lab6:
+    # pim6d, on chains and a LAN of the same kind as test/lab.sh's, and with
+    # FRR's pim6d for its middle router: the only other implementation it is
+    # tested against.  Linux only, for two reasons: no FreeBSD package has
+    # FRR's pim6d, and the IPv6 multicast forwarding of a FreeBSD kernel
+    # without its fixes panics when pim6d stops.
+    name: IPv6 lab on Linux
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install pkg-config ethtool iproute2 tcpdump frr
+          /usr/lib/frr/pim6d --version | head -1
+
+      - name: Allow FRR's pim6d the lab's files under AppArmor
+        # See the frr-interop job.  Its log is in the lab's work directory,
+        # which the profile does not know either.
+        run: |
+          printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n/tmp/pimd-lab6.*/** rw,\n' | \
+                  sudo tee -a /etc/apparmor.d/local/pim6d
+          sudo apparmor_parser -r /etc/apparmor.d/pim6d
+
+      - name: Build
+        run: |
+          ./autogen.sh
+          ./configure --prefix=
+          make V=1
+
+      - name: Run the IPv6 lab
+        # Two at a time, a slot each, for the reason the lab job gives
+        run: |
+          sudo sh test/lab6.sh -s 0 run chain shared-lan anycast bfd frr-rp >lab6.0 2>&1 &
+          one=$!
+          sudo sh test/lab6.sh -s 1 run ssm mld renumber privsep pim6d-rp >lab6.1 2>&1 || rc=1
+          wait $one || rc=1
+          cat lab6.0 lab6.1
+          if [ -n "${rc:-}" ]; then
+                  for f in /tmp/pimd-lab6.*.failed/*.log; do
                           test -f "$f" || continue
                           echo "===== $f ====="
                           sudo tail -n 200 "$f"
