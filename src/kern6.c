@@ -205,6 +205,21 @@ ssize_t k_recv(int socket, void *buf, size_t len, pim_addr_t *from, vifi_t *vifi
     return rc;
 }
 
+/* Fill in @cmsg, if @msgh had room for it, and return the one after it. */
+static struct cmsghdr *put_cmsg(struct msghdr *msgh, struct cmsghdr *cmsg, int type,
+				const void *data, size_t len)
+{
+    if (!cmsg)
+	return NULL;
+
+    cmsg->cmsg_level = IPPROTO_IPV6;
+    cmsg->cmsg_type  = type;
+    cmsg->cmsg_len   = CMSG_LEN(len);
+    memcpy(CMSG_DATA(cmsg), data, len);
+
+    return CMSG_NXTHDR(msgh, cmsg);
+}
+
 /*
  * One packet to @dst, from @src where it is not ADDR_ANY and out of the
  * interface of index @ifindex where it is not 0, with a hop limit and a
@@ -241,22 +256,9 @@ ssize_t k_send6(int socket, const void *buf, size_t len, pim_addr_t src, pim_add
     ipi.ipi6_ifindex = (unsigned int)ifindex;
 
     cmsg = CMSG_FIRSTHDR(&msgh);
-    cmsg->cmsg_level = IPPROTO_IPV6;
-    cmsg->cmsg_type  = IPV6_PKTINFO;
-    cmsg->cmsg_len   = CMSG_LEN(sizeof(ipi));
-    memcpy(CMSG_DATA(cmsg), &ipi, sizeof(ipi));
-
-    cmsg = CMSG_NXTHDR(&msgh, cmsg);
-    cmsg->cmsg_level = IPPROTO_IPV6;
-    cmsg->cmsg_type  = IPV6_HOPLIMIT;
-    cmsg->cmsg_len   = CMSG_LEN(sizeof(hops));
-    memcpy(CMSG_DATA(cmsg), &hops, sizeof(hops));
-
-    cmsg = CMSG_NXTHDR(&msgh, cmsg);
-    cmsg->cmsg_level = IPPROTO_IPV6;
-    cmsg->cmsg_type  = IPV6_TCLASS;
-    cmsg->cmsg_len   = CMSG_LEN(sizeof(tclass));
-    memcpy(CMSG_DATA(cmsg), &tclass, sizeof(tclass));
+    cmsg = put_cmsg(&msgh, cmsg, IPV6_PKTINFO, &ipi, sizeof(ipi));
+    cmsg = put_cmsg(&msgh, cmsg, IPV6_HOPLIMIT, &hops, sizeof(hops));
+    put_cmsg(&msgh, cmsg, IPV6_TCLASS, &tclass, sizeof(tclass));
 
     return sendmsg(socket, &msgh, 0);
 }
