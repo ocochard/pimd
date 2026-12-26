@@ -149,6 +149,10 @@ static int do_recv(char **groups, int ngroups, unsigned int ifindex, const char 
 	if (sd < 0)
 		err(1, "socket");
 	set_opt(sd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on), "SO_REUSEADDR");
+#ifdef __FreeBSD__
+	/* What a second receiver of the box needs to bind the port there */
+	set_opt(sd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on), "SO_REUSEPORT");
+#endif
 	set_opt(sd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof(on), "IPV6_RECVPKTINFO");
 
 	any.sin6_family = AF_INET6;

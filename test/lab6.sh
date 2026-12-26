@@ -17,6 +17,28 @@
 #		link-local addresses, the RP set two hops away, a membership, the
 #		Registers of R1, the shared tree and the move to the source tree,
 #		and a source on the RP's own link
+#   shared-lan	R2, R3, R4 and ED2 on one LAN behind R1: the DR, the MLD querier
+#		and the Assert winner, each elected by link-local addresses, a
+#		downstream router following the winner, and the winner dying
+#   ssm		the chain with no RP at all: MLDv2 source lists, the (S,G) Joins
+#		they make, and what is refused for a group of the SSM range
+#   mld		the chain with a static RP: MLDv1 and MLDv2 hosts, the queries on
+#		the wire, leaves, messages from off the link, mld-accept-groups
+#   anycast	the chain, R2 and R3 an Anycast-RP set of RFC 4610, and a reload
+#   bfd		the chain, R2 and R3 with BFD: R2 dies and R1, without, is the
+#		control
+#   renumber	the chain while its addresses change: the source's network, the
+#		link between two routers, a link-local address, an interface that
+#		goes away and comes back
+#   privsep	the chain: who parses the wire, a reload through the parent, and
+#		--no-privsep as the control
+#   frr-rp	the chain with FRRouting's pim6d for R2: R1 the BSR, FRR the
+#		Candidate-RP and the RP
+#   pim6d-rp	the same the other way about: FRR the BSR, R1 the RP, and FRR
+#		the first and last hop router of a network of its own, ED4's
+#
+# The last two put a second implementation on the wire, as frr-interop.sh does
+# for pimd, and are skipped where FRR's pim6d is not found in $FRR_LIB.
 #
 # PIMD_SRC is the built tree, the one this script is in by default, and
 # SANITIZE=yes says that it is built with sanitizers and fails a scenario
@@ -36,7 +58,8 @@ OS=$(uname -s)
 SLOT=0
 FAILED=0
 
-ALL_SCENARIOS="chain"
+ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber privsep
+	       frr-rp pim6d-rp"
 
 GROUP=ff0e::4:5:6
 OWN_GROUP=ff0e::4:5:7	# r3 is the source of this one, on its link to r2
@@ -79,11 +102,14 @@ not() { ! "$@"; }
 #   link_create BOX IF BOX IF	a link, between two running boxes
 #   lan_create LAN BOX IF [BOX IF...]	a segment several of them share
 #   addr_add BOX IF ADDR/LEN, addr_del BOX IF ADDR/LEN
+#   linklocal BOX IF		the link-local address of an interface
+#   ll_set BOX IF ADDR		and one of our choosing in its place
 #   route_add BOX DEST GW, route_change BOX DEST GW
 #   mfc BOX			"SOURCE GROUP IIF OIF..." per kernel MFC entry
 
 if [ "$OS" = Linux ]; then
 LO=lo
+MLDV1_REPORTS=yes
 box_create()  { ip netns add "$NS$1"; ip -n "$NS$1" link set lo up
 		box_run "$1" sysctl -qw net.ipv6.conf.all.accept_dad=0 net.ipv6.conf.default.accept_dad=0; }
 box_destroy() { ip netns pids "$NS$1" 2>/dev/null | xargs -r kill -9 2>/dev/null
@@ -120,6 +146,12 @@ lan_create() {
 		shift 2
 	done
 }
+ll_set()       {
+	ip -n "$NS$1" -6 addr add "$3/64" dev "$2" nodad
+	for a in $(ip -n "$NS$1" -6 -o addr show dev "$2" scope link | awk '{ print $4 }'); do
+		[ "$a" = "$3/64" ] || ip -n "$NS$1" -6 addr del "$a" dev "$2"
+	done
+}
 links_destroy() { for l in $LANS; do ip netns del "$l" 2>/dev/null; done; LANS=; }
 addr_add()     { ip -n "$NS$1" -6 addr add "$3" dev "$2" nodad; }
 addr_del()     { ip -n "$NS$1" -6 addr del "$3" dev "$2"; }
@@ -139,6 +171,9 @@ check_host() {
 }
 else
 LO=lo0
+# icmp6_input() drops what is sent to a group the router has not joined, and
+# an MLDv1 report goes to the group it is about: pim6d never sees one
+MLDV1_REPORTS=no
 box_create()  { jail -c name="$NS$1" host.hostname="$1" persist vnet >/dev/null
 		box_run "$1" ifconfig lo0 inet6 ::1/128 up
 		box_run "$1" sysctl -q net.inet6.ip6.dad_count=0 net.inet6.ip6.auto_linklocal=1 >/dev/null; }
@@ -189,6 +224,11 @@ links_destroy() {
 addr_add()     { box_run "$1" ifconfig "$2" inet6 "$3" alias; }
 addr_del()     { box_run "$1" ifconfig "$2" inet6 "${3%/*}" -alias; }
 linklocal()    { box_run "$1" ifconfig "$2" | awk '$1 == "inet6" && /^[ \t]*inet6 fe80/ { sub("%.*", "", $2); print $2; exit }'; }
+ll_set()       {
+	ls_old=$(linklocal "$1" "$2")
+	box_run "$1" ifconfig "$2" inet6 "$3%$2" prefixlen 64 alias
+	[ "$ls_old" = "$3" ] || box_run "$1" ifconfig "$2" inet6 "$ls_old%$2" -alias
+}
 route_add()    { box_run "$1" route -q -6 add "$2" "$3" >/dev/null; }
 route_change() { box_run "$1" route -q -6 change "$2" "$3" >/dev/null; }
 if_destroy()   { box_run "$1" ifconfig "$2" destroy; }
@@ -236,7 +276,8 @@ fi
 
 config() { cat > "$WORKDIR/$1.conf"; }
 
-setup_chain() {
+# ED1 -- R1 -- R2 -- R3 -- ED2, whatever the routers are configured to do
+chain_links() {
 	BOXES="ed1 r1 r2 r3 ed2"
 	for b in $BOXES; do box_create "$b"; done
 	for b in r1 r2 r3; do router "$b"; done
@@ -263,10 +304,12 @@ setup_chain() {
 	route_add r2 2001:db8:3::/64  2001:db8:23::3
 	route_add r3 2001:db8:12::/64 2001:db8:23::2
 	route_add r3 2001:db8:1::/64  2001:db8:23::2
+}
 
+setup_chain() {
+	chain_links
 	for r in r1 r3; do
 		config $r <<-EOF
-		hello-interval 5
 		spt-threshold packets 0 interval 5
 		EOF
 	done
@@ -274,12 +317,181 @@ setup_chain() {
 	# DR is who registers a source of that link, see step 5
 	echo "phyint tor2 dr-priority 10" >> "$WORKDIR/r3.conf"
 	config r2 <<-EOF
-	hello-interval 5
 	bsr-candidate $RP priority 5 interval 10
 	rp-candidate $RP priority 20 interval 10
 	group-prefix ff00::/8
 	spt-threshold packets 0 interval 5
 	EOF
+}
+
+# ED1 -- R1 -+- R2 -+- LAN: R2, R3, R4, ED2
+#	       +- R3 -+         R4 -- ED3
+# R1 is the RP.  R3 is the DR of the LAN and R4 has its routes by R2, so a
+# group with members behind both has two routers forwarding it onto the LAN.
+setup_shared_lan() {
+	BOXES="ed1 r1 r2 r3 r4 ed2 ed3"
+	for b in $BOXES; do box_create "$b"; done
+	for b in r1 r2 r3 r4; do router "$b"; done
+
+	link_create ed1 tor1 r1 toed1
+	link_create r1 tor2 r2 tor1
+	link_create r1 tor3 r3 tor1
+	link_create r4 toed3 ed3 tor4
+	lan_create lan r2 tolan r3 tolan r4 tolan ed2 tolan
+	for n in 2 3 4; do ll_set r$n tolan fe80::$n; done
+
+	addr_add ed1 tor1  $SRC/64
+	addr_add r1  toed1 2001:db8:1::1/64
+	addr_add r1  tor2  2001:db8:12::1/64
+	addr_add r2  tor1  2001:db8:12::2/64
+	addr_add r1  tor3  2001:db8:13::1/64
+	addr_add r3  tor1  2001:db8:13::3/64
+	for n in 2 3 4; do addr_add r$n tolan 2001:db8:50::$n/64; done
+	addr_add ed2 tolan 2001:db8:50::10/64
+	addr_add r4  toed3 2001:db8:4::1/64
+	addr_add ed3 tor4  2001:db8:4::10/64
+
+	route_add ed1 default 2001:db8:1::1
+	route_add r2 2001:db8:1::/64 2001:db8:12::1
+	route_add r3 2001:db8:1::/64 2001:db8:13::1
+	route_add r4 2001:db8:1::/64 2001:db8:50::2
+
+	for r in r1 r2 r3 r4; do
+		config $r <<-EOF
+		rp-address 2001:db8:1::1 ff00::/8
+		spt-threshold packets 0 interval 5
+		EOF
+	done
+	echo "phyint tolan dr-priority 10" >> "$WORKDIR/r3.conf"
+}
+
+setup_ssm() {
+	chain_links
+	for r in r1 r2 r3; do config $r </dev/null; done
+}
+
+setup_mld() {
+	chain_links
+	for r in r1 r2 r3; do
+		config $r <<-EOF
+		mld-query-interval 20
+		rp-address $RP ff00::/8
+		EOF
+	done
+	echo "phyint toed1 mldv1" >> "$WORKDIR/r1.conf"
+	echo "phyint toed2 mld-accept-groups ff0e::/16" >> "$WORKDIR/r3.conf"
+}
+
+ANYCAST=2001:db8:ffff::1
+setup_anycast() {
+	chain_links
+	addr_add r2 $LO $ANYCAST/128
+	addr_add r3 $LO $ANYCAST/128
+	route_add r1 $ANYCAST/128 $RP
+	for r in r1 r2 r3; do
+		config $r <<-EOF
+		rp-address $ANYCAST ff00::/8
+		spt-threshold packets 0 interval 5
+		EOF
+	done
+}
+
+setup_bfd() {
+	chain_links
+	for r in r1 r2 r3; do echo "rp-address $RP ff00::/8" | config $r; done
+	echo "phyint tor3 bfd interval 300 multiplier 3" >> "$WORKDIR/r2.conf"
+	echo "phyint tor2 bfd interval 300 multiplier 3" >> "$WORKDIR/r3.conf"
+}
+
+static_rp_chain() {
+	chain_links
+	for r in r1 r2 r3; do
+		config $r <<-EOF
+		rp-address $RP ff00::/8
+		spt-threshold packets 0 interval 5
+		EOF
+	done
+}
+setup_renumber() { static_rp_chain; }
+setup_privsep()  { static_rp_chain; }
+
+# FRR for r2, configured through vtysh: test/frr-interop.sh says why
+frr_conf() {
+	FRR_BOX=r2
+	{
+		printf 'interface tor1\n ipv6 pim\nexit\ninterface tor3\n ipv6 pim\nexit\n'
+		cat
+	} > "$WORKDIR/frr.conf"
+	printf 'hostname r2\nlog file %s\n' "$WORKDIR/r2.log" > "$WORKDIR/frr-daemon.conf"
+}
+
+setup_frr_rp() {
+	chain_links
+	config r1 <<-EOF
+	bsr-candidate 2001:db8:12::1 priority 5 interval 10
+	spt-threshold packets 0 interval 5
+	EOF
+	echo "spt-threshold packets 0 interval 5" | config r3
+	frr_conf <<-EOF
+	router pim6
+	 bsr candidate-rp source address $RP
+	 bsr candidate-rp group ff00::/8
+	exit
+	EOF
+}
+
+FRR_SRC=2001:db8:4::10
+setup_pim6d_rp() {
+	chain_links
+	BOXES="$BOXES ed4"
+	box_create ed4
+	link_create r2 toed4 ed4 tor2
+	addr_add r2  toed4 2001:db8:4::1/64
+	addr_add ed4 tor2  $FRR_SRC/64
+	route_add ed4 default 2001:db8:4::1
+	route_add r1 2001:db8:4::/64 $RP
+	route_add r3 2001:db8:4::/64 2001:db8:23::2
+	config r1 <<-EOF
+	rp-candidate 2001:db8:12::1 priority 20 interval 10
+	group-prefix ff00::/8
+	spt-threshold packets 0 interval 5
+	EOF
+	echo "spt-threshold packets 0 interval 5" | config r3
+	frr_conf <<-EOF
+	interface toed4
+	 ipv6 pim
+	 ipv6 mld
+	exit
+	router pim6
+	 bsr candidate-bsr priority 200 source address $RP
+	exit
+	EOF
+}
+
+frr()     { box_run $FRR_BOX "$VTYSH" -N "$FRR_NS" --config_dir "$WORKDIR" "$@" 2>/dev/null </dev/null; }
+frr_has() { fh_what=$1; shift; frr -c "show ipv6 pim $*" | grep -qE "$fh_what"; }
+
+frr_start() {
+	mkdir -p "$FRR_RUNDIR/$FRR_NS" "$WORKDIR/$FRR_NS"
+	: > "$WORKDIR/r2.log"
+	: > "$WORKDIR/$FRR_NS/vtysh.conf"
+	: > "$WORKDIR/$FRR_NS/frr.conf"
+	chown "$FRR_USER" "$FRR_RUNDIR/$FRR_NS" "$WORKDIR/r2.log"
+	chmod -R a+rX "$WORKDIR"
+	for d in zebra pim6d; do
+		box_run $FRR_BOX "$FRR_LIB/$d" -d -N "$FRR_NS" -f "$WORKDIR/frr-daemon.conf" \
+			>>"$WORKDIR/frr-start.log" 2>&1
+		wait_for 30 test -S "$FRR_RUNDIR/$FRR_NS/$d.vty" || return 1
+	done
+	frr -f "$WORKDIR/frr.conf" >>"$WORKDIR/frr-start.log"
+}
+
+frr_stop() {
+	for d in pim6d zebra; do
+		[ -f "$FRR_RUNDIR/$FRR_NS/$d.pid" ] && kill "$(cat "$FRR_RUNDIR/$FRR_NS/$d.pid")" 2>/dev/null
+	done
+	sleep 1
+	rm -rf "${FRR_RUNDIR:?}/$FRR_NS"
 }
 
 start_router() {
@@ -291,7 +503,7 @@ stop_router() {
 	[ -f "$WORKDIR/$1.pid" ] && kill "${2:--TERM}" "$(cat "$WORKDIR/$1.pid")" 2>/dev/null
 	wait_for 10 not is_up "$1"
 }
-routers()  { for b in $BOXES; do case $b in r*) echo "$b" ;; esac; done; }
+routers()  { for b in $BOXES; do case $b in "$FRR_BOX") ;; r*) echo "$b" ;; esac; done; }
 
 # --------------------------------------------------------------- questions --
 
@@ -306,6 +518,51 @@ tool()     { to_box=$1; shift; box_run "$to_box" "$WORKDIR/mcast6" "$@"; }
 
 # Packets of $1's count of group $3 from source $2 in the output of a receiver
 received() { awk -v s="$2" -v g="$3" '$1 == s && $2 == g { n = $3 } END { print n + 0 }' "$WORKDIR/$1"; }
+
+dr_on()    { ctl "$1" show interface 2>/dev/null | awk -v i="$2" -v a="$3" '$1 == i && $7 == a { f = 1 } END { exit !f }'; }
+querier()  { ctl "$1" show mld interface 2>/dev/null | awk -v i="$2" -v a="$3" '$1 == i && $3 == a { f = 1 } END { exit !f }'; }
+mld_ver()  { ctl "$1" show mld interface 2>/dev/null | awk -v i="$2" -v v="$3" '$1 == i && $5 == v { f = 1 } END { exit !f }'; }
+# member BOX IF GROUP SOURCE|ANY [VERSION]
+member()   { ctl "$1" show mld groups 2>/dev/null |
+		awk -v i="$2" -v g="$3" -v s="$4" -v v="${5:-}" \
+		    '$1 == i && $2 == g && $3 == s && (v == "" || $6 == v) { f = 1 } END { exit !f }'; }
+
+chain_neighbors() {
+	assert 20 "r1 and r2 are neighbors" neighbor r1 tor2 "$(linklocal r2 tor1)" &&
+	assert 20 "r2 and r3 are neighbors" neighbor r3 tor2 "$(linklocal r2 tor3)"
+}
+
+# receiver NAME BOX IF GROUP [recv's OPTION...]
+receiver() {
+	rv_name=$1; rv_box=$2; rv_if=$3; rv_group=$4
+	shift 4
+	rm -f "$WORKDIR/$rv_name.log"
+	box_daemon "$rv_box" "$rv_name" "$WORKDIR/mcast6" recv -i "$rv_if" -w 40 "$@" "$rv_group"
+}
+
+# What receiver NAME counted of the 100 packets sent from SOURCE to GROUP, in
+# WHAT's words: fewer than 90 is a stream that was cut, more than MAX copies
+got() {
+	wait_for 45 test -s "$WORKDIR/$1.log"
+	num=$(received "$1.log" "$2" "$3")
+	if [ "$num" -ge 90 ] && [ "$num" -le "$4" ]; then
+		ok "$5: $num of 100"
+	else
+		fail "$5: $num of 100"
+	fi
+}
+source_sends() { tool ed1 send -i tor1 -c 100 -t 100 "$1"; }
+
+# stream NAME GROUP WHAT [SOURCE]: ED2 joins at the end of the chain and ED1
+# sends
+stream() {
+	receiver "$1" ed2 tor3 "$2"
+	wait_for 15 member r3 toed2 "$2" ANY || fail "r3 has no member of $2"
+	wait_for 25 has_sg r2 ANY "$2" || fail "r2 has no Join for $2"
+	sleep 1
+	source_sends "$2"
+	got "$1" "${4:-$SRC}" "$2" 100 "$3"
+}
 
 # --------------------------------------------------------------- scenarios --
 
@@ -354,6 +611,311 @@ check_chain() {
 	fi
 }
 
+check_shared_lan() {
+	print "1. Three routers on one LAN"
+	for n in 2 3 4; do for m in 2 3 4; do
+		[ $n = $m ] || assert 20 "r$n has fe80::$m" neighbor r$n tolan fe80::$m
+	done; done
+
+	print "2. The elections: DR by priority, MLD querier by the lowest address"
+	for n in 2 3 4; do
+		assert 20 "r$n has r3 as the DR" dr_on r$n tolan fe80::3
+	done
+	assert 60 "r2 is the querier" querier r2 tolan Local
+	assert 60 "r3 knows it" querier r3 tolan fe80::2
+	assert 60 "r4 knows it" querier r4 tolan fe80::2
+
+	print "3. Two forwarders, and an Assert between them"
+	receiver ed2 ed2 tolan $GROUP
+	receiver ed3 ed3 tor4 $GROUP
+	assert 25 "r3 joins for ed2" has_sg r3 ANY $GROUP
+	assert 25 "r2 joins for r4" has_sg r2 ANY $GROUP
+	source_sends $GROUP
+	assert 5 "r2 lost the LAN" shows r2 "^Asserted oifs.*a|^Assert.*L" mrt detail
+	assert 5 "r3 won it" shows r3 "^Assert.*W" mrt detail
+	assert 5 "r4 takes fe80::3 for its upstream" shows r4 "^Upstream.*fe80::3" mrt detail
+	got ed2 $SRC $GROUP 110 "ed2, on the LAN"
+	got ed3 $SRC $GROUP 110 "ed3, behind r4"
+
+	print "4. The winner, and DR, dies"
+	stop_router r3 -KILL
+	assert 110 "r2 lost its neighbor r3" not neighbor r2 tolan fe80::3
+	assert 5 "r4 is the DR" dr_on r2 tolan fe80::4
+	receiver ed2b ed2 tolan $GROUP
+	receiver ed3b ed3 tor4 $GROUP
+	assert 15 "r4 has the group from the LAN" member r4 tolan $GROUP ANY
+	sleep 3
+	source_sends $GROUP
+	got ed2b $SRC $GROUP 100 "ed2, by r2"
+	got ed3b $SRC $GROUP 100 "ed3, by r2 and r4"
+	start_router r3
+	assert 20 "r3 is back, and the DR again" dr_on r2 tolan fe80::3
+}
+
+SSM=ff3e::4:5:6
+check_ssm() {
+	print "1. A source list, and Joins to the source"
+	chain_neighbors
+	receiver ssm ed2 tor3 $SSM -S $SRC
+	assert 15 "r3 has the membership with its source" member r3 toed2 $SSM $SRC
+	assert 15 "r3 has the (S,G)" has_sg r3 $SRC $SSM
+	assert 15 "the Join(S,G) reached r1" has_sg r1 $SRC $SSM
+	for r in r1 r2 r3; do
+		assert 1 "$r has no (*,G)" not has_sg $r ANY $SSM
+		assert 1 "$r has no RP" not has_rp $r 2001
+	done
+	source_sends $SSM
+	got ssm $SRC $SSM 100 "ed2, from the source alone"
+
+	print "2. The receiver leaves"
+	assert 15 "r3 has no member" not member r3 toed2 $SSM $SRC
+	assert 15 "the Prune(S,G) reached r1" not forwards r1 $SRC $SSM
+
+	print "3. Reports that make no sense for the range"
+	tool ed2 mld -i tor3 -1 ff3e::9
+	tool ed2 mld -i tor3 -r 4 ff3e::9
+	sleep 2
+	assert 1 "an MLDv1 report and a TO_EX are ignored" not shows r3 ff3e::9 mld groups
+	tool ed2 mld -i tor3 -r 5 ff3e::9 $SRC 2001:db8:1::11
+	assert 5 "an ALLOW with two sources is not" member r3 toed2 ff3e::9 $SRC
+	assert 5 "nor its second source" member r3 toed2 ff3e::9 2001:db8:1::11
+	tool ed2 mld -i tor3 -r 6 ff3e::9 $SRC
+	assert 5 "a BLOCK takes its source" not member r3 toed2 ff3e::9 $SRC
+	assert 1 "and leaves the other" member r3 toed2 ff3e::9 2001:db8:1::11
+}
+
+# The queries a tcpdump of box $1 saw, the lines of its -vv for one joined
+queries() { tr '\n' ' ' <"$WORKDIR/$1.log" | sed 's/IP6 (/\n&/g' | grep 'multicast listener query'; }
+
+check_mld() {
+	print "1. The static RP"
+	for r in r1 r2 r3; do assert 5 "$r has it" shows $r "$RP .*Static" rp; done
+
+	print "2. What a query is on the wire"
+	box_daemon ed2 cap2 timeout 25 tcpdump -l -vv -n -i tor3 ip6 dst ff02::1
+	box_daemon ed1 cap1 timeout 25 tcpdump -l -vv -n -i tor1 ip6 dst ff02::1
+	assert 1 "r3 runs MLDv2" mld_ver r3 toed2 2
+	assert 1 "r1 runs MLDv1 where it is told to" mld_ver r1 toed1 1
+	sleep 26
+	q=$(queries cap2 | grep 'query v2' | head -1)
+	case $q in
+	*"hlim 1,"*"$(linklocal r3 toed2) > ff02::1: "*"rtalert: 0x0000"*"query v2"*) ok "MLDv2, link-local, hop limit 1, Router Alert" ;;
+	*) fail "not the MLDv2 query of RFC 3810: $q" ;;
+	esac
+	q=$(queries cap1 | head -1)
+	case $q in
+	*"hlim 1,"*"$(linklocal r1 toed1) > ff02::1: "*"rtalert: 0x0000"*"query v2"*) fail "an MLDv2 query from an MLDv1 interface: $q" ;;
+	*"hlim 1,"*"$(linklocal r1 toed1) > ff02::1: "*"rtalert: 0x0000"*) ok "MLDv1 where it is told to" ;;
+	*) fail "not the MLDv1 query of RFC 2710: $q" ;;
+	esac
+
+	print "3. Hosts of either version, joining and leaving"
+	tool ed2 mld -i tor3 -r 4 ff0e::2
+	tool ed2 mld -i tor3 -1 ff0e::1
+	assert 5 "an MLDv2 member" member r3 toed2 ff0e::2 ANY 2
+	if [ $MLDV1_REPORTS = yes ]; then
+		assert 5 "an MLDv1 member" member r3 toed2 ff0e::1 ANY 1
+	else
+		skip "an MLDv1 member: this kernel does not hand its report over"
+	fi
+	tool ed2 mld -i tor3 -r 3 ff0e::2
+	tool ed2 mld -i tor3 -d ff0e::1
+	assert 8 "the MLDv2 one left" not member r3 toed2 ff0e::2 ANY
+	[ $MLDV1_REPORTS = no ] || assert 8 "the MLDv1 one left" not member r3 toed2 ff0e::1 ANY
+
+	print "4. Messages from off the link"
+	tool ed2 mld -i tor3 -l 2 -r 4 ff0e::3
+	tool ed2 mld -i tor3 -g -r 4 ff0e::4
+	sleep 2
+	assert 1 "a hop limit of 2 is refused" not shows r3 ff0e::3 mld groups
+	assert 1 "a global source address is refused" not shows r3 ff0e::4 mld groups
+
+	print "5. mld-accept-groups"
+	tool ed2 mld -i tor3 -r 4 ff05::5
+	tool ed2 mld -i tor3 -r 4 ff0e::5
+	assert 5 "a group of the list is taken" member r3 toed2 ff0e::5 ANY
+	assert 1 "a group outside is not" not shows r3 ff05::5 mld groups
+
+	print "6. A stream, on the shared tree of a static RP"
+	stream mld $GROUP "ed2"
+}
+
+check_anycast() {
+	print "1. Two routers with the RP's address, that do not know it"
+	chain_neighbors
+	receiver alone ed2 tor3 $GROUP
+	assert 15 "r3 is the RP of ed2's group" has_sg r3 ANY $GROUP
+	source_sends $GROUP
+	assert 5 "r2 has the source, from r1's Registers" has_sg r2 $SRC $GROUP
+	assert 1 "r3 has not, the control" not has_sg r3 $SRC $GROUP
+
+	print "2. The same two as a set, after a reload"
+	for r in r2 r3; do
+		printf 'anycast-rp %s %s\n' $ANYCAST $RP $ANYCAST 2001:db8:23::3 >> "$WORKDIR/$r.conf"
+		kill -HUP "$(cat "$WORKDIR/$r.pid")"
+	done
+	sleep 3
+	assert 10 "r2 has the set" shows r2 "$ANYCAST.*2001:db8:23::3" status
+	chain_neighbors
+	receiver set ed2 tor3 $OWN_GROUP
+	assert 15 "r3 is the RP of ed2's group" has_sg r3 ANY $OWN_GROUP
+	sleep 5
+	source_sends $OWN_GROUP
+	assert 5 "r3 has the source, from r2's copies" has_sg r3 $SRC $OWN_GROUP
+	got set $SRC $OWN_GROUP 100 "ed2"
+}
+
+check_bfd() {
+	print "1. A session over link-local addresses"
+	chain_neighbors
+	assert 20 "r3 has it up" shows r3 "$(linklocal r2 tor3) .*Up" bfd
+	assert 20 "r2 has it up" shows r2 "$(linklocal r3 tor2) .*Up" bfd
+
+	print "2. r2 dies"
+	r2_r1=$(linklocal r2 tor1)
+	r2_r3=$(linklocal r2 tor3)
+	stop_router r2 -KILL
+	assert 3 "r3 has lost it" not neighbor r3 tor2 "$r2_r3"
+	assert 1 "r1, without BFD, has not" neighbor r1 tor2 "$r2_r1"
+
+	print "3. And returns"
+	start_router r2
+	assert 40 "r3 has it as neighbor" neighbor r3 tor2 "$r2_r3"
+	assert 20 "and the session up" shows r3 "$r2_r3 .*Up" bfd
+}
+
+check_renumber() {
+	chain_neighbors
+	print "1. The control"
+	stream before $GROUP "ed2"
+
+	print "2. Another network for the source"
+	addr_add ed1 tor1 2001:db8:9::10/64
+	addr_add r1 toed1 2001:db8:9::1/64
+	addr_del ed1 tor1 $SRC/64
+	addr_del r1 toed1 2001:db8:1::1/64
+	route_add r2 2001:db8:9::/64 2001:db8:12::1
+	route_add r3 2001:db8:9::/64 2001:db8:23::2
+	sleep 12
+	stream source ff0e::9:1 "ed2" 2001:db8:9::10
+
+	print "3. Other global addresses between r2 and r3, the neighbors staying"
+	addr_add r2 tor3 2001:db8:29::2/64
+	addr_add r3 tor2 2001:db8:29::3/64
+	for n in 2001:db8:12::/64 2001:db8:9::/64; do route_change r3 $n 2001:db8:29::2; done
+	route_change r2 2001:db8:3::/64 2001:db8:29::3
+	addr_del r2 tor3 2001:db8:23::2/64
+	addr_del r3 tor2 2001:db8:23::3/64
+	assert 20 "r3 has r2's new address" shows r3 "2001:db8:29::2 .*secondary" neighbor detail
+	assert 5 "and not the old one" not shows r3 "2001:db8:23::2 " neighbor detail
+	assert 1 "r2 is still a neighbor" neighbor r3 tor2 "$(linklocal r2 tor3)"
+	stream link ff0e::9:2 "ed2" 2001:db8:9::10
+
+	print "4. Another link-local address for r2, which is another neighbor"
+	old=$(linklocal r2 tor3)
+	ll_set r2 tor3 fe80::99
+	assert 30 "r3 has fe80::99" neighbor r3 tor2 fe80::99
+	assert 110 "r3 has lost the old one" not neighbor r3 tor2 "$old"
+	stream lladdr ff0e::9:3 "ed2" 2001:db8:9::10
+
+	print "5. An interface that goes away and comes back"
+	receiver gone ed2 tor3 ff0e::9:4
+	assert 15 "r3 has a member" member r3 toed2 ff0e::9:4 ANY
+	if_destroy r3 toed2
+	assert 20 "its interface gone, none" not member r3 toed2 ff0e::9:4 ANY
+	sleep 5
+	link_create r3 toed2 ed2 tor3
+	addr_add r3 toed2 2001:db8:3::1/64
+	addr_add ed2 tor3 2001:db8:3::10/64
+	assert 30 "r3 has it back" shows r3 "^toed2 +Up" interface
+	stream back ff0e::9:5 "ed2" 2001:db8:9::10
+}
+
+check_privsep() {
+	print "1. Two processes, the unprivileged one the parser"
+	chain_neighbors
+	for r in r1 r2 r3; do
+		assert 1 "$r says it is separated" shows $r "Privilege separation.*chroot" status
+		parent=$(cat "$WORKDIR/$r.pid")
+		child=$(ps -ax -o pid= -o ppid= -o uid= | awk -v p="$parent" '$2 == p { print $3 }')
+		if [ -n "$child" ] && [ "$child" != 0 ]; then
+			ok "the child of $r runs as uid $child"
+		else
+			fail "the child of $r runs as uid ${child:-unknown}"
+		fi
+	done
+	stream split $GROUP "ed2"
+
+	print "2. A reload, through the parent"
+	for r in r1 r2 r3; do kill -HUP "$(cat "$WORKDIR/$r.pid")"; done
+	sleep 5
+	chain_neighbors
+	stream reload ff0e::9:6 "ed2"
+
+	print "3. The control, one process"
+	for r in r1 r2 r3; do stop_router $r; done
+	args=$PIM6D_ARGS
+	PIM6D_ARGS="$args --no-privsep"
+	for r in r1 r2 r3; do start_router $r; done
+	PIM6D_ARGS=$args
+	for r in r1 r2 r3; do
+		assert 15 "$r says it is not separated" shows $r "Privilege separation.*none" status
+	done
+	chain_neighbors
+	stream whole ff0e::9:7 "ed2"
+}
+
+frr_neighbors() {
+	assert 40 "r1 has FRR as neighbor" neighbor r1 tor2 "$(linklocal r2 tor1)"
+	assert 40 "r3 has FRR" neighbor r3 tor2 "$(linklocal r2 tor3)"
+	assert 40 "FRR has r1" frr_has "tor1 +$(linklocal r1 tor2)" neighbor
+	assert 40 "FRR has r3" frr_has "tor3 +$(linklocal r3 tor2)" neighbor
+}
+
+check_frr_rp() {
+	print "1. Hellos, read by the other side"
+	frr_neighbors
+
+	print "2. FRR's Candidate-RP-Advertisement, and r1's Bootstrap through FRR"
+	assert 90 "FRR has r1 as the BSR" frr_has "2001:db8:12::1" bsr
+	assert 90 "r1 has FRR's candidacy, at its priority" shows r1 "ff00::/8 +$RP +192 " rp
+	assert 90 "r3 has it, two hops from the BSR" shows r3 "ff00::/8 +$RP +192 " rp
+
+	print "3. r3's Join and r1's Registers, believed by FRR"
+	receiver frr ed2 tor3 $GROUP
+	assert 25 "FRR has the Join(*,G)" frr_has "\\* +$GROUP" state
+	source_sends $GROUP
+	assert 5 "r1 took FRR's Register-Stop" grep -q "Received PIM_REGISTER_STOP from RP $RP" "$WORKDIR/r1.log"
+	assert 5 "r1 has the Join(S,G) of FRR" has_sg r1 $SRC $GROUP
+	got frr $SRC $GROUP 100 "ed2"
+}
+
+check_pim6d_rp() {
+	print "1. Hellos, read by the other side"
+	frr_neighbors
+
+	print "2. r1's Candidate-RP-Advertisement, and FRR's Bootstrap"
+	assert 90 "r1 has FRR as the BSR" shows r1 "Address +: $RP\$" status
+	assert 90 "FRR has r1's candidacy" frr_has "2001:db8:12::1" rp-info
+	for r in r1 r3; do
+		assert 90 "$r has it from FRR's Bootstrap" shows $r "ff00::/8 +2001:db8:12::1 +20 " rp
+	done
+
+	print "3. FRR the last hop router: its Join, believed by r1"
+	receiver ed4 ed4 tor2 $GROUP
+	assert 25 "r1 has the Join(*,G)" has_sg r1 ANY $GROUP
+	source_sends $GROUP
+	got ed4 $SRC $GROUP 100 "ed4, behind FRR"
+
+	print "4. FRR the first hop router: its Registers, and r1's Register-Stop"
+	receiver reg ed2 tor3 $OWN_GROUP
+	assert 25 "r1 has the Join(*,G) of r3, through FRR" has_sg r1 ANY $OWN_GROUP
+	tool ed4 send -i tor2 -c 100 -t 100 $OWN_GROUP
+	assert 5 "r1 has the source from the Registers" has_sg r1 $FRR_SRC $OWN_GROUP
+	assert 5 "and stopped them" frr_has "$FRR_SRC +$OWN_GROUP .*RegP" upstream
+	got reg $FRR_SRC $OWN_GROUP 100 "ed2"
+}
+
 # ------------------------------------------------------------------- runs --
 
 start() {
@@ -367,6 +929,7 @@ start() {
 	SCENARIO=$1
 	"setup_$(echo "$1" | tr - _)"
 	echo "$BOXES" > "$WORKDIR/boxes"
+	[ -z "$FRR_BOX" ] || frr_start || { fail "FRR did not start, see $WORKDIR/frr-start.log"; return 1; }
 	for r in $(routers); do start_router "$r"; done
 	for r in $(routers); do
 		wait_for 15 is_up "$r" || { fail "pim6d on $r did not start: $(tail -1 "$WORKDIR/$r.log")"; return 1; }
@@ -378,6 +941,7 @@ stop() {
 		[ -f "$WORKDIR/$r.pid" ] && kill "$(cat "$WORKDIR/$r.pid")" 2>/dev/null
 	done
 	sleep 1
+	[ ! -d "$FRR_RUNDIR/$FRR_NS" ] || frr_stop
 	for b in ${BOXES:-$(cat "$WORKDIR/boxes" 2>/dev/null)}; do box_destroy "$b"; done
 	links_destroy
 	host_restore
@@ -394,8 +958,15 @@ check_sanitizer() {
 
 run_one() {
 	print "$1"
+	case $1 in frr-rp|pim6d-rp)
+		if [ ! -x "$FRR_LIB/pim6d" ]; then
+			skip "$1: no FRR pim6d in $FRR_LIB"
+			return 0
+		fi ;;
+	esac
 	rm -rf "$WORKDIR"
 	FAILED=0
+	FRR_BOX=
 	if start "$1"; then
 		"check_$(echo "$1" | tr - _)"
 		for r in $(routers); do
@@ -424,6 +995,12 @@ NS=pim6_${SLOT}_
 NS_GROUP=pimsix$(echo "$SLOT" | tr 0-9 a-j)
 LANS=
 BOXES=
+FRR_BOX=
+FRR_LIB=${FRR_LIB:-/usr/lib/frr}
+FRR_USER=${FRR_USER:-frr}
+FRR_RUNDIR=${FRR_RUNDIR:-/var/run/frr}
+FRR_NS=pimf6$SLOT
+VTYSH=${VTYSH:-/usr/bin/vtysh}
 WORKDIR=${WORKDIR:-/tmp/pimd-lab6.$SLOT}
 [ "$(id -u)" = 0 ] || die "must be root"
 trap 'stop; exit 1' INT TERM
