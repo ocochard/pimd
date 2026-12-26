@@ -42,8 +42,8 @@ static void my_assert_metric       (mrtentry_t *mrt,
 static void spt_assert_metric      (mrtentry_t *mrt,
 				    uint32_t *preference,
 				    uint32_t *metric);
-static int  assert_send            (uint32_t source,
-				    uint32_t group,
+static int  assert_send            (pim_addr_t source,
+				    pim_addr_t group,
 				    vifi_t vifi,
 				    uint32_t preference,
 				    uint32_t metric);
@@ -70,14 +70,14 @@ int assert_winner_is_me(mrtentry_t *mrt, vifi_t vifi)
 {
     struct assert_state *as = assert_state(mrt, vifi);
 
-    return as && as->winner != INADDR_ANY_N && as->is_winner;
+    return as && !addr_is_any(as->winner) && as->is_winner;
 }
 
 int assert_lost_on(mrtentry_t *mrt, vifi_t vifi)
 {
     struct assert_state *as = assert_state(mrt, vifi);
 
-    return as && as->winner != INADDR_ANY_N && !as->is_winner;
+    return as && !addr_is_any(as->winner) && !as->is_winner;
 }
 
 /*
@@ -157,7 +157,7 @@ static void assert_update_flag(mrtentry_t *mrt)
 	return;
 
     for (vifi = 0; vifi < numvifs; vifi++) {
-	if (mrt->asserts[vifi].winner != INADDR_ANY_N) {
+	if (!addr_is_any(mrt->asserts[vifi].winner)) {
 	    mrt->flags |= MRTF_ASSERTED;
 	    return;
 	}
@@ -166,7 +166,7 @@ static void assert_update_flag(mrtentry_t *mrt)
 
 /* Actions A1 and A3: we sent the Assert, so we own the interface until
  * Assert_Time, and rearm short of it to resend before the losers time out. */
-static void assert_won(mrtentry_t *mrt, vifi_t vifi, uint32_t source,
+static void assert_won(mrtentry_t *mrt, vifi_t vifi, pim_addr_t source,
 		       uint32_t preference, uint32_t metric)
 {
     struct assert_state *as = assert_state(mrt, vifi);
@@ -174,7 +174,7 @@ static void assert_won(mrtentry_t *mrt, vifi_t vifi, uint32_t source,
     /* An interface with no address of its own has none to win an election
      * with, and a zero winner reads back as NoInfo, which would leave the
      * timer running with nothing to expire. */
-    if (!as || uvifs[vifi].uv_lcl_addr == INADDR_ANY_N)
+    if (!as || addr_is_any(uvifs[vifi].uv_lcl_addr))
 	return;
 
     as->winner     = uvifs[vifi].uv_lcl_addr;
@@ -196,7 +196,7 @@ static void assert_won(mrtentry_t *mrt, vifi_t vifi, uint32_t source,
 
 /* Actions A2 and A6: store the new winner and what it won with, and hold it
  * for Assert_Time.  The metric is the winner's, never ours to advertise. */
-static void assert_lost(mrtentry_t *mrt, vifi_t vifi, uint32_t winner,
+static void assert_lost(mrtentry_t *mrt, vifi_t vifi, pim_addr_t winner,
 			uint32_t preference, uint32_t metric)
 {
     struct assert_state *as = assert_state(mrt, vifi);
@@ -215,7 +215,7 @@ static void assert_lost(mrtentry_t *mrt, vifi_t vifi, uint32_t winner,
     IF_DEBUG(DEBUG_PIM_ASSERT)
 	logit(LOG_INFO, 0, "Assert lost on %s for group %s, winner %s",
 	      uvifs[vifi].uv_name,
-	      INET_FMT(mrt->group ? mrt->group->group : INADDR_ANY_N),
+	      INET_FMT(mrt->group ? mrt->group->group : ADDR_ANY),
 	      INET_FMT(winner));
 }
 
@@ -227,11 +227,11 @@ static void assert_noinfo(mrtentry_t *mrt, vifi_t vifi)
     if (!as)
 	return;
 
-    as->winner     = INADDR_ANY_N;
+    as->winner = ADDR_ANY;
     as->is_winner  = FALSE;
     as->preference = 0;
     as->metric     = 0;
-    as->source     = INADDR_ANY_N;
+    as->source = ADDR_ANY;
     as->expires    = 0;
     assert_update_flag(mrt);
 }
@@ -276,7 +276,7 @@ pim_nbr_entry_t *assert_rpf_prime(mrtentry_t *mrt, pim_nbr_entry_t *mrib)
     /* assert_lost_on(), spelled out on the slot itself so that the slot
      * is fetched once and tested where it is used: asked twice, Coverity
      * could not see that the first answer rules a NULL out (CID 1680417) */
-    if (!as || as->winner == INADDR_ANY_N || as->is_winner)
+    if (!as || addr_is_any(as->winner) || as->is_winner)
 	return mrib;
 
     nbr = find_pim_nbr_on_vif(mrt->incoming, as->winner);
@@ -420,7 +420,7 @@ int age_asserts(mrtentry_t *mrt, int timers_only)
 	struct assert_state *as = &mrt->asserts[vifi];
 	uint32_t preference, metric;
 
-	if (as->winner == INADDR_ANY_N)
+	if (addr_is_any(as->winner))
 	    continue;
 
 	if (!timers_only && !as->is_winner && vifi != mrt->incoming) {
@@ -466,7 +466,7 @@ int age_asserts(mrtentry_t *mrt, int timers_only)
  * interface off for the rest of Assert_Time costs up to three minutes of
  * complete loss for nothing.
  */
-static void assert_forget_winner(mrtentry_t *mrt, vifi_t vifi, uint32_t addr,
+static void assert_forget_winner(mrtentry_t *mrt, vifi_t vifi, pim_addr_t addr,
 				 const char *why)
 {
     struct assert_state *as;
@@ -484,7 +484,7 @@ static void assert_forget_winner(mrtentry_t *mrt, vifi_t vifi, uint32_t addr,
      * well be some other router's, which is what two interfaces numbered
      * out of the same private range look like. */
     as = assert_state(mrt, vifi);
-    if (!as || as->winner != addr)
+    if (!as || !addr_eq(as->winner, addr))
 	return;
 
     if (assert_clear(mrt, vifi)) {
@@ -551,12 +551,12 @@ void assert_vif_gone(mrtentry_t *mrt, vifi_t vifi)
     assert_noinfo(mrt, vifi);
 }
 
-void assert_neighbor_gone(vifi_t vifi, uint32_t addr, const char *why)
+void assert_neighbor_gone(vifi_t vifi, pim_addr_t addr, const char *why)
 {
     grpentry_t *grp, *grp_next;
     mrtentry_t *mrt, *mrt_next;
 
-    if (addr == INADDR_ANY_N || vifi >= numvifs)
+    if (addr_is_any(addr) || vifi >= numvifs)
 	return;
 
     /* Every mrtentry_t is either a group's grp_route or on its mrtlink, so
@@ -595,7 +595,7 @@ void assert_neighbor_gone(vifi_t vifi, uint32_t addr, const char *why)
  * this machine's and the state it would have kept had no entry to live on.
  */
 static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
-			  uint32_t src, uint32_t source, uint32_t group,
+			  pim_addr_t src, pim_addr_t source, pim_addr_t group,
 			  uint32_t assert_preference, uint32_t assert_metric)
 {
     struct assert_view view;
@@ -791,7 +791,7 @@ static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
 	     * its last alternative being the Loser state just stored; pimd
 	     * used to ask it only when data from S reached it, so without
 	     * data the entry stayed an RPT forwarder. */
-	    if (!wc && view.winner == 0) {
+	    if (!wc && addr_is_any(view.winner)) {
 		int spt = own->flags & MRTF_SPT;
 
 		/* PruneDesired(S,G,rpt) can go true with the bit, wherever
@@ -829,11 +829,11 @@ static int assert_machine(mrtentry_t *mrt, mrtentry_t *own, vifi_t vifi, int wc,
     }
 }
 
-int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
+int receive_pim_assert(pim_addr_t src, pim_addr_t dst, char *msg, size_t len)
 {
     vifi_t vifi;
     pim_sg_msg_t as;
-    uint32_t source, group;
+    pim_addr_t source, group;
     mrtentry_t *sg, *wc;
     struct uvif *v;
     uint32_t assert_preference;
@@ -857,7 +857,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
     }
 
     /* Checksum */
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(src, dst, msg, len))
 	return FALSE;
 
     v = &uvifs[vifi];
@@ -928,7 +928,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
      * not a host address and has to stay allowed: it is what tells
      * receive_pim_assert() below that there is no (S,G) machine to run.
      */
-    if (!IN_MULTICAST(ntohl(group))) {
+    if (!addr_is_mcast(group)) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, %s is not a multicast group",
 		  INET_FMT(src), v->uv_name,
@@ -937,7 +937,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
 	return FALSE;
     }
 
-    if (source != INADDR_ANY_N && !inet_valid_host(source)) {
+    if (!addr_is_any(source) && !inet_valid_host(source)) {
 	IF_DEBUG(DEBUG_PIM_ASSERT)
 	    logit(LOG_NOTICE, 0, "Ignoring Assert from %s on %s, %s is not a valid source",
 		  INET_FMT(src), v->uv_name,
@@ -960,12 +960,12 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
      * so a router holding both (S,G) and (*,G) state for a group could keep
      * assert state for only one of the two per interface.
      */
-    wc = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
-    sg = source != INADDR_ANY_N
+    wc = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
+    sg = !addr_is_any(source)
 	? find_route(source, group, MRTF_SG, DONT_CREATE)
 	: NULL;
 
-    if (source != INADDR_ANY_N) {
+    if (!addr_is_any(source)) {
 	/* NoInfo before the message is the other half of what sec. 4.6.2
 	 * asks: state we already hold on this interface keeps the (*,G)
 	 * machine out even where this message changes nothing. */
@@ -989,7 +989,7 @@ int receive_pim_assert(uint32_t src, uint32_t dst, char *msg, size_t len)
 
 /* The wire half, shared by an Assert and the AssertCancel that is one with
  * an infinite metric, sec. 4.6.4. */
-static int assert_send(uint32_t source, uint32_t group, vifi_t vifi,
+static int assert_send(pim_addr_t source, pim_addr_t group, vifi_t vifi,
 		       uint32_t preference, uint32_t metric)
 {
     struct pim_writer w;
@@ -1015,7 +1015,7 @@ static int assert_send(uint32_t source, uint32_t group, vifi_t vifi,
 	      INET_FMT(group),
 	      INET_FMT(source));
 
-    send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr, allpimrouters_group,
+    send_pim(pim_send_buf, &uvifs[vifi], allpimrouters_group,
 	     PIM_ASSERT, pim_writer_used(&w, start));
 
     return TRUE;
@@ -1027,7 +1027,7 @@ static int assert_send(uint32_t source, uint32_t group, vifi_t vifi,
  * claims it, so record ourselves as the winner there and arm the timer that
  * makes us resend before the losers give the interface back.
  */
-int send_pim_assert(uint32_t source, uint32_t group, vifi_t vifi, mrtentry_t *mrt)
+int send_pim_assert(pim_addr_t source, pim_addr_t group, vifi_t vifi, mrtentry_t *mrt)
 {
     uint32_t local_preference;
     uint32_t local_metric;

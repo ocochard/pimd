@@ -50,7 +50,7 @@
 struct bfd_session {
     struct bfd_session *next;
     vifi_t	   vifi;
-    uint32_t	   addr;		/* the neighbor's primary address */
+    pim_addr_t	   addr;		/* the neighbor's primary address */
     enum bfd_state state;		/* bfd.SessionState ... of sec. 6.8.1 */
     enum bfd_state remote_state;
     uint32_t	   local_disc;
@@ -109,21 +109,32 @@ static const char *bfd_diag_name(uint8_t diag)
  */
 int bfd_socket(int tx)
 {
-    struct sockaddr_in sin;
+    struct sockaddr_storage ss;
     int sd, err, tries;
 
-    sd = socket(AF_INET, SOCK_DGRAM, 0);
+    sd = socket(PIM_AF, SOCK_DGRAM, 0);
     if (sd < 0)
 	return -1;
 
-    memset(&sin, 0, sizeof(sin));
-    sin.sin_family      = AF_INET;
-    sin.sin_addr.s_addr = INADDR_ANY;
+#if PIM_IPV == 6
+    {
+	int on = 1;
+
+	/* The port over IPv4 is pimd's */
+	if (setsockopt(sd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on)) < 0) {
+	    err = errno;
+	    close(sd);
+	    errno = err;
+	    return -1;
+	}
+    }
+#endif
 
     for (tries = tx ? 16 : 1; tries > 0; tries--) {
-	sin.sin_port = htons(tx ? BFD_SRC_PORT_MIN + arc4random() % BFD_SRC_PORT_NUM
-				: BFD_PORT);
-	if (!bind(sd, (struct sockaddr *)&sin, sizeof(sin)))
+	uint16_t port = tx ? BFD_SRC_PORT_MIN + arc4random() % BFD_SRC_PORT_NUM : BFD_PORT;
+	socklen_t len = addr_to_sa(&ss, ADDR_ANY, htons(port), 0);
+
+	if (!bind(sd, (struct sockaddr *)&ss, len))
 	    return sd;
 	if (errno != EADDRINUSE)
 	    break;
@@ -156,49 +167,44 @@ static void bfd_tx_schedule(struct bfd_session *ses)
 					    uv->uv_bfd_mult, arc4random());
 }
 
-/* Send what the session is at now, answering a Poll with @final */
-static void bfd_send(struct bfd_session *ses, int final)
+/*
+ * One packet to @addr, a neighbor on the link of @uv, from the address of
+ * that VIF: the other end finds its session by it, and the kernel left to
+ * itself may name another one the interface has.
+ */
+#if PIM_IPV == 6
+static ssize_t bfd_sendto(const struct uvif *uv, pim_addr_t addr, uint8_t *pkt, size_t len)
 {
-    struct uvif *uv = &uvifs[ses->vifi];
+    return k_send6(bfd_tx_socket, pkt, len, uv->uv_lcl_addr, addr, BFD_PORT,
+		   uv->uv_ifindex, BFD_TTL, 0xc0);
+}
+#else
+static ssize_t bfd_sendto(const struct uvif *uv, pim_addr_t addr, uint8_t *pkt, size_t len)
+{
     union {
 	struct cmsghdr hdr;
 	char buf[CMSG_SPACE(64)];
     } cmsg;
-    uint8_t pkt[BFD_LEN];
     struct sockaddr_in to;
     struct msghdr msgh;
-    struct bfd_msg msg;
     struct iovec iov;
-
-    memset(&msg, 0, sizeof(msg));
-    msg.diag            = ses->diag;
-    msg.state           = (uint8_t)ses->state;
-    msg.flags           = final ? BFD_FLAG_FINAL : ses->poll ? BFD_FLAG_POLL : 0;
-    msg.detect_mult     = uv->uv_bfd_mult;
-    msg.my_disc         = ses->local_disc;
-    msg.your_disc       = ses->remote_disc;
-    msg.desired_min_tx  = ses->desired_min_tx;
-    msg.required_min_rx = uv->uv_bfd_interval * 1000;
-    bfd_encode(pkt, &msg);
 
     memset(&to, 0, sizeof(to));
     to.sin_family      = AF_INET;
 #ifdef HAVE_SA_LEN
     to.sin_len         = sizeof(to);
 #endif
-    to.sin_addr.s_addr = ses->addr;
+    to.sin_addr.s_addr = addr;
     to.sin_port        = htons(BFD_PORT);
 
     iov.iov_base = pkt;
-    iov.iov_len  = sizeof(pkt);
+    iov.iov_len  = len;
     memset(&msgh, 0, sizeof(msgh));
     msgh.msg_name    = &to;
     msgh.msg_namelen = sizeof(to);
     msgh.msg_iov     = &iov;
     msgh.msg_iovlen  = 1;
 
-    /* The other end finds its session by this address, and the kernel left to
-     * itself may name another one the interface has */
     memset(&cmsg, 0, sizeof(cmsg));
 #if defined(IP_SENDSRCADDR)
     msgh.msg_control          = cmsg.buf;
@@ -224,9 +230,31 @@ static void bfd_send(struct bfd_session *ses, int final)
     }
 #endif
 
+    return sendmsg(bfd_tx_socket, &msgh, 0);
+}
+#endif
+
+/* Send what the session is at now, answering a Poll with @final */
+static void bfd_send(struct bfd_session *ses, int final)
+{
+    struct uvif *uv = &uvifs[ses->vifi];
+    uint8_t pkt[BFD_LEN];
+    struct bfd_msg msg;
+
+    memset(&msg, 0, sizeof(msg));
+    msg.diag            = ses->diag;
+    msg.state           = (uint8_t)ses->state;
+    msg.flags           = final ? BFD_FLAG_FINAL : ses->poll ? BFD_FLAG_POLL : 0;
+    msg.detect_mult     = uv->uv_bfd_mult;
+    msg.my_disc         = ses->local_disc;
+    msg.your_disc       = ses->remote_disc;
+    msg.desired_min_tx  = ses->desired_min_tx;
+    msg.required_min_rx = uv->uv_bfd_interval * 1000;
+    bfd_encode(pkt, &msg);
+
     /* A path that is down fails here, which is what the other end's silence
      * is about to say as well */
-    if (sendmsg(bfd_tx_socket, &msgh, 0) < 0) {
+    if (bfd_sendto(uv, ses->addr, pkt, sizeof(pkt)) < 0) {
 	IF_DEBUG(DEBUG_BFD)
 	    logit(LOG_DEBUG, errno, "BFD: failed sending to %s on %s",
 		  INET_FMT(ses->addr), uv->uv_name);
@@ -269,12 +297,12 @@ static void bfd_set_state(struct bfd_session *ses, enum bfd_state state, uint8_t
     bfd_send(ses, FALSE);
 }
 
-static struct bfd_session *bfd_find(vifi_t vifi, uint32_t addr)
+static struct bfd_session *bfd_find(vifi_t vifi, pim_addr_t addr)
 {
     struct bfd_session *ses;
 
     for (ses = bfd_sessions; ses; ses = ses->next) {
-	if (ses->vifi == vifi && ses->addr == addr)
+	if (ses->vifi == vifi && addr_eq(ses->addr, addr))
 	    return ses;
     }
 
@@ -287,7 +315,7 @@ static struct bfd_session *bfd_find(vifi_t vifi, uint32_t addr)
  * given: sec. 6.8.6 selects by it alone, and this says more, the address and
  * the interface being the only thing single hop sessions differ by.
  */
-static void bfd_receive(vifi_t vifi, uint32_t from, const uint8_t *buf, size_t len)
+static void bfd_receive(vifi_t vifi, pim_addr_t from, const uint8_t *buf, size_t len)
 {
     struct bfd_session *ses;
     enum bfd_state old, new;
@@ -377,7 +405,7 @@ static void bfd_schedule(void)
 static void bfd_drain(void)
 {
     uint8_t buf[256];
-    uint32_t from;
+    pim_addr_t from;
     ssize_t len;
     vifi_t vifi;
     int i, ttl;
@@ -459,7 +487,9 @@ static void bfd_run(void *arg)
 /* Both sockets, on the first neighbor that wants a session */
 static int bfd_open(void)
 {
+#if PIM_IPV == 4
     int val;
+#endif
 
     if (bfd_rx_socket >= 0)
 	return TRUE;
@@ -482,6 +512,7 @@ static int bfd_open(void)
     k_set_recvif(bfd_rx_socket, TRUE);
     k_set_recvttl(bfd_rx_socket, TRUE);
 
+#if PIM_IPV == 4		/* and with each packet over IPv6, see bfd_sendto() */
     val = BFD_TTL;
     if (setsockopt(bfd_tx_socket, IPPROTO_IP, IP_TTL, &val, sizeof(val)) < 0) {
 	logit(LOG_WARNING, errno, "BFD: failed setting a TTL of %d", BFD_TTL);
@@ -491,6 +522,7 @@ static int bfd_open(void)
     val = IPTOS_PREC_INTERNETCONTROL;
     if (setsockopt(bfd_tx_socket, IPPROTO_IP, IP_TOS, &val, sizeof(val)) < 0)
 	logit(LOG_WARNING, errno, "BFD: failed setting the TOS of its packets");
+#endif
 
     if (register_input_handler(bfd_rx_socket, bfd_read) < 0) {
 	logit(LOG_WARNING, 0, "BFD: failed registering its handler");
@@ -513,7 +545,7 @@ static int bfd_open(void)
 
 /* A new neighbor, or one that has restarted, whose session starts over with
  * it: the old one would be lost to its first packet, RFC 5882 sec. 3.3. */
-void bfd_session_add(vifi_t vifi, uint32_t addr)
+void bfd_session_add(vifi_t vifi, pim_addr_t addr)
 {
     struct uvif *uv = &uvifs[vifi];
     struct bfd_session *ses, *other;
@@ -561,12 +593,12 @@ void bfd_session_add(vifi_t vifi, uint32_t addr)
  * The neighbor is going.  Unless it is BFD that found it lost, and has told
  * the other end already, say that this is on purpose.
  */
-void bfd_session_del(vifi_t vifi, uint32_t addr)
+void bfd_session_del(vifi_t vifi, pim_addr_t addr)
 {
     struct bfd_session **prev, *ses;
 
     for (prev = &bfd_sessions; (ses = *prev); prev = &ses->next) {
-	if (ses->vifi != vifi || ses->addr != addr)
+	if (ses->vifi != vifi || !addr_eq(ses->addr, addr))
 	    continue;
 
 	if (!ses->lost) {
@@ -611,7 +643,7 @@ int dump_bfd(FILE *fp)
 
 	struct ipc_field row[] = {
 	    IPC_STR("Interface",  -16, uv->uv_name),
-	    IPC_STR("Neighbor",	  -15, INET_FMT(ses->addr)),
+	    IPC_STR("Neighbor",	  ADDR_COL, INET_FMT(ses->addr)),
 	    IPC_STR("State",	   -9, bfd_state_name(ses->state)),
 	    IPC_NUM("Interval",	    8, MAX(ses->desired_min_tx, ses->remote_min_rx) / 1000),
 	    IPC_NUM("Detect",	    8, detect),

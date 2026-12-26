@@ -51,6 +51,7 @@
 #include <netinet/in.h>
 
 #include SOURCE
+#include "addr.h"
 
 uint32_t nondet_uint32_t(void);
 
@@ -64,11 +65,11 @@ struct metric {
     uint32_t rpt;		/* rpt_bit_flag, 0 or 1 */
     uint32_t pref;		/* metric_preference, 31 bits */
     uint32_t route;		/* route_metric */
-    uint8_t  addr[4];		/* ip_address, as it goes on the wire */
+    uint8_t  addr[A];		/* ip_address, as it goes on the wire */
 };
 
 /* The wire's preference field: the RPT bit on top of 31 bits of preference */
-static struct metric metric_of(uint32_t preference, uint32_t route, uint32_t addr)
+static struct metric metric_of(uint32_t preference, uint32_t route, pim_addr_t addr)
 {
     struct metric m;
 
@@ -91,7 +92,7 @@ static int spec_wins(const struct metric *a, const struct metric *b)
 	return a->pref < b->pref;
     if (a->route != b->route)
 	return a->route < b->route;
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < (int)A; i++) {
 	if (a->addr[i] != b->addr[i])
 	    return a->addr[i] > b->addr[i];
     }
@@ -99,15 +100,17 @@ static int spec_wins(const struct metric *a, const struct metric *b)
     return 0;
 }
 
-static int wins(uint32_t p1, uint32_t m1, uint32_t a1, uint32_t p2, uint32_t m2, uint32_t a2)
+static int wins(uint32_t p1, uint32_t m1, pim_addr_t a1, uint32_t p2, uint32_t m2, pim_addr_t a2)
 {
     return compare_metrics(p1, m1, a1, p2, m2, a2);
 }
 
 void proof_spec(void)
 {
-    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t(), a1 = nondet_uint32_t();
-    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t(), a2 = nondet_uint32_t();
+    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t();
+    pim_addr_t a1 = nondet_pim_addr_t();
+    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t();
+    pim_addr_t a2 = nondet_pim_addr_t();
     struct metric x = metric_of(p1, m1, a1), y = metric_of(p2, m2, a2);
     int r = wins(p1, m1, a1, p2, m2, a2);
 
@@ -117,20 +120,25 @@ void proof_spec(void)
 
 void proof_strict(void)
 {
-    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t(), a1 = nondet_uint32_t();
-    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t(), a2 = nondet_uint32_t();
+    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t();
+    pim_addr_t a1 = nondet_pim_addr_t();
+    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t();
+    pim_addr_t a2 = nondet_pim_addr_t();
     int ab = wins(p1, m1, a1, p2, m2, a2);
     int ba = wins(p2, m2, a2, p1, m1, a1);
 
     __CPROVER_assert(!(ab && ba), "two routers never both win");
-    __CPROVER_assert(a1 == a2 || ab || ba, "of two routers, one wins");
+    __CPROVER_assert(addr_eq(a1, a2) || ab || ba, "of two routers, one wins");
 }
 
 void proof_transitive(void)
 {
-    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t(), a1 = nondet_uint32_t();
-    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t(), a2 = nondet_uint32_t();
-    uint32_t p3 = nondet_uint32_t(), m3 = nondet_uint32_t(), a3 = nondet_uint32_t();
+    uint32_t p1 = nondet_uint32_t(), m1 = nondet_uint32_t();
+    pim_addr_t a1 = nondet_pim_addr_t();
+    uint32_t p2 = nondet_uint32_t(), m2 = nondet_uint32_t();
+    pim_addr_t a2 = nondet_pim_addr_t();
+    uint32_t p3 = nondet_uint32_t(), m3 = nondet_uint32_t();
+    pim_addr_t a3 = nondet_pim_addr_t();
 
     __CPROVER_assume(wins(p1, m1, a1, p2, m2, a2));
     __CPROVER_assume(wins(p2, m2, a2, p3, m3, a3));
@@ -140,8 +148,8 @@ void proof_transitive(void)
 void proof_cancel(void)
 {
     uint32_t p = nondet_uint32_t(), m = nondet_uint32_t();
-    uint32_t a1 = nondet_uint32_t(), a2 = nondet_uint32_t();
-    struct metric inf = metric_of(PIM_ASSERT_INFINITE_PREFERENCE, PIM_ASSERT_INFINITE_METRIC, 0);
+    pim_addr_t a1 = nondet_pim_addr_t(), a2 = nondet_pim_addr_t();
+    struct metric inf = metric_of(PIM_ASSERT_INFINITE_PREFERENCE, PIM_ASSERT_INFINITE_METRIC, ADDR_ANY);
 
     __CPROVER_assert(inf.rpt == 1 && inf.pref == 0x7fffffff && inf.route == 0xffffffff,
 		     "pimd.h spells infinite_assert_metric() as {1, infinity, infinity}");
@@ -176,9 +184,9 @@ static int spec_decide(const struct assert_view *v)
     int rpt = (v->pref & PIM_ASSERT_RPT_BIT) != 0;
     int cancel = v->pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 	v->metric == PIM_ASSERT_INFINITE_METRIC;
-    int noinfo = v->winner == 0;
+    int noinfo = addr_is_any(v->winner);
     int winner = !noinfo && v->is_winner;
-    int from_winner = !noinfo && v->src == v->winner;
+    int from_winner = !noinfo && addr_eq(v->src, v->winner);
     /* "better than the current winner's", strictly: the winner sending its
      * own metric again is not preferred over itself */
     int preferred = !noinfo &&
@@ -279,14 +287,14 @@ void proof_decide(void)
     v.has_state    = nondet_uint32_t() & 1;
     v.spt          = nondet_uint32_t() & 1;
     v.has_upstream = nondet_uint32_t() & 1;
-    v.winner       = nondet_uint32_t();
+    v.winner       = nondet_pim_addr_t();
     v.is_winner    = nondet_uint32_t() & 1;
     v.win_pref     = nondet_uint32_t();
     v.win_metric   = nondet_uint32_t();
     v.my_pref      = nondet_uint32_t();
     v.my_metric    = nondet_uint32_t();
-    v.my_addr      = nondet_uint32_t();
-    v.src          = nondet_uint32_t();
+    v.my_addr      = nondet_pim_addr_t();
+    v.src          = nondet_pim_addr_t();
     v.pref         = nondet_uint32_t();
     v.metric       = nondet_uint32_t();
 
@@ -295,28 +303,28 @@ void proof_decide(void)
      * Assert is never from this router.  And what the tables leave out: my_assert_metric is not
      * infinite on a downstream interface, and nothing wins upstream, where
      * this router has no RPF neighbor only while it has no route. */
-    __CPROVER_assume(v.has_state || v.winner == 0);
-    __CPROVER_assume(!v.is_winner || v.winner == v.my_addr);
-    __CPROVER_assume(v.src != v.my_addr && v.src != 0);
+    __CPROVER_assume(v.has_state || addr_is_any(v.winner));
+    __CPROVER_assume(!v.is_winner || addr_eq(v.winner, v.my_addr));
+    __CPROVER_assume(!addr_eq(v.src, v.my_addr) && !addr_is_any(v.src));
     /* my_assert_metric(): spt_assert_metric, RPT bit clear, where the
      * (S,G) machine has SPTbit; rpt_assert_metric, bit set, otherwise */
     __CPROVER_assume(((v.my_pref & PIM_ASSERT_RPT_BIT) == 0) == (!v.wc && v.spt));
     __CPROVER_assume(!(v.my_pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 		       v.my_metric == PIM_ASSERT_INFINITE_METRIC));
     __CPROVER_assume(v.where != ASSERT_UPSTREAM || (v.has_state && v.has_upstream &&
-						    !(v.winner && v.is_winner)));
+						    !(!addr_is_any(v.winner) && v.is_winner)));
     /* And what assert_decide() itself keeps true of the state it leaves,
      * which is why it is not proven here: no transition stores an
      * infinite metric as the winner's, and the (S,G) machine stores no
      * winner off an Assert with the RPT bit on its RPF interface. */
-    __CPROVER_assume(v.winner == 0 || !(v.win_pref == PIM_ASSERT_INFINITE_PREFERENCE &&
+    __CPROVER_assume(addr_is_any(v.winner) || !(v.win_pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 					v.win_metric == PIM_ASSERT_INFINITE_METRIC));
-    __CPROVER_assume(!(v.where == ASSERT_UPSTREAM && !v.wc && v.winner) ||
+    __CPROVER_assume(!(v.where == ASSERT_UPSTREAM && !v.wc && !addr_is_any(v.winner)) ||
 		     !(v.win_pref & PIM_ASSERT_RPT_BIT));
 
     got  = assert_decide(&v);
     want = spec_decide(&v);
-    noinfo = v.winner == 0;
+    noinfo = addr_is_any(v.winner);
     winner = !noinfo && v.is_winner;
 
     __CPROVER_assert(!(!v.wc && v.where == ASSERT_DOWNSTREAM && noinfo) || got == want,
@@ -366,25 +374,25 @@ void proof_order(void)
     v.has_state    = nondet_uint32_t() & 1;
     v.spt          = nondet_uint32_t() & 1;
     v.has_upstream = nondet_uint32_t() & 1;
-    v.winner       = nondet_uint32_t();
+    v.winner       = nondet_pim_addr_t();
     v.is_winner    = nondet_uint32_t() & 1;
     v.win_pref     = nondet_uint32_t();
     v.win_metric   = nondet_uint32_t();
     v.my_pref      = nondet_uint32_t();
     v.my_metric    = nondet_uint32_t();
-    v.my_addr      = nondet_uint32_t();
-    v.src          = nondet_uint32_t();
+    v.my_addr      = nondet_pim_addr_t();
+    v.src          = nondet_pim_addr_t();
     v.pref         = nondet_uint32_t();
     v.metric       = nondet_uint32_t();
 
-    __CPROVER_assume(v.has_state || v.winner == 0);
-    __CPROVER_assume(!v.is_winner || v.winner == v.my_addr);
-    __CPROVER_assume(v.src != v.my_addr && v.src != 0);
+    __CPROVER_assume(v.has_state || addr_is_any(v.winner));
+    __CPROVER_assume(!v.is_winner || addr_eq(v.winner, v.my_addr));
+    __CPROVER_assume(!addr_eq(v.src, v.my_addr) && !addr_is_any(v.src));
     __CPROVER_assume(((v.my_pref & PIM_ASSERT_RPT_BIT) == 0) == (v.spt != 0));
 
     act    = assert_decide(&v);
     rc     = assert_rc(act, v.pref, v.metric);
-    held   = v.winner != 0;
+    held   = !addr_is_any(v.winner);
     runs   = assert_wc_may_run(held, rc);
     cancel = v.pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 	v.metric == PIM_ASSERT_INFINITE_METRIC;

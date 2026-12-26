@@ -68,14 +68,14 @@ struct priv_req {
     uint32_t	op;
     union {
 	uint32_t	  sock;		/* enum priv_sock		*/
-	struct vifctl	  vc;
+	kern_vif_t	  vc;
 	struct {
 	    uint32_t	  vifi;
-	    struct vifctl vc;		/* Linux wants the whole thing	*/
+	    kern_vif_t	  vc;		/* Linux wants the whole thing	*/
 	} delvif;
-	struct mfcctl	  mc;
-	struct sioc_vif_req vreq;
-	struct sioc_sg_req  sgreq;
+	kern_mfc_t	  mc;
+	kern_vifcnt_t	  vreq;
+	kern_sgcnt_t	  sgreq;
 	char		  ifname[IFNAMSIZ];
 	struct {
 	    int32_t	  severity;
@@ -91,8 +91,8 @@ struct priv_rep {
     int32_t	err;
     uint32_t	count;			/* records below, or an ifindex	*/
     union {
-	struct sioc_vif_req vreq;
-	struct sioc_sg_req  sgreq;
+	kern_vifcnt_t	    vreq;
+	kern_sgcnt_t	    sgreq;
 	struct priv_ifrec   ifrec[PRIV_IFREC_MAX];
     } u;
 };
@@ -493,7 +493,7 @@ int priv_mrt_done(void)
     return priv_call(&req, &rep, NULL);
 }
 
-int priv_add_vif(struct vifctl *vc)
+int priv_add_vif(kern_vif_t *vc)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -504,7 +504,7 @@ int priv_add_vif(struct vifctl *vc)
     return priv_call(&req, &rep, NULL);
 }
 
-int priv_del_vif(vifi_t vifi, struct vifctl *vc)
+int priv_del_vif(vifi_t vifi, kern_vif_t *vc)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -516,7 +516,7 @@ int priv_del_vif(vifi_t vifi, struct vifctl *vc)
     return priv_call(&req, &rep, NULL);
 }
 
-int priv_chg_mfc(struct mfcctl *mc)
+int priv_chg_mfc(kern_mfc_t *mc)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -527,7 +527,7 @@ int priv_chg_mfc(struct mfcctl *mc)
     return priv_call(&req, &rep, NULL);
 }
 
-int priv_del_mfc(struct mfcctl *mc)
+int priv_del_mfc(kern_mfc_t *mc)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -538,7 +538,7 @@ int priv_del_mfc(struct mfcctl *mc)
     return priv_call(&req, &rep, NULL);
 }
 
-int priv_vif_cnt(struct sioc_vif_req *vreq)
+int priv_vif_cnt(kern_vifcnt_t *vreq)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -554,7 +554,7 @@ int priv_vif_cnt(struct sioc_vif_req *vreq)
     return 0;
 }
 
-int priv_sg_cnt(struct sioc_sg_req *sgreq)
+int priv_sg_cnt(kern_sgcnt_t *sgreq)
 {
     struct priv_req req;
     struct priv_rep rep;
@@ -594,21 +594,11 @@ unsigned int priv_ifindex(const char *ifname)
  */
 struct priv_ifaddrs {
     struct ifaddrs	ifa;
-    struct sockaddr_in	addr;
-    struct sockaddr_in	netmask;
-    struct sockaddr_in	dstaddr;
+    struct sockaddr_storage addr;
+    struct sockaddr_storage netmask;
+    struct sockaddr_storage dstaddr;
     char		name[IFNAMSIZ];
 };
-
-static void ifrec_to_sockaddr(struct sockaddr_in *sin, uint32_t addr)
-{
-    memset(sin, 0, sizeof(*sin));
-#ifdef HAVE_SA_LEN
-    sin->sin_len = sizeof(*sin);
-#endif
-    sin->sin_family      = AF_INET;
-    sin->sin_addr.s_addr = addr;
-}
 
 int priv_getifaddrs(struct ifaddrs **ifap)
 {
@@ -679,16 +669,16 @@ int priv_getifaddrs(struct ifaddrs **ifap)
 	    e->ifa.ifa_flags = rec->flags;
 
 	    if (rec->have & PRIV_IFREC_ADDR) {
-		ifrec_to_sockaddr(&e->addr, rec->addr);
-		e->addr.sin_family = rec->family;
+		addr_to_sa(&e->addr, rec->addr, 0, 0);
+		e->addr.ss_family = rec->family;
 		e->ifa.ifa_addr = (struct sockaddr *)&e->addr;
 	    }
 	    if (rec->have & PRIV_IFREC_NETMASK) {
-		ifrec_to_sockaddr(&e->netmask, rec->netmask);
+		addr_to_sa(&e->netmask, rec->netmask, 0, 0);
 		e->ifa.ifa_netmask = (struct sockaddr *)&e->netmask;
 	    }
 	    if (rec->have & PRIV_IFREC_DSTADDR) {
-		ifrec_to_sockaddr(&e->dstaddr, rec->dstaddr);
+		addr_to_sa(&e->dstaddr, rec->dstaddr, 0, 0);
 		e->ifa.ifa_dstaddr = (struct sockaddr *)&e->dstaddr;
 	    }
 	}
@@ -1059,17 +1049,22 @@ static int parent_socket(uint32_t kind)
 
     switch (kind) {
     case PRIV_SOCK_IGMP:
+#if PIM_IPV == 4
 	sd = socket(AF_INET, SOCK_RAW, IPPROTO_IGMP);
+#else
+	sd = mld_socket();
+#endif
 	break;
 
     case PRIV_SOCK_PIM:
-	sd = socket(AF_INET, SOCK_RAW, IPPROTO_PIM);
+	sd = socket(PIM_AF, SOCK_RAW, IPPROTO_PIM);
 	break;
 
     case PRIV_SOCK_UDP:
-	sd = socket(AF_INET, SOCK_DGRAM, 0);
+	sd = socket(PIM_AF, SOCK_DGRAM, 0);
 	break;
 
+#if PIM_IPV == 4
     case PRIV_SOCK_AUTORP:
 	/* The one socket that arrives bound.  Auto-RP is UDP to port 496,
 	 * which is privileged, so the child could not bind it even where
@@ -1106,6 +1101,7 @@ static int parent_socket(uint32_t kind)
 	 */
 	sd = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
 	break;
+#endif
 
     case PRIV_SOCK_BFD:
     case PRIV_SOCK_BFD_TX:
@@ -1199,16 +1195,16 @@ static int parent_ifscan(int sd)
 	if (ifa->ifa_addr) {
 	    rec->family = ifa->ifa_addr->sa_family;
 	    rec->have  |= PRIV_IFREC_ADDR;
-	    if (ifa->ifa_addr->sa_family == AF_INET)
-		rec->addr = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
+	    if (ifa->ifa_addr->sa_family == PIM_AF)
+		rec->addr = addr_from_sa(ifa->ifa_addr);
 	}
-	if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
+	if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == PIM_AF) {
 	    rec->have |= PRIV_IFREC_NETMASK;
-	    rec->netmask = ((struct sockaddr_in *)ifa->ifa_netmask)->sin_addr.s_addr;
+	    rec->netmask = addr_from_sa(ifa->ifa_netmask);
 	}
-	if (ifa->ifa_dstaddr && ifa->ifa_dstaddr->sa_family == AF_INET) {
+	if (ifa->ifa_dstaddr && ifa->ifa_dstaddr->sa_family == PIM_AF) {
 	    rec->have |= PRIV_IFREC_DSTADDR;
-	    rec->dstaddr = ((struct sockaddr_in *)ifa->ifa_dstaddr)->sin_addr.s_addr;
+	    rec->dstaddr = addr_from_sa(ifa->ifa_dstaddr);
 	}
 
 	if (++n == PRIV_IFREC_MAX) {
@@ -1303,7 +1299,7 @@ static int parent_loop(int sd)
 	    break;
 
 	case PRIV_ADD_VIF:
-	    if (req.u.vc.vifc_vifi >= MAXVIFS) {
+	    if (KERN_VIF_INDEX(&req.u.vc) >= MAXVIFS) {
 		rep.rc  = -1;
 		rep.err = EINVAL;
 		break;
@@ -1326,9 +1322,9 @@ static int parent_loop(int sd)
 	case PRIV_CHG_MFC:
 	    /* The kernel checks this too, and is the one that matters; it is
 	     * checked here as well because a vif index out of a message is
-	     * the one field of an mfcctl that indexes anything, and this side
+	     * the one field of an MFC entry that indexes anything, and this side
 	     * is the boundary. */
-	    if (req.u.mc.mfcc_parent >= MAXVIFS) {
+	    if (KERN_MFC_PARENT(&req.u.mc) >= MAXVIFS) {
 		rep.rc  = -1;
 		rep.err = EINVAL;
 		break;

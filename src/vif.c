@@ -44,12 +44,21 @@
  * Helper macros
  */
 #define is_uv_subnet(src, v) \
-    ((((src) & (v)->uv_subnetmask) == (v)->uv_subnet) && \
-     (((v)->uv_subnetmask == 0xffffffff) || ((src) != (v)->uv_subnetbcast)))
+    addr_on_subnet((src), (v)->uv_subnet, (v)->uv_subnetmask, (v)->uv_subnetbcast)
 
 #define is_pa_subnet(src, p) \
-    ((((src) & (p)->pa_subnetmask) == (p)->pa_subnet) && \
-     (((p)->pa_subnetmask == 0xffffffff) || ((src) != (p)->pa_subnetbcast)))
+    addr_on_subnet((src), (p)->pa_subnet, (p)->pa_subnetmask, (p)->pa_subnetbcast)
+
+/* What the kernel calls the interface of the register vif */
+#if defined(__linux__) && PIM_IPV == 4
+#define REG_VIF_NAME	"pimreg"
+#elif defined(__linux__)
+#define REG_VIF_NAME	"pim6reg"
+#elif PIM_IPV == 4
+#define REG_VIF_NAME	"register_vif0"
+#else
+#define REG_VIF_NAME	"register_mif0"
+#endif
 
 /*
  * Exported variables.
@@ -61,6 +70,10 @@ int             phys_vif;       /* An enabled vif                           */
 int		udp_socket;	/* Since the honkin' kernel doesn't support
 				 * ioctls on raw IP sockets, we need a UDP
 				 * socket as well as our IGMP (raw) socket. */
+int		rx_ifindex;	/* The interface the message being handled
+				 * came in on, or 0: the only answer there is
+				 * to which link an IPv6 link-local address
+				 * is on.  Not set over IPv4. */
 int             total_interfaces; /* Number of all interfaces: including the
 				   * non-configured, but excluding the
 				   * loopback interface and the non-multicast
@@ -138,7 +151,7 @@ void init_vifs(void)
     udp_socket = igmp_socket;
 #else
     udp_socket = priv_enabled() ? priv_socket(PRIV_SOCK_UDP)
-				: socket(AF_INET, SOCK_DGRAM, 0);
+				: socket(PIM_AF, SOCK_DGRAM, 0);
     if (udp_socket < 0)
 	logit(LOG_ERR, errno, "UDP socket");
 #endif
@@ -230,11 +243,11 @@ void zero_vif(struct uvif *v, int t)
     v->uv_metric	= DEFAULT_METRIC;
     v->uv_threshold	= DEFAULT_THRESHOLD;
     v->uv_rate_limit	= t ? DEFAULT_REG_RATE_LIMIT : DEFAULT_PHY_RATE_LIMIT;
-    v->uv_lcl_addr	= INADDR_ANY_N;
-    v->uv_rmt_addr	= INADDR_ANY_N;
-    v->uv_subnet	= INADDR_ANY_N;
-    v->uv_subnetmask	= INADDR_ANY_N;
-    v->uv_subnetbcast	= INADDR_ANY_N;
+    v->uv_lcl_addr = ADDR_ANY;
+    v->uv_rmt_addr = ADDR_ANY;
+    v->uv_subnet = ADDR_ANY;
+    v->uv_subnetmask = ADDR_ANY;
+    v->uv_subnetbcast = ADDR_ANY;
     strlcpy(v->uv_name, "", IFNAMSIZ);
     v->uv_groups	= (struct listaddr *)NULL;
     v->uv_querier	= (struct listaddr *)NULL;
@@ -279,12 +292,10 @@ static int init_reg_vif(void)
 
 #ifdef __linux__
     if (mrt_table_id != 0)
-	snprintf(v->uv_name, sizeof(v->uv_name), "pimreg%u", mrt_table_id);
+	snprintf(v->uv_name, sizeof(v->uv_name), REG_VIF_NAME "%u", mrt_table_id);
     else
-	strlcpy(v->uv_name, "pimreg", sizeof(v->uv_name));
-#else
-    strlcpy(v->uv_name, "register_vif0", sizeof(v->uv_name));
 #endif /* __linux__ */
+	strlcpy(v->uv_name, REG_VIF_NAME, sizeof(v->uv_name));
 
     /* Use the address of the first available physical interface to
      * create the register vif.
@@ -618,12 +629,12 @@ static int update_reg_vif(vifi_t register_vifi)
  * netmask change leaves the address in place -- and costs nothing when it
  * does not.
  */
-static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
+static void renumber_vif(vifi_t vifi, pim_addr_t addr, pim_addr_t mask)
 {
     struct uvif *v = &uvifs[vifi];
-    uint32_t subnet;
+    pim_addr_t subnet;
 
-    if (addr == v->uv_lcl_addr && mask == v->uv_subnetmask)
+    if (addr_eq(addr, v->uv_lcl_addr) && addr_eq(mask, v->uv_subnetmask))
 	return;			/* Still the address the VIF was built on */
 
     /* Leave a VIF on a stale address rather than on one we would have
@@ -635,7 +646,7 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
 	return;
     }
 
-    subnet = addr & mask;
+    subnet = addr_and(addr, mask);
 
     /*
      * A VIF that is out of service has nothing to say goodbye with and
@@ -653,10 +664,7 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
 	v->uv_lcl_addr   = addr;
 	v->uv_subnet     = subnet;
 	v->uv_subnetmask = mask;
-	if (mask != htonl(0xfffffffe))
-	    v->uv_subnetbcast = subnet | ~mask;
-	else
-	    v->uv_subnetbcast = 0xffffffff;
+	v->uv_subnetbcast = addr_bcast(subnet, mask);
 
 	return;
     }
@@ -673,10 +681,7 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
     v->uv_lcl_addr   = addr;
     v->uv_subnet     = subnet;
     v->uv_subnetmask = mask;
-    if (mask != htonl(0xfffffffe))
-	v->uv_subnetbcast = subnet | ~mask;
-    else
-	v->uv_subnetbcast = 0xffffffff;
+    v->uv_subnetbcast = addr_bcast(subnet, mask);
 
     /* Back in service; the first Hello off the randomized timer start_vif()
      * arms carries the new address. */
@@ -689,30 +694,33 @@ static void renumber_vif(vifi_t vifi, uint32_t addr, uint32_t mask)
  * built on, in the order getifaddrs() gives them: what the Address List
  * option of RFC 7761 sec. 4.3.4 advertises, so that a neighbor whose route
  * names one of them as next hop knows the Join goes to primary.  At most
- * MAX_SECADDRS are written to list, but the count returned is of all of
- * them, so that the one caller that reports a longer list can; the poll
- * below runs every tick and would repeat it.
+ * MAX_SECADDRS are written to list, and their prefix lengths to plens, but
+ * the count returned is of all of them, so that the one caller that reports a
+ * longer list can; the poll below runs every tick and would repeat it.
  */
-u_int vif_secaddrs(struct ifaddrs *ifap, const char *ifname, uint32_t primary, uint32_t *list)
+u_int vif_secaddrs(struct ifaddrs *ifap, const char *ifname, pim_addr_t primary,
+		   pim_addr_t *list, uint8_t *plens)
 {
     struct ifaddrs *ifa;
     u_int num = 0;
 
     for (ifa = ifap; ifa; ifa = ifa->ifa_next) {
-	uint32_t addr;
+	pim_addr_t addr;
 
-	if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+	if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != PIM_AF)
 	    continue;
 
 	if (strcmp(ifa->ifa_name, ifname))
 	    continue;
 
-	addr = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
-	if (addr == primary || !inet_valid_host(addr))
+	addr = addr_from_sa(ifa->ifa_addr);
+	if (addr_eq(addr, primary) || !inet_valid_host(addr))
 	    continue;
 
-	if (num < MAX_SECADDRS)
-	    list[num] = addr;
+	if (num < MAX_SECADDRS) {
+	    list[num]  = addr;
+	    plens[num] = ifa->ifa_netmask ? addr_masklen(addr_from_sa(ifa->ifa_netmask)) : PIM_ADDR_BITS;
+	}
 	num++;
     }
 
@@ -721,9 +729,42 @@ u_int vif_secaddrs(struct ifaddrs *ifap, const char *ifname, uint32_t primary, u
 
 
 /*
+ * The address a VIF of interface ifname is built on, or NULL.  Over IPv4 that
+ * is the first one it has.  Over IPv6 it is the link-local one, which is what
+ * RFC 7761 sec. 4.3.1 has a router send its Hellos from, and on a loopback
+ * interface, which has no link, the first one that can be an RP's.
+ */
+struct ifaddrs *vif_primary_ifa(struct ifaddrs *ifap, const char *ifname)
+{
+    struct ifaddrs *ifa;
+
+    for (ifa = ifap; ifa; ifa = ifa->ifa_next) {
+	if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != PIM_AF)
+	    continue;
+
+	if (strcmp(ifa->ifa_name, ifname))
+	    continue;
+
+#if PIM_IPV == 6
+	{
+	    pim_addr_t addr = addr_from_sa(ifa->ifa_addr);
+
+	    if (!inet_valid_host(addr) ||
+		addr_is_linklocal(addr) == !!(ifa->ifa_flags & IFF_LOOPBACK))
+		continue;
+	}
+#endif
+	return ifa;
+    }
+
+    return NULL;
+}
+
+
+/*
  * Compare each VIF against the address the kernel has for its interface now.
- * The first address of an interface is the one config_vifs_from_kernel()
- * builds the VIF on -- the others become altnets -- so the same walk is used
+ * The one a VIF is built on is vif_primary_ifa()'s choice, on IPv4 the first
+ * of the interface -- the others become altnets -- so the same walk is used
  * here, rather than SIOCGIFADDR, to be sure the two agree on an interface
  * carrying several addresses.  Otherwise a VIF whose address merely came
  * second in somebody's list would be restarted on every poll.
@@ -747,8 +788,9 @@ static void check_vif_addrs(void)
     }
 
     for (vifi = 0, v = uvifs; vifi < numvifs; ++vifi, ++v) {
-	uint32_t secaddrs[MAX_SECADDRS];
-	uint32_t prev_addr = v->uv_lcl_addr;
+	pim_addr_t secaddrs[MAX_SECADDRS];
+	uint8_t secplens[MAX_SECADDRS];
+	pim_addr_t prev_addr = v->uv_lcl_addr;
 	u_int nsecaddrs;
 
 	if (v->uv_flags & (VIFF_DISABLED | VIFF_REGISTER | VIFF_TUNNEL))
@@ -756,28 +798,15 @@ static void check_vif_addrs(void)
 
 	/* A point-to-point link carries a peer address as well, and what a
 	 * netmask means on one differs per OS; renumbering one is left to a
-	 * SIGHUP rather than guessed at here. */
-	if (v->uv_flags & VIFF_POINT_TO_POINT)
+	 * SIGHUP rather than guessed at here.  An IPv6 one has a link-local
+	 * address like any other link. */
+	if (PIM_IPV == 4 && (v->uv_flags & VIFF_POINT_TO_POINT))
 	    continue;
 
-	for (ifa = ifap; ifa; ifa = ifa->ifa_next) {
-	    uint32_t addr, mask;
-
-	    if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
-		continue;
-
-	    if (strcmp(ifa->ifa_name, v->uv_name))
-		continue;
-
-	    addr = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
-	    if (ifa->ifa_netmask)
-		mask = ((struct sockaddr_in *)ifa->ifa_netmask)->sin_addr.s_addr;
-	    else
-		mask = 0xffffffff;
-
-	    renumber_vif(vifi, addr, mask);
-	    break;		/* Only the first address of the interface */
-	}
+	ifa = vif_primary_ifa(ifap, v->uv_name);
+	if (ifa)
+	    renumber_vif(vifi, addr_from_sa(ifa->ifa_addr),
+			 ifa->ifa_netmask ? addr_from_sa(ifa->ifa_netmask) : ADDR_NONE);
 
 	/* Nothing to announce for a VIF that is out of service, and the
 	 * interface of one that has gone has no addresses left to read.
@@ -790,17 +819,19 @@ static void check_vif_addrs(void)
 	 * at once, in a Hello with the new Address List.  A renumbered VIF
 	 * needs no Hello of its own here, start_vif() has already armed the
 	 * one that will carry the list. */
-	nsecaddrs = MIN(vif_secaddrs(ifap, v->uv_name, v->uv_lcl_addr, secaddrs), MAX_SECADDRS);
+	nsecaddrs = MIN(vif_secaddrs(ifap, v->uv_name, v->uv_lcl_addr, secaddrs, secplens), MAX_SECADDRS);
 	if (nsecaddrs == v->uv_nsecaddrs &&
+	    !memcmp(secplens, v->uv_secplens, nsecaddrs) &&
 	    !memcmp(secaddrs, v->uv_secaddrs, nsecaddrs * sizeof(secaddrs[0])))
 	    continue;
 
 	logit(LOG_NOTICE, 0, "VIF #%u: interface %s now has %u secondary address(es)",
 	      vifi, v->uv_name, nsecaddrs);
 	memcpy(v->uv_secaddrs, secaddrs, nsecaddrs * sizeof(secaddrs[0]));
+	memcpy(v->uv_secplens, secplens, nsecaddrs);
 	v->uv_nsecaddrs = nsecaddrs;
 
-	if (prev_addr == v->uv_lcl_addr && !(v->uv_flags & VIFF_DOWN))
+	if (addr_eq(prev_addr, v->uv_lcl_addr) && !(v->uv_flags & VIFF_DOWN))
 	    send_pim_hello(v, pim_timer_hello_holdtime);
     }
 
@@ -910,7 +941,7 @@ void check_vif_state(void)
 	    if (v2->uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER | VIFF_TUNNEL))
 		continue;
 
-	    if (v->uv_lcl_addr != v2->uv_lcl_addr)
+	    if (!addr_eq(v->uv_lcl_addr, v2->uv_lcl_addr))
 		continue;
 
 	    found = 1;
@@ -1029,45 +1060,108 @@ vifi_t find_vif(int ifi)
 
 
 /*
+ * Is this one of our addresses, on that VIF?  Over IPv4 the one the VIF was
+ * built on is all that counts; over IPv6 that one is link-local, and what an
+ * RP or a DR is reached by is among the others.
+ */
+int vif_has_addr(const struct uvif *v, pim_addr_t addr)
+{
+    if (addr_eq(addr, v->uv_lcl_addr))
+	return TRUE;
+
+#if PIM_IPV == 6
+    for (u_int i = 0; i < v->uv_nsecaddrs; i++) {
+	if (addr_eq(addr, v->uv_secaddrs[i]))
+	    return TRUE;
+    }
+#endif
+
+    return FALSE;
+}
+
+/* The address of that VIF a router further away can answer to, or ADDR_ANY */
+pim_addr_t vif_global_addr(const struct uvif *v)
+{
+#if PIM_IPV == 6
+    if (addr_is_linklocal(v->uv_lcl_addr)) {
+	for (u_int i = 0; i < v->uv_nsecaddrs; i++) {
+	    if (!addr_is_linklocal(v->uv_secaddrs[i]))
+		return v->uv_secaddrs[i];
+	}
+
+	return ADDR_ANY;
+    }
+#endif
+
+    return v->uv_lcl_addr;
+}
+
+/* Is this an address of the link of that VIF, one of ours included? */
+static int vif_on_link(const struct uvif *v, pim_addr_t addr)
+{
+    struct phaddr *p;
+
+    /* Every link has all of fe80::/10 */
+    if (addr_needs_iface(addr))
+	return rx_ifindex > 0 && v->uv_ifindex == rx_ifindex;
+
+    if (is_uv_subnet(addr, v))
+	return TRUE;
+
+#if PIM_IPV == 6
+    for (u_int i = 0; i < v->uv_nsecaddrs; i++) {
+	if (addr_match(addr, v->uv_secaddrs[i], addr_mask(v->uv_secplens[i])))
+	    return TRUE;
+    }
+#endif
+
+    /* Check the extra subnets for this vif: the aliases
+     * config_vifs_from_kernel() found on the interface and the
+     * `altnet' subnets pimd.conf named, either of which puts a
+     * source on this link without the VIF owning its subnet. */
+    for (p = v->uv_addrs; p; p = p->pa_next) {
+	if (is_pa_subnet(addr, p))
+	    return TRUE;
+    }
+
+    /* POINTOPOINT but not VIFF_TUNNEL interface (e.g., GRE) */
+    return (v->uv_flags & VIFF_POINT_TO_POINT) && addr_eq(addr, v->uv_rmt_addr);
+}
+
+/* May @addr be that VIF's?  A link-local address is a name for a host on each
+ * link there is, and in a message means the link it came in on. */
+static int vif_in_scope(const struct uvif *v, pim_addr_t addr)
+{
+    return !addr_needs_iface(addr) || rx_ifindex <= 0 || v->uv_ifindex == rx_ifindex;
+}
+
+
+/*
  * If the source is directly connected to us, find the vif number for
  * the corresponding physical interface (Register and tunnels excluded).
  * Local addresses are excluded.
  * Return the vif number or NO_VIF if not found.
  */
-vifi_t find_vif_direct(uint32_t src)
+vifi_t find_vif_direct(pim_addr_t src)
 {
     vifi_t vifi;
     struct uvif *v;
-    struct phaddr *p;
     struct rpfctl rpf;
 
     for (vifi = 0, v = uvifs; vifi < numvifs; ++vifi, ++v) {
 	if (v->uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER | VIFF_TUNNEL))
 	    continue;
 
-	if (src == v->uv_lcl_addr)
+	if (vif_in_scope(v, src) && vif_has_addr(v, src))
 	    return NO_VIF;	/* src is one of our IP addresses */
 
-	if (is_uv_subnet(src, v))
-	    return vifi;
-
-	/* Check the extra subnets for this vif: the aliases
-	 * config_vifs_from_kernel() found on the interface and the
-	 * `altnet' subnets pimd.conf named, either of which puts a
-	 * source on this link without the VIF owning its subnet. */
-	for (p = v->uv_addrs; p; p = p->pa_next) {
-	    if (is_pa_subnet(src, p))
-		return vifi;
-	}
-
-	/* POINTOPOINT but not VIFF_TUNNEL interface (e.g., GRE) */
-	if ((v->uv_flags & VIFF_POINT_TO_POINT) && (src == v->uv_rmt_addr))
+	if (vif_on_link(v, src))
 	    return vifi;
     }
 
     /* Check if the routing table has a direct route (no gateway). */
     if (k_req_incoming(src, &rpf)) {
-	if (rpf.source.s_addr == rpf.rpfneighbor.s_addr) {
+	if (addr_eq(rpf.source, rpf.rpfneighbor)) {
 	    return rpf.iif;
 	}
     }
@@ -1080,7 +1174,7 @@ vifi_t find_vif_direct(uint32_t src)
  * Checks if src is local address. If "yes" return the vif index,
  * otherwise return value is NO_VIF.
  */
-vifi_t local_address(uint32_t src)
+vifi_t local_address(pim_addr_t src)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -1090,7 +1184,7 @@ vifi_t local_address(uint32_t src)
 	if (v->uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
 	    continue;
 
-	if (src == v->uv_lcl_addr)
+	if (vif_in_scope(v, src) && vif_has_addr(v, src))
 	    return vifi;
     }
 
@@ -1109,11 +1203,10 @@ vifi_t local_address(uint32_t src)
  *
  * Return the VIF number or NO_VIF if not found.
  */
-vifi_t find_vif_direct_local(uint32_t src, int rib)
+vifi_t find_vif_direct_local(pim_addr_t src, int rib)
 {
     vifi_t vifi;
     struct uvif *v;
-    struct phaddr *p;
     struct rpfctl rpf;
 
     for (vifi = 0, v = uvifs; vifi < numvifs; ++vifi, ++v) {
@@ -1121,30 +1214,17 @@ vifi_t find_vif_direct_local(uint32_t src, int rib)
 	if (v->uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER | VIFF_TUNNEL))
 	    continue;
 
-	if (src == v->uv_lcl_addr)
+	if (vif_in_scope(v, src) && vif_has_addr(v, src))
 	    return vifi;	/* src is one of our IP addresses */
 
-	if (is_uv_subnet(src, v))
-	    return vifi;
-
-	/* Check the extra subnets for this vif: the aliases
-	 * config_vifs_from_kernel() found on the interface and the
-	 * `altnet' subnets pimd.conf named, either of which puts a
-	 * source on this link without the VIF owning its subnet. */
-	for (p = v->uv_addrs; p; p = p->pa_next) {
-	    if (is_pa_subnet(src, p))
-		return vifi;
-	}
-
-	/* POINTOPOINT but not VIFF_TUNNEL interface (e.g., GRE) */
-	if ((v->uv_flags & VIFF_POINT_TO_POINT) && (src == v->uv_rmt_addr))
+	if (vif_on_link(v, src))
 	    return vifi;
     }
 
     if (rib) {
 	/* Check if the routing table has a direct route (no gateway). */
 	if (k_req_incoming(src, &rpf)) {
-	    if (rpf.source.s_addr == rpf.rpfneighbor.s_addr) {
+	    if (addr_eq(rpf.source, rpf.rpfneighbor)) {
 		return rpf.iif;
 	    }
 	}
@@ -1157,11 +1237,11 @@ vifi_t find_vif_direct_local(uint32_t src, int rib)
  * Returns the highest address of local vif that is UP and ENABLED.
  * The VIFF_REGISTER interface(s) is/are excluded.
  */
-uint32_t max_local_address(void)
+pim_addr_t max_local_address(void)
 {
     vifi_t vifi;
     struct uvif *v;
-    uint32_t max_address = 0;
+    pim_addr_t max_address = ADDR_ANY;
 
     for (vifi = 0, v = uvifs; vifi < numvifs; ++vifi, ++v) {
 	/* Count vif if not DISABLED, DOWN or the register vif.  No
@@ -1169,8 +1249,8 @@ uint32_t max_local_address(void)
 	if (v->uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
 	    continue;
 
-	if (ntohl(v->uv_lcl_addr) > ntohl(max_address))
-	    max_address = v->uv_lcl_addr;
+	if (addr_gt(vif_global_addr(v), max_address))
+	    max_address = vif_global_addr(v);
     }
 
     return max_address;
@@ -1248,7 +1328,7 @@ void age_vifs(void)
 		 * the querier.
 		 */
 		IF_DEBUG(DEBUG_IGMP) {
-		    logit(LOG_DEBUG, 0, "IGMP Querier %s timed out.",
+		    logit(LOG_DEBUG, 0, GMP_NAME " Querier %s timed out.",
 			  INET_FMT(v->uv_querier->al_addr));
 		}
 		free(v->uv_querier);

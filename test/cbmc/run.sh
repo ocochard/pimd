@@ -42,6 +42,11 @@
 # over the limit reports "cbmc exit" and cbmc's out of memory message.  The
 # default JOBS is bounded by memory as well as by cores, so that every job
 # at its limit at once still fits in half the physical memory.
+#
+# PIM_IPV=6 proves the same decoders as pim6d compiles them, and MLD's in
+# place of IGMP's and mtrace's.  What does not depend on the family -- the
+# Join/Prune machines, BFD, the text helpers -- and Auto-RP, which has no
+# IPv6 form, are proven in the IPv4 run alone.
 
 set -eu
 
@@ -49,6 +54,8 @@ top=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 here="$top/test/cbmc"
 SCALE=${SCALE:-1}
 CBMC_MEM=${CBMC_MEM:-4096}
+PIM_IPV=${PIM_IPV:-4}
+export PIM_IPV
 
 # Physical memory in megabytes, or nothing: getconf spells it PHYS_PAGES
 # on FreeBSD and _PHYS_PAGES on glibc
@@ -90,9 +97,15 @@ if [ "${1:-}" = "--job" ]; then
 		read -r unwind
 	} <"$work/job.$3"
 	ulimit -v $((CBMC_MEM * 1024))
+	ADDR_LOOPS=
+	if [ "$PIM_IPV" = 6 ]; then
+		for l in memcmp addr_mask addr_and masked spec_wins; do
+			ADDR_LOOPS="$ADDR_LOOPS --unwindset $l.0:17"
+		done
+	fi
 	# shellcheck disable=SC2086
-	cbmc -DMAXLEN="$len" -DSOURCE="\"$source\"" -I "$top/src" -I "$top/include" \
-	    "$harness" --function "$function" $checks --unwind "$unwind" \
+	cbmc -DPIM_IPV="$PIM_IPV" -DMAXLEN="$len" -DSOURCE="\"$source\"" -I "$top/src" -I "$top/include" \
+	    "$harness" --function "$function" $checks --unwind "$unwind" $ADDR_LOOPS \
 	    >"$work/$name.log" 2>&1 && rc=0 || rc=$?
 	echo "$rc" >"$work/$name.rc"
 	exit 0
@@ -100,6 +113,12 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pimd-cbmc.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
+
+# fam V4 V6: a length, in the family proven
+fam()
+{
+	if [ "$PIM_IPV" = 4 ]; then echo "$1"; else echo "$2"; fi
+}
 
 fail=0
 njobs=0
@@ -110,7 +129,9 @@ njobs=0
 # loop.  STEP is the fewest bytes one iteration of the proof's loops
 # consumes, so LEN / STEP iterations and a margin unwind every one of them,
 # and five whatever the length, for the memcmp() of four bytes the
-# harnesses compare a decoded address with.
+# harnesses compare a decoded address with.  The sixteen of an IPv6 address
+# are bounded loop by loop, ADDR_LOOPS: as the bound of every loop they
+# take the whole messages past the memory limit.
 queue()
 {
 	len=$(($6 * SCALE))
@@ -142,6 +163,7 @@ mutant()
 	queue mutant "$1" "$2" "$dst" "$4" "$5" "$6"
 }
 
+if [ "$PIM_IPV" = 4 ]; then
 # Auto-RP, src/autorp_parse.c.  The header and the step have no loop, and
 # the 0 0 they are given is never read.
 h="$here/autorp.c"
@@ -175,43 +197,44 @@ mutant bfd-encode-disc-swapped     "$h" "$s" proof_encode 0 1 's/put_u32(buf + 4
 mutant bfd-encode-asks-for-echo    "$h" "$s" proof_encode 0 1 's/put_u32(buf + 20, 0)/put_u32(buf + 20, 1)/'
 mutant bfd-admin-down-ignored      "$h" "$s" proof_state  0 1 's/if (rcvd == BFD_ADMIN_DOWN)/if (0)/'
 mutant bfd-up-from-down            "$h" "$s" proof_state  0 1 's/if (rcvd == BFD_INIT)$/if (rcvd == BFD_INIT || rcvd == BFD_UP)/'
+fi
 
 # PIM, src/pim_parse.c
 h="$here/pim.c"
 s="$top/src/pim_parse.c"
 proof  hello-opt                   "$h" "$s" proof_hello_opt    0 1
 proof  hello-addr                  "$h" "$s" proof_hello_addr   0 1
-proof  hello-addrs                 "$h" "$s" proof_hello_addrs 512 6
-proof  hello                       "$h" "$s" proof_hello       24 4
-mutant hello-no-header-bound       "$h" "$s" proof_hello       24 4 's/len < sizeof(pim_header_t)/0/'
+proof  hello-addrs                 "$h" "$s" proof_hello_addrs 512 "$(fam 6 18)"
+proof  hello                       "$h" "$s" proof_hello       "$(fam 24 28)" 4
+mutant hello-no-header-bound       "$h" "$s" proof_hello       "$(fam 24 28)" 4 's/len < sizeof(pim_header_t)/0/'
 mutant hello-no-opthdr-bound       "$h" "$s" proof_hello_opt    0 1 's/c->left < sizeof(pim_hello_t)/0/'
 mutant hello-no-option-bound       "$h" "$s" proof_hello_opt    0 1 's/c->left < rec_len/0/'
 mutant hello-holdtime-any-length   "$h" "$s" proof_hello_opt    0 1 's/opt_len != PIM_HELLO_HOLDTIME_LEN/0/'
 mutant hello-tbit-kept             "$h" "$s" proof_hello_opt    0 1 's/delay & ~PIM_LAN_PRUNE_DELAY_T_BIT/delay/'
-mutant hello-addrs-partial-entry   "$h" "$s" proof_hello_addrs 32 6 's/opts->addr_list_len % PIM_ENCODE_UNI_ADDR_LEN/0/'
-mutant hello-addrs-any-etype       "$h" "$s" proof_hello_addrs 32 6 's/ || etype != ADDRT_IPv4//'
+mutant hello-addrs-partial-entry   "$h" "$s" proof_hello_addrs "$(fam 32 54)" "$(fam 6 18)" 's/opts->addr_list_len % PIM_ENCODE_UNI_ADDR_LEN/0/'
+mutant hello-addrs-any-etype       "$h" "$s" proof_hello_addrs "$(fam 32 54)" "$(fam 6 18)" 's/ || etype != ADDRT_NATIVE//'
 mutant hello-addr-stride           "$h" "$s" proof_hello_addr   0 1 's/(size_t)i \* PIM_ENCODE_UNI_ADDR_LEN/(size_t)i * 4/'
 proof  jp-hdr                      "$h" "$s" proof_jp_hdr       0 1
 proof  jp-set                      "$h" "$s" proof_jp_set       0 1
-proof  jp-srcs                     "$h" "$s" proof_jp_srcs    512 8
+proof  jp-srcs                     "$h" "$s" proof_jp_srcs    512 "$(fam 8 20)"
 proof  jp-group                    "$h" "$s" proof_jp_group     0 1
 proof  jp-source                   "$h" "$s" proof_jp_source    0 1
-proof  jp                          "$h" "$s" proof_jp          38 8
+proof  jp                          "$h" "$s" proof_jp          "$(fam 38 74)" "$(fam 8 37)"
 mutant jp-no-header-bound          "$h" "$s" proof_jp_hdr       0 1 's/len < PIM_JOIN_PRUNE_MINLEN/0/'
-mutant jp-upstream-any-family      "$h" "$s" proof_jp_hdr       0 1 's/eua.addr_family != ADDRF_IPv4 || //'
+mutant jp-upstream-any-family      "$h" "$s" proof_jp_hdr       0 1 's/eua.addr_family != PIM_ADDRF || //'
 mutant jp-no-set-bound             "$h" "$s" proof_jp_set       0 1 's/c->left < PIM_JP_GRP_SET_LEN/0/'
 mutant jp-no-source-bound          "$h" "$s" proof_jp_set       0 1 's/c->left - PIM_JP_GRP_SET_LEN < srclen/0/'
 mutant jp-group-mask-unchecked     "$h" "$s" proof_jp_set       0 1 '/^static int pim_parse_jp_set/,/^}/s/p\[PIM_ENCODE_MSKLEN_OFF\] > PIM_MAX_MSKLEN/0/'
-mutant jp-source-mask-unchecked    "$h" "$s" proof_jp_srcs     32 8 's/p\[PIM_ENCODE_MSKLEN_OFF\] != SINGLE_SRC_MSKLEN/0/'
-mutant jp-sources-unchecked        "$h" "$s" proof_jp          38 8 's/rc = pim_parse_jp_srcs(&srcs, jp);/rc = PIM_JP_OK;/'
-mutant jp-group-count-ignored      "$h" "$s" proof_jp          38 8 's/for (n = jp->num_groups; n > 0; n--)/for (n = 1; n > 0; n--)/'
+mutant jp-source-mask-unchecked    "$h" "$s" proof_jp_srcs     "$(fam 32 80)" "$(fam 8 20)" 's/p\[PIM_ENCODE_MSKLEN_OFF\] != SINGLE_SRC_MSKLEN/0/'
+mutant jp-sources-unchecked        "$h" "$s" proof_jp          "$(fam 38 74)" "$(fam 8 37)" 's/rc = pim_parse_jp_srcs(&srcs, jp);/rc = PIM_JP_OK;/'
+mutant jp-group-count-ignored      "$h" "$s" proof_jp          "$(fam 38 74)" "$(fam 8 37)" 's/for (n = jp->num_groups; n > 0; n--)/for (n = 1; n > 0; n--)/'
 mutant jp-source-stride            "$h" "$s" proof_jp_source    0 1 's/(size_t)i \* PIM_ENCODE_SRC_ADDR_LEN/(size_t)i * 6/'
 mutant jp-next-set                 "$h" "$s" proof_jp_group     0 1 's/return p + ((size_t)grp->num_j + grp->num_p) \* PIM_ENCODE_SRC_ADDR_LEN;/return p;/'
 proof  bsr-hdr                     "$h" "$s" proof_bsr_hdr      0 1
 proof  bsr-set                     "$h" "$s" proof_bsr_set      0 1
 proof  bsr-group                   "$h" "$s" proof_bsr_group    0 1
 proof  bsr-rp                      "$h" "$s" proof_bsr_rp       0 1
-proof  bsr                         "$h" "$s" proof_bsr         60 10
+proof  bsr                         "$h" "$s" proof_bsr         "$(fam 60 120)" "$(fam 10 22)"
 proof  crp                         "$h" "$s" proof_crp          0 1
 mutant bsr-no-header-bound         "$h" "$s" proof_bsr_hdr      0 1 's/len < PIM_BOOTSTRAP_MINLEN/0/'
 mutant bsr-hash-mask-unchecked     "$h" "$s" proof_bsr_hdr      0 1 's/bsr->hash_masklen > PIM_MAX_MSKLEN/0/'
@@ -219,29 +242,30 @@ mutant bsr-no-record-bound         "$h" "$s" proof_bsr_set      0 1 's/c->left -
 mutant bsr-group-mask-unchecked    "$h" "$s" proof_bsr_set      0 1 '/^static int pim_parse_bsr_set/,/^}/s/p\[PIM_ENCODE_MSKLEN_OFF\] > PIM_MAX_MSKLEN/0/'
 mutant bsr-next-set-by-rp-count    "$h" "$s" proof_bsr_group    0 1 's/(size_t)grp->frag_rp_count \* PIM_BSR_RP_LEN/(size_t)grp->rp_count * PIM_BSR_RP_LEN/'
 mutant bsr-rp-stride               "$h" "$s" proof_bsr_rp       0 1 's/(size_t)i \* PIM_BSR_RP_LEN/(size_t)i * 8/'
-mutant bsr-sets-uncounted          "$h" "$s" proof_bsr         60 10 's/bsr->num_sets++;/;/'
+mutant bsr-sets-uncounted          "$h" "$s" proof_bsr         "$(fam 60 120)" "$(fam 10 22)" 's/bsr->num_sets++;/;/'
 mutant crp-prefix-count-trusted    "$h" "$s" proof_crp          0 1 's/fit < crp->prefix_cnt ? (uint8_t)fit : crp->prefix_cnt/crp->prefix_cnt/'
 mutant crp-no-header-bound         "$h" "$s" proof_crp          0 1 's/len < PIM_CAND_RP_ADV_MINLEN/0/'
 proof  register                    "$h" "$s" proof_register     0 1
 proof  register-stop               "$h" "$s" proof_register_stop 0 1
 proof  assert                      "$h" "$s" proof_assert       0 1
 mutant reg-no-length-check         "$h" "$s" proof_register     0 1 's/len < PIM_REGISTER_MINLEN/0/'
-mutant reg-version-ignored         "$h" "$s" proof_register     0 1 's/reg->inner_version != IP_HDR_V4 \&\& !reg->is_null/0/'
+mutant reg-version-ignored         "$h" "$s" proof_register     0 1 's/reg->inner_version != IP_HDR_VERSION \&\& !reg->is_null/0/'
+if [ "$PIM_IPV" = 4 ]; then
 mutant reg-null-hlen-unbounded     "$h" "$s" proof_register     0 1 's/hlen < IP_HDR_MINLEN || hlen > reg->avail/hlen < IP_HDR_MINLEN/'
+else
+mutant reg-null-pim-unbounded      "$h" "$s" proof_register     0 1 's/reg->avail >= IP_HDR_MINLEN + IP_NULL_PIMLEN/1/'
+fi
 mutant reg-whole-unbounded         "$h" "$s" proof_register     0 1 's/ \&\& reg->inner_len <= reg->avail;/;/'
 mutant regstop-no-length-check     "$h" "$s" proof_register_stop 0 1 's/pim_parse_sg(msg, \&p, len, PIM_REGISTER_STOP_MINLEN, rs)/pim_parse_sg(msg, \&p, len, 0, rs)/'
-mutant regstop-family-ignored      "$h" "$s" proof_register_stop 0 1 '/^static int pim_parse_sg/,/^}/s/ega.addr_family != ADDRF_IPv4 || ega.encod_type != ADDRT_IPv4 ||/0 ||/'
+mutant regstop-family-ignored      "$h" "$s" proof_register_stop 0 1 '/^static int pim_parse_sg/,/^}/s/ega.addr_family != PIM_ADDRF || ega.encod_type != ADDRT_NATIVE ||/0 ||/'
 mutant assert-read-past-length     "$h" "$s" proof_assert       0 1 's/pim_parse_sg(msg, \&p, len, PIM_ASSERT_MINLEN, as)/pim_parse_sg(msg, \&p, len, PIM_REGISTER_STOP_MINLEN, as)/'
 
 # IGMPv3 reports, src/igmp_parse.c
 h="$here/igmp.c"
 s="$top/src/igmp_parse.c"
+if [ "$PIM_IPV" = 4 ]; then
 proof  igmp-packet                 "$h" "$s" proof_packet       0 1
 proof  igmp-mtrace                 "$h" "$s" proof_mtrace       0 1
-proof  igmp-report                 "$h" "$s" proof_report       0 1
-proof  igmp-record                 "$h" "$s" proof_record       0 1
-proof  igmp-source                 "$h" "$s" proof_source       0 1
-proof  igmp-walk                   "$h" "$s" proof_walk        64 8
 mutant igmp-no-ip-bound            "$h" "$s" proof_packet       0 1 's/if (len < IP_HDR_MINLEN)/if (0)/'
 mutant igmp-hlen-unbounded         "$h" "$s" proof_packet       0 1 's/ || pkt->iphdrlen > len)/)/'
 mutant igmp-no-igmp-bound          "$h" "$s" proof_packet       0 1 's/pkt->ipdatalen < IGMP_HDRLEN/0/'
@@ -250,13 +274,25 @@ mutant igmp-nine-byte-query        "$h" "$s" proof_packet       0 1 's/pkt->ipda
 mutant mtrace-partial-block        "$h" "$s" proof_mtrace       0 1 's/len > QLEN \&\& (len - QLEN) % RLEN == 0/len > QLEN/'
 mutant mtrace-ttl-from-bitfield    "$h" "$s" proof_mtrace       0 1 's/m->rttl   = p\[12\];/m->rttl   = p[15];/'
 mutant mtrace-qid-byte-order       "$h" "$s" proof_mtrace       0 1 's/((uint32_t)p\[13\] << 16) | ((uint32_t)p\[14\] << 8) | p\[15\]/((uint32_t)p[15] << 16) | ((uint32_t)p[14] << 8) | p[13]/'
+else
+proof  mld-message                 "$h" "$s" proof_mld          0 1
+mutant mld-no-type-bound           "$h" "$s" proof_mld          0 1 's/if (len < 1)/if (0)/'
+mutant mld-no-header-bound         "$h" "$s" proof_mld          0 1 's/if (len < MLD_HDRLEN)/if (0)/'
+mutant mld-query-any-length        "$h" "$s" proof_mld          0 1 's/len >= MLD_QUERY_V2_LEN/len > MLD_HDRLEN/'
+mutant mld-delay-exponent-short    "$h" "$s" proof_mld          0 1 's/ >> 12) \& 7) + 3)/ >> 12) \& 7) + 2)/'
+fi
+proof  igmp-report                 "$h" "$s" proof_report       0 1
+proof  igmp-record                 "$h" "$s" proof_record       0 1
+proof  igmp-source                 "$h" "$s" proof_source       0 1
+proof  igmp-walk                   "$h" "$s" proof_walk        "$(fam 64 100)" "$(fam 8 20)"
 mutant igmp-no-header-bound        "$h" "$s" proof_report       0 1 's/len < IGMPV3_REPORT_HDRLEN/0/'
 mutant igmp-no-record-header-bound "$h" "$s" proof_record       0 1 's/c->left < IGMPV3_REC_HDRLEN/0/'
 mutant igmp-no-record-bound        "$h" "$s" proof_record       0 1 's/c->left < rec->size/0/'
 mutant igmp-aux-words-ignored      "$h" "$s" proof_record       0 1 's/ + (size_t)p\[1\] \* 4;/;/'
 mutant igmp-record-not-counted     "$h" "$s" proof_record       0 1 's/c->ngrec -= 1;/;/'
-mutant igmp-source-stride          "$h" "$s" proof_source       0 1 's/(size_t)i \* sizeof(uint32_t)/(size_t)i * 2/'
+mutant igmp-source-stride          "$h" "$s" proof_source       0 1 's/(size_t)i \* sizeof(pim_addr_t)/(size_t)i * 2/'
 
+if [ "$PIM_IPV" = 4 ]; then
 # The text pimd.conf and pimctl commands are split and trimmed with,
 # src/text.c.  The line has no length field, only its terminator, so these
 # are bounded by length: next_word() past its 41-character token, so that a
@@ -269,6 +305,7 @@ proof  text-next-word              "$h" "$s" proof_next_word   48 1
 proof  text-chomp                  "$h" "$s" proof_chomp       16 1
 mutant text-word-unterminated      "$h" "$s" proof_next_word   48 1 's/i < sizeof(token) - 1/i < sizeof(token)/'
 mutant text-chomp-unbounded        "$h" "$s" proof_chomp       16 1 's/while (n > 0 \&\& str\[n - 1\]/while (str[n - 1]/'
+fi
 
 # The writer the message builders write through, src/pim_encode.c
 h="$here/encode.c"
@@ -280,7 +317,7 @@ mutant writer-full-not-sticky      "$h" "$s" proof_put          0 1 's/return !w
 mutant writer-full-not-set         "$h" "$s" proof_put          0 1 's/	w->full = 1;/	;/'
 mutant writer-left-not-counted     "$h" "$s" proof_put          0 1 's/w->left -= n;/;/'
 mutant writer-u16-byte-order       "$h" "$s" proof_put          0 1 's/{ (uint8_t)((val >> 8) \& 0xff), (uint8_t)(val \& 0xff) }/{ (uint8_t)(val \& 0xff), (uint8_t)((val >> 8) \& 0xff) }/'
-mutant writer-group-unmasked       "$h" "$s" proof_put          0 1 '/^int pim_put_egaddr/,/^}/s/addr \&= mask;/;/'
+mutant writer-group-unmasked       "$h" "$s" proof_put          0 1 '/^int pim_put_egaddr/,/^}/s/addr = addr_and(addr, mask);/;/'
 
 # The Assert metric comparison, src/pim_assert.c.  No buffer and no loop
 # the length could bound, so every proof covers every input and the 0 1
@@ -294,9 +331,11 @@ proof  metric-spec                 "$h" "$s" proof_spec         0 1
 proof  metric-strict               "$h" "$s" proof_strict       0 1
 proof  metric-transitive           "$h" "$s" proof_transitive   0 1
 proof  metric-cancel               "$h" "$s" proof_cancel       0 1
-mutant metric-address-tie-wins     "$h" "$s" proof_strict       0 1 's/ntohl(local_address) > ntohl(remote_address)/ntohl(local_address) >= ntohl(remote_address)/'
-mutant metric-address-network-order "$h" "$s" proof_spec        0 1 's/ntohl(local_address) > ntohl(remote_address)/local_address > remote_address/'
-mutant metric-lower-address-wins   "$h" "$s" proof_spec         0 1 's/ntohl(local_address) > ntohl(remote_address)/ntohl(local_address) < ntohl(remote_address)/'
+mutant metric-address-tie-wins     "$h" "$s" proof_strict       0 1 's/addr_gt(local_address, remote_address)/!addr_gt(remote_address, local_address)/'
+if [ "$PIM_IPV" = 4 ]; then	# an IPv6 address has the one order
+mutant metric-address-network-order "$h" "$s" proof_spec        0 1 's/addr_gt(local_address, remote_address)/local_address > remote_address/'
+fi
+mutant metric-lower-address-wins   "$h" "$s" proof_spec         0 1 's/addr_gt(local_address, remote_address)/addr_gt(remote_address, local_address)/'
 mutant metric-higher-route-wins    "$h" "$s" proof_spec         0 1 's/if (remote_metric > local_metric)/if (remote_metric < local_metric)/'
 mutant metric-preference-ignored   "$h" "$s" proof_cancel       0 1 's/if (remote_preference [<>] local_preference)/if (0)/'
 mutant metric-rpt-bit-ignored      "$h" "$s" proof_spec         0 1 's/if (remote_preference \([<>]\) local_preference)/if ((remote_preference \& 0x7fffffff) \1 (local_preference \& 0x7fffffff))/'
@@ -307,7 +346,7 @@ mutant metric-rpt-bit-ignored      "$h" "$s" proof_spec         0 1 's/if (remot
 # (S,G) Loser's RPT-bit refresh, both halves -- and take out the gates the
 # tables have.
 proof  decide-spec                 "$h" "$s" proof_decide       0 1
-mutant decide-cancel-dropped-upstream "$h" "$s" proof_decide    0 1 's/if (loser \&\& v->src == v->winner \&\&/if (0 \&\& v->src == v->winner \&\&/'
+mutant decide-cancel-dropped-upstream "$h" "$s" proof_decide    0 1 's/if (loser \&\& addr_eq(v->src, v->winner) \&\&/if (0 \&\& addr_eq(v->src, v->winner) \&\&/'
 mutant decide-worse-winner-clears  "$h" "$s" proof_decide       0 1 '/only the cancel above ends the state/,/return ASSERT_ACT_STORE;/s/return ASSERT_ACT_STORE;/return ASSERT_ACT_CLEAR;/'
 mutant decide-sg-follows-rpt-upstream "$h" "$s" proof_decide    0 1 's/if (!v->wc)$/if (0)/'
 mutant decide-sg-loser-takes-rpt   "$h" "$s" proof_decide       0 1 's/if (v->wc ? !rptbit : rptbit != 0)/if (v->wc \&\& !rptbit)/'
@@ -322,6 +361,7 @@ mutant order-any-clear-cancels     "$h" "$s" proof_order        0 1 's/if (act =
 mutant order-held-ignored          "$h" "$s" proof_order        0 1 's/return sg_rc == ASSERT_NOTHING \&\& !sg_held;/return sg_rc == ASSERT_NOTHING;/'
 mutant order-no-cancel-exception   "$h" "$s" proof_order        0 1 's/if (sg_rc == ASSERT_CANCELLED)$/if (0)/'
 
+if [ "$PIM_IPV" = 4 ]; then
 # The downstream Join/Prune machines, src/pim_jp.c, against Figures 2 to 4
 # of RFC 7761 sec. 4.5 as test/cbmc/jp.c writes them out.  No buffer and no
 # loop.  The controls are the slips the tables invite: D3 put back (the ET
@@ -363,6 +403,7 @@ mutant ds-bits-wc-writes-sg        "$h" "$s" proof_ds_bits      0 1 's/^    if (
 mutant ds-bits-pp-dropped          "$h" "$s" proof_ds_bits      0 1 's/b.pp = state == JP_DS_PP;/b.pp = 0;/'
 mutant ds-rpt-bits-tmp-ignored     "$h" "$s" proof_rpt_bits     0 1 's/return tmp ? RPT_DS_PT : RPT_DS_P;/return RPT_DS_P;/'
 mutant ds-rpt-bits-pt-as-pp        "$h" "$s" proof_rpt_bits     0 1 's/b.pruned = state == RPT_DS_P || state == RPT_DS_PT;/b.pruned = state == RPT_DS_P;/;s/b.pp     = state == RPT_DS_PP || state == RPT_DS_PPT;/b.pp = state == RPT_DS_PP || state == RPT_DS_PPT || state == RPT_DS_PT;/'
+fi
 
 # Round trips, step 3 of aidd_docs/plans/assert-proofs.md: the bodies
 # src/pim_encode.c writes, read back by src/pim_parse.c, for every value
@@ -379,12 +420,20 @@ mutant rt-assert-metric-dropped    "$h" "$s" proof_rt_assert    0 1 's/^    pim_
 mutant rt-assert-pref-metric-swapped "$h" "$s" proof_rt_assert  0 1 's/(w, preference);/(w, XPREF);/;s/(w, metric);/(w, preference);/;s/(w, XPREF);/(w, metric);/'
 proof  rt-null-register            "$h" "$s" proof_rt_null_register 0 1
 mutant rt-null-no-n-bit            "$h" "$s" proof_rt_null_register 0 1 's/pim_put_u32(w, PIM_REGISTER_NULL_REGISTER_BIT);/pim_put_u32(w, 0);/'
+if [ "$PIM_IPV" = 4 ]; then
 mutant rt-null-hlen-in-words-wrong "$h" "$s" proof_rt_null_register 0 1 's/(IP_HDR_MINLEN >> 2)/(IP_HDR_MINLEN >> 3)/'
+else
+mutant rt-null-payload-len-dropped "$h" "$s" proof_rt_null_register 0 1 's/pim_put_u16(w, IP_NULL_PIMLEN);/pim_put_u16(w, 0);/'
+fi
 mutant rt-null-src-grp-swapped     "$h" "$s" proof_rt_null_register 0 1 's/pim_put_bytes(w, \&source, sizeof(source));/pim_put_bytes(w, \&group, sizeof(group));/'
+if [ "$PIM_IPV" = 4 ]; then
 mutant rt-null-id-dropped          "$h" "$s" proof_rt_null_register 0 1 's/^    pim_put_u16(w, 0);				\/\* Id \*\//    ;/'
+else
+mutant rt-null-no-pim-header       "$h" "$s" proof_rt_null_register 0 1 's/^    pim_put_u32(w, 0);				.. Version, type.*$/    ;/'
+fi
 proof  rt-crp                      "$h" "$s" proof_rt_crp       0 1
 mutant rt-crp-priority-dropped     "$h" "$s" proof_rt_crp       0 1 's/    pim_put_u8(w, priority);/    pim_put_u8(w, 0);/'
-mutant rt-crp-rp-dropped           "$h" "$s" proof_rt_crp       0 1 's/^    pim_put_euaddr(w, rp);/    pim_put_euaddr(w, 0);/'
+mutant rt-crp-rp-dropped           "$h" "$s" proof_rt_crp       0 1 's/^    pim_put_euaddr(w, rp);/    pim_put_euaddr(w, ADDR_ANY);/'
 mutant rt-crp-masklen-fixed        "$h" "$s" proof_rt_crp       0 1 's/return pim_put_egaddr(w, group, masklen, 0);/return pim_put_egaddr(w, group, 32, 0);/'
 # The Hello walks its options in a loop, five with the Address List: the
 # 30 6 is an unwind bound of 8 for it, not a length
@@ -406,6 +455,7 @@ mutant rt-bsr-hash-as-priority     "$h" "$s" proof_rt_bsr       24 6 's/pim_put_
 mutant rt-bsr-frag-count-dropped   "$h" "$s" proof_rt_bsr       24 6 's/pim_put_u8(w, frag_rp_count);/pim_put_u8(w, 0);/'
 mutant rt-bsr-rp-holdtime-dropped  "$h" "$s" proof_rt_bsr       24 6 's/^    pim_put_u16(w, holdtime);$/    pim_put_u16(w, 0);/'
 mutant rt-bsr-rp-reserved-missing  "$h" "$s" proof_rt_bsr       24 6 '/^int pim_encode_bsr_rp/,/^}/s/^    pim_put_u8(w, 0);.*Reserved.*$/    ;/'
+if [ "$PIM_IPV" = 4 ]; then
 # Auto-RP, the same writer and src/autorp_parse.c
 proof  rt-autorp                   "$h" "$s" proof_rt_autorp    0 1
 proof  rt-autorp-empty             "$h" "$s" proof_rt_autorp_empty 0 1
@@ -416,6 +466,7 @@ mutant rt-autorp-pimver-v1         "$h" "$s" proof_rt_autorp    0 1 's/pim_put_u
 mutant rt-autorp-grpcnt-over       "$h" "$s" proof_rt_autorp    0 1 's/pim_put_u8(w, (uint8_t)grpcnt);/pim_put_u8(w, (uint8_t)(grpcnt + 1));/'
 mutant rt-autorp-n-bit-dropped     "$h" "$s" proof_rt_autorp    0 1 's/pim_put_u8(w, negative ? 0x01 : 0x00);/pim_put_u8(w, 0x00);/'
 mutant rt-autorp-masklen-fixed     "$h" "$s" proof_rt_autorp    0 1 '/^int autorp_encode_grp/,/^}/s/pim_put_u8(w, masklen);/pim_put_u8(w, 32);/'
+fi
 
 # Run the queue
 seq 1 "$njobs" | xargs -n 1 -P "$JOBS" sh "$0" --job "$work"

@@ -282,7 +282,7 @@ int main(int argc, char *argv[])
 	{ NULL, 0, 0, 0 }
     };
 
-    snprintf(versionstring, sizeof(versionstring), "pimd version %s", PACKAGE_VERSION);
+    snprintf(versionstring, sizeof(versionstring), PIM_DAEMON_NAME " version %s", PACKAGE_VERSION);
 
     prognm = ident = progname(argv[0]);
     while ((ch = getopt_long(argc, argv, "d:f:hi:l:np:rst:u:U:vw:", long_options, NULL)) != EOF) {

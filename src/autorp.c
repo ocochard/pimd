@@ -396,7 +396,7 @@ static void autorp_learn(uint32_t from, uint32_t rp_addr, uint16_t holdtime,
 	return;
     }
 
-    MASKLEN_TO_MASK(masklen, group_mask);
+    group_mask = addr_mask(masklen);
     group_addr &= group_mask;
 
     if (!IN_MULTICAST(ntohl(group_addr))) {
@@ -455,7 +455,7 @@ static void autorp_announced_learn(uint32_t from, uint32_t rp_addr, uint16_t hol
     if (masklen > 32)
 	return;
 
-    MASKLEN_TO_MASK(masklen, group_mask);
+    group_mask = addr_mask(masklen);
     group_addr &= group_mask;
 
     if (!IN_MULTICAST(ntohl(group_addr)))
@@ -1272,7 +1272,7 @@ int autorp_accept_add(uint32_t addr, uint32_t masklen)
 	return FALSE;
     }
 
-    VAL_TO_MASK(acl->mask, masklen);
+    acl->mask = addr_mask(masklen);
     acl->addr    = addr & acl->mask;
     acl->masklen = masklen;
 
@@ -1413,7 +1413,7 @@ int autorp_prefix_add(uint32_t group_addr, uint8_t masklen, int negative)
     if (masklen > 32)
 	return FALSE;
 
-    MASKLEN_TO_MASK(masklen, group_mask);
+    group_mask = addr_mask(masklen);
 
     pfx = calloc(1, sizeof(*pfx));
     if (!pfx) {

@@ -39,7 +39,7 @@
  */
 static int dr_election             (struct uvif *v);
 static int restart_dr_election     (struct uvif *v);
-static int parse_pim_hello         (char *msg, size_t len, uint32_t src, pim_hello_opts_t *opts);
+static int parse_pim_hello         (char *msg, size_t len, pim_addr_t src, pim_hello_opts_t *opts);
 static const char *hello_opt_name  (uint16_t type);
 static void cache_nbr_settings     (pim_nbr_entry_t *nbr, pim_hello_opts_t *opts);
 static void cache_nbr_secaddrs     (pim_nbr_entry_t *nbr, pim_hello_opts_t *opts);
@@ -127,7 +127,7 @@ static void triggered_hello_send(struct uvif *v)
 	    continue;
 
 	if ((bsr_length = create_pim_bootstrap_message(pim_send_buf, SEND_BUF_SIZE)))
-	    send_pim_unicast(pim_send_buf, 0, MAXTTL, v->uv_mtu, v->uv_lcl_addr, nbr->address,
+	    send_pim_unicast(pim_send_buf, 0, MAXTTL, v, v->uv_lcl_addr, nbr->address,
 			     PIM_BOOTSTRAP, bsr_length);
     }
 }
@@ -190,7 +190,7 @@ void hello_before_send(vifi_t vifi)
 	triggered_hello_send(&uvifs[vifi]);
 }
 
-int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *msg, size_t len)
+int receive_pim_hello(pim_addr_t src, pim_addr_t dst __attribute__((unused)), char *msg, size_t len)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -199,7 +199,7 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
     srcentry_t *srcentry;
     mrtentry_t *mrtentry;
 
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(src, dst, msg, len))
 	return FALSE;
 
     vifi = find_vif_direct(src);
@@ -259,10 +259,10 @@ int receive_pim_hello(uint32_t src, uint32_t dst __attribute__((unused)), char *
 	 * network addresses (note that to be able to compare them
 	 * correctly we must translate the addresses in host order.
 	 */
-	if (ntohl(src) < ntohl(nbr->address))
+	if (addr_gt(nbr->address, src))
 	    continue;
 
-	if (src == nbr->address) {
+	if (addr_eq(src, nbr->address)) {
 	    /* We already have an entry for this host */
 	    if (0 == opts.holdtime) {
 		/* Looks like we have a nice neighbor who is going down
@@ -668,7 +668,7 @@ static int dr_election(struct uvif *v)
 	IF_DEBUG(DEBUG_PIM_HELLO)
 	    logit(LOG_INFO, 0, "Using fallback DR election on %s.", v->uv_name);
 
-	if (ntohl(v->uv_lcl_addr) > ntohl(best_nbr->address)) {
+	if (addr_gt(v->uv_lcl_addr, best_nbr->address)) {
 	    /* The first address is the new potential remote
 	     * DR address, but the local address is the winner. */
 	    v->uv_flags |= VIFF_DR;
@@ -725,7 +725,7 @@ static const char *hello_opt_name(uint16_t type)
  * (src/pim_parse.c), which does every bounds check; what is left here is
  * the logging and what an absent option means.
  */
-static int parse_pim_hello(char *msg, size_t len, uint32_t src, pim_hello_opts_t *opts)
+static int parse_pim_hello(char *msg, size_t len, pim_addr_t src, pim_hello_opts_t *opts)
 {
     switch (pim_parse_hello(msg, len, opts)) {
 	case PIM_HELLO_OK:
@@ -782,12 +782,12 @@ static void cache_nbr_settings(pim_nbr_entry_t *nbr, pim_hello_opts_t *opts)
 }
 
 /* Drop addr from the secondary addresses of neighbor nbr, if it has it */
-static int nbr_forget_secaddr(pim_nbr_entry_t *nbr, uint32_t addr)
+static int nbr_forget_secaddr(pim_nbr_entry_t *nbr, pim_addr_t addr)
 {
     uint16_t i;
 
     for (i = 0; i < nbr->nsecaddrs; i++) {
-	if (nbr->secaddrs[i] != addr)
+	if (!addr_eq(nbr->secaddrs[i], addr))
 	    continue;
 
 	nbr->secaddrs[i] = nbr->secaddrs[--nbr->nsecaddrs];
@@ -811,7 +811,7 @@ static void cache_nbr_secaddrs(pim_nbr_entry_t *nbr, pim_hello_opts_t *opts)
 {
     static time_t last_conflict;
     pim_nbr_entry_t *other;
-    uint32_t *list = NULL, addr;
+    pim_addr_t *list = NULL, addr;
     uint16_t num = 0, max, i;
     time_t now;
 
@@ -825,7 +825,7 @@ static void cache_nbr_secaddrs(pim_nbr_entry_t *nbr, pim_hello_opts_t *opts)
 
     for (i = 0; list && i < max; i++) {
 	addr = pim_hello_addr(opts, i);
-	if (addr == nbr->address || !inet_valid_host(addr))
+	if (addr_eq(addr, nbr->address) || !inet_valid_host(addr))
 	    continue;
 
 	for (other = uvifs[nbr->vifi].uv_pim_neighbors; other; other = other->next) {
@@ -935,7 +935,7 @@ uint32_t prune_pending_delay(vifi_t vifi)
  */
 uint8_t *pim_body_writer(struct pim_writer *w)
 {
-    const size_t hdrs = sizeof(struct ip) + sizeof(pim_header_t);
+    const size_t hdrs = PIM_IP_HDRLEN + sizeof(pim_header_t);
     uint8_t *start = (uint8_t *)pim_send_buf + hdrs;
 
     pim_writer_init(w, start, SEND_BUF_SIZE - hdrs);
@@ -983,7 +983,7 @@ int send_pim_hello(struct uvif *v, uint16_t holdtime)
     if (w.full)
 	return pim_body_overrun("Hello");
 
-    send_pim(pim_send_buf, v->uv_lcl_addr, allpimrouters_group, PIM_HELLO,
+    send_pim(pim_send_buf, v, allpimrouters_group, PIM_HELLO,
 	     pim_writer_used(&w, start));
 
     return TRUE;

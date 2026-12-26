@@ -14,8 +14,7 @@
 #include "defs.h"
 
 
-
-
+#if PIM_IPV == 4
 /*
  * Verify that a given IP address is credible as a host address.
  * (Without a mask, cannot detect addresses of the form {subnet,0} or
@@ -29,11 +28,9 @@
  * forbids it; refusing that too is this daemon's choice, since it cannot
  * know that it will stay alone.
  */
-int inet_valid_host(uint32_t naddr)
+int inet_valid_host(pim_addr_t naddr)
 {
-    uint32_t addr;
-
-    addr = ntohl(naddr);
+    uint32_t addr = ntohl(naddr);
 
     return !(IN_MULTICAST(addr) ||
 	     IN_BADCLASS (addr) ||
@@ -65,12 +62,10 @@ int inet_valid_mask(uint32_t mask)
  * within the [ABC] range and that the host bits of the subnet
  * are all 0.
  */
-int inet_valid_subnet(uint32_t nsubnet, uint32_t nmask)
+int inet_valid_subnet(pim_addr_t nsubnet, pim_addr_t nmask)
 {
-    uint32_t subnet, mask;
-
-    subnet = ntohl(nsubnet);
-    mask   = ntohl(nmask);
+    uint32_t subnet = ntohl(nsubnet);
+    uint32_t mask   = ntohl(nmask);
 
     if ((subnet & mask) != subnet)
         return FALSE;
@@ -104,7 +99,7 @@ int inet_valid_subnet(uint32_t nsubnet, uint32_t nmask)
 /*
  * Convert an IP address in uint32_t (network) format into a printable string.
  */
-char *inet_fmt(uint32_t addr, char *s, size_t len)
+char *inet_fmt(pim_addr_t addr, char *s, size_t len)
 {
     uint8_t *a;
 
@@ -121,9 +116,9 @@ char *inet_fmt(uint32_t addr, char *s, size_t len)
  * with "255.255.255.255".)
  * The return value is in network order.
  */
-uint32_t inet_parse(char *s, int n)
+pim_addr_t inet_parse(char *s, int n)
 {
-    uint32_t a = 0;
+    pim_addr_t a = 0;
     u_int a0 = 0, a1 = 0, a2 = 0, a3 = 0;
     int i;
     char c;
@@ -140,6 +135,52 @@ uint32_t inet_parse(char *s, int n)
     return a;
 }
 
+#else /* PIM_IPV == 6 */
+
+/*
+ * Is this the address of a host a router may meet on the wire?  RFC 4291:
+ * the unspecified and loopback addresses never leave a node, sec. 2.5.2 and
+ * 2.5.3, and an IPv4 address mapped into IPv6, sec. 2.5.5.2, is a notation of
+ * the socket API and not an address of a packet.
+ */
+int inet_valid_host(pim_addr_t addr)
+{
+    return !(IN6_IS_ADDR_MULTICAST(&addr) ||
+	     IN6_IS_ADDR_UNSPECIFIED(&addr) ||
+	     IN6_IS_ADDR_LOOPBACK(&addr) ||
+	     IN6_IS_ADDR_V4MAPPED(&addr));
+}
+
+/* A subnet and its mask: contiguous ones, and no host bits */
+int inet_valid_subnet(pim_addr_t subnet, pim_addr_t mask)
+{
+    return addr_eq(mask, addr_mask(addr_masklen(mask))) &&
+	!addr_has_host_bits(subnet, mask) && !addr_is_mcast(subnet);
+}
+
+char *inet_fmt(pim_addr_t addr, char *s, size_t len)
+{
+    if (!inet_ntop(AF_INET6, &addr, s, (socklen_t)len) && len > 0)
+	*s = 0;
+
+    return s;
+}
+
+/* ADDR_NONE for anything that is not an address.  @n is for the shorthand
+ * IPv4 has and IPv6 does not, and there is no scope: a link-local address of
+ * pimd.conf is one of the interface it is written beside. */
+pim_addr_t inet_parse(char *s, int n)
+{
+    pim_addr_t a;
+
+    (void)n;
+    if (inet_pton(AF_INET6, s, &a) != 1)
+	return ADDR_NONE;
+
+    return a;
+}
+
+#endif /* PIM_IPV */
 
 /*
  * inet_cksum extracted from:
@@ -204,6 +245,69 @@ int inet_cksum(uint16_t *addr, u_int len)
 }
 
 
+#if PIM_IPV == 6
+/*
+ * The checksum of a PIM message from @src to @dst, RFC 7761 sec. 4.9, which
+ * is zero over a message that carries the right one.  Over IPv6 it takes in
+ * the pseudo-header of RFC 8200 sec. 8.1, whose length is @cover, what of the
+ * message the checksum is over: 8 for a Register.
+ */
+uint16_t pim_cksum(pim_addr_t src, pim_addr_t dst, const void *msg, size_t cover)
+{
+    struct {
+	struct in6_addr src;
+	struct in6_addr dst;
+	uint32_t	len;
+	uint8_t		zero[3];
+	uint8_t		proto;
+    } pseudo;
+    const uint8_t *p = msg;
+    uint32_t sum;
+    size_t i;
+
+    memset(&pseudo, 0, sizeof(pseudo));
+    pseudo.src   = src;
+    pseudo.dst   = dst;
+    pseudo.len   = htonl((uint32_t)cover);
+    pseudo.proto = IPPROTO_PIM;
+
+    /* The sum of the pseudo-header, which inet_cksum() has complemented,
+     * and then the message: bytes, @msg being aligned to nothing here.
+     * A message is 64K at most, so 32 bits hold the sum. */
+    sum = (uint16_t)~ntohs((uint16_t)inet_cksum((uint16_t *)(void *)&pseudo, sizeof(pseudo)));
+    for (i = 0; i + 1 < cover; i += 2)
+	sum += (uint32_t)(p[i] << 8) | p[i + 1];
+    if (cover & 1)
+	sum += (uint32_t)(p[cover - 1] << 8);
+
+    sum = (sum >> 16) + (sum & 0xffff);
+    sum += sum >> 16;
+
+    return htons((uint16_t)~sum);
+}
+
+/* A network and its prefix length */
+char *netname(pim_addr_t addr, pim_addr_t mask, char *s, size_t len)
+{
+    size_t used;
+
+    inet_fmt(addr, s, len);
+    used = strlen(s);
+    snprintf(s + used, len - used, "/%u", addr_masklen(mask));
+
+    return s;
+}
+#else
+/* The checksum of a PIM message, RFC 7761 sec. 4.9.  Zero over a message
+ * that carries the right one. */
+uint16_t pim_cksum(pim_addr_t src, pim_addr_t dst, const void *msg, size_t cover)
+{
+    (void)src;
+    (void)dst;
+
+    return (uint16_t)inet_cksum((uint16_t *)(uintptr_t)msg, (u_int)cover);
+}
+
 /*
  * Called by following netname() to create a mask specified network address.
  */
@@ -256,7 +360,7 @@ static void domask(char *dst, size_t len, uint32_t addr, uint32_t mask)
  * Write the name of the network whose address is given into s, and return s.
  * The address is assumed to be that of a net or subnet, not a host.
  */
-char *netname(uint32_t addr, uint32_t mask, char *s, size_t len)
+char *netname(pim_addr_t addr, pim_addr_t mask, char *s, size_t len)
 {
     uint32_t i;
 
@@ -267,6 +371,7 @@ char *netname(uint32_t addr, uint32_t mask, char *s, size_t len)
 
     return s;
 }
+#endif /* PIM_IPV */
 
 /**
  * Local Variables:

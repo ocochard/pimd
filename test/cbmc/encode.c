@@ -46,6 +46,7 @@
 #include <string.h>
 
 #include SOURCE
+#include "addr.h"
 
 /* The send buffer pimd writes into, SEND_BUF_SIZE in defs.h, is 128K */
 #define SENDBUF_MAX (128 * 1024)
@@ -64,15 +65,15 @@ void proof_put(void);
 void proof_put_bytes(void);
 
 /* One put of kind k, and its length when it fits */
-static int put(struct pim_writer *w, unsigned k, uint32_t v, uint8_t a, uint8_t b, size_t *n)
+static int put(struct pim_writer *w, unsigned k, uint32_t v, pim_addr_t addr, uint8_t a, uint8_t b, size_t *n)
 {
     switch (k) {
     case 0: *n = 1; return pim_put_u8(w, (uint8_t)(v & 0xff));
     case 1: *n = 2; return pim_put_u16(w, (uint16_t)(v & 0xffff));
     case 2: *n = 4; return pim_put_u32(w, v);
-    case 3: *n = PIM_ENCODE_UNI_ADDR_LEN; return pim_put_euaddr(w, v);
-    case 4: *n = PIM_ENCODE_GRP_ADDR_LEN; return pim_put_egaddr(w, v, a, b);
-    default: *n = PIM_ENCODE_SRC_ADDR_LEN; return pim_put_esaddr(w, v, a, b);
+    case 3: *n = PIM_ENCODE_UNI_ADDR_LEN; return pim_put_euaddr(w, addr);
+    case 4: *n = PIM_ENCODE_GRP_ADDR_LEN; return pim_put_egaddr(w, addr, a, b);
+    default: *n = PIM_ENCODE_SRC_ADDR_LEN; return pim_put_esaddr(w, addr, a, b);
     }
 }
 
@@ -81,7 +82,8 @@ void proof_put(void)
     struct pim_writer w, before;
     uint8_t *buf, *at, a, b;
     size_t len, off, n;
-    uint32_t v, mask;
+    pim_addr_t addr;
+    uint32_t v;
     unsigned k;
     int ok;
 
@@ -101,11 +103,12 @@ void proof_put(void)
     k = nondet_unsigned();
     __CPROVER_assume(k <= 5);
     v = nondet_uint32_t();
+    addr = nondet_pim_addr_t();
     a = nondet_uint8_t();
     b = nondet_uint8_t();
     at = w.p;
 
-    ok = put(&w, k, v, a, b, &n);
+    ok = put(&w, k, v, addr, a, b, &n);
     __CPROVER_assert(w.p + w.left == buf + len, "the writer stays on its buffer");
 
     if (!ok) {
@@ -132,15 +135,14 @@ void proof_put(void)
 			 at[2] == ((v >> 8) & 0xff) && at[3] == (v & 0xff), "32 bits big-endian");
 	break;
     case 3:
-	__CPROVER_assert(at[0] == ADDRF_IPv4 && at[1] == ADDRT_IPv4 && memcmp(at + 2, &v, 4) == 0,
-			 "an Encoded-Unicast is IPv4, native, and the address as kept");
+	__CPROVER_assert(at[0] == PIM_ADDRF && at[1] == ADDRT_NATIVE && memcmp(at + 2, &addr, A) == 0,
+			 "an Encoded-Unicast is of the family, native, and the address as kept");
 	break;
     default:
-	MASKLEN_TO_MASK(a, mask);
-	v &= mask;
-	__CPROVER_assert(at[0] == ADDRF_IPv4 && at[1] == ADDRT_IPv4 && at[2] == b && at[3] == a &&
-			 memcmp(at + 4, &v, 4) == 0,
-			 "an Encoded-Group or -Source is IPv4, its flags, its mask, and the address masked");
+	addr = addr_and(addr, addr_mask(a));
+	__CPROVER_assert(at[0] == PIM_ADDRF && at[1] == ADDRT_NATIVE && at[2] == b && at[3] == a &&
+			 memcmp(at + 4, &addr, A) == 0,
+			 "an Encoded-Group or -Source is of the family, its flags, its mask, and the address masked");
 	break;
     }
     free(buf);

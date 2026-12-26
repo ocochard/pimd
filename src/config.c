@@ -38,7 +38,9 @@
  */
 
 #include "defs.h"
+#if PIM_IPV == 4
 #include "autorp.h"
+#endif
 #include "bfd.h"
 #include "queue.h"
 
@@ -95,7 +97,7 @@ struct iflist {
     int       enabled;
     struct ifaddrs *ifa;	/* Set if found */
 
-    uint32_t  addr;
+    pim_addr_t  addr;
     char      ifname[IFNAMSIZ + 1];
 };
 
@@ -107,8 +109,8 @@ struct iflist {
 struct ssm_range {
     struct ssm_range *next;
 
-    uint32_t  group;		/* Network byte order, masked */
-    uint32_t  mask;		/* Network byte order */
+    pim_addr_t  group;		/* Network byte order, masked */
+    pim_addr_t  mask;		/* Network byte order */
     uint32_t  masklen;
 };
 
@@ -125,8 +127,8 @@ struct ssm_range {
 struct reg_acl {
     struct reg_acl *next;
 
-    uint32_t  addr;		/* Network byte order, masked */
-    uint32_t  mask;		/* Network byte order */
+    pim_addr_t  addr;		/* Network byte order, masked */
+    pim_addr_t  mask;		/* Network byte order */
     uint32_t  masklen;
 };
 
@@ -151,8 +153,8 @@ struct reg_acl {
 struct crp_acl {
     struct crp_acl *next;
 
-    uint32_t  addr;		/* Network byte order, masked */
-    uint32_t  mask;		/* Network byte order */
+    pim_addr_t  addr;		/* Network byte order, masked */
+    pim_addr_t  mask;		/* Network byte order */
     uint32_t  masklen;
 };
 
@@ -173,8 +175,8 @@ struct crp_acl {
 struct anycast_rp {
     struct anycast_rp *next;
 
-    uint32_t  anycast;		/* Network byte order */
-    uint32_t  member;		/* Network byte order */
+    pim_addr_t  anycast;		/* Network byte order */
+    pim_addr_t  member;		/* Network byte order */
     uint32_t  lineno;		/* For the checks made once the file is read */
     uint32_t  copies;		/* Registers copied to this member */
 };
@@ -200,7 +202,7 @@ struct anycast_rp {
 struct cand_rp_prefix {
     struct cand_rp_prefix *next;
 
-    uint32_t  group;		/* Network byte order */
+    pim_addr_t  group;		/* Network byte order */
     uint32_t  masklen;
     uint8_t   priority;
     int       given;		/* Priority came off this line */
@@ -228,7 +230,7 @@ static int	 parse_state_limit (char *s, const char *name, uint32_t *limit, uint3
 static int	 parse_anycast_rp (char *s);
 static void	 reset_anycast_rp (void);
 static void	 check_anycast_rp (void);
-static uint32_t	 ifname2addr	(char *s);
+static pim_addr_t	 ifname2addr	(char *s);
 
 /*
  * What a pimd.conf line wrote where an address was wanted, kept as written.
@@ -247,9 +249,11 @@ static uint32_t	 ifname2addr	(char *s);
  * interface rescan, which is what rescan_vifs() (src/vif.c) already does for
  * the `phyint' lines naming an interface that did not exist yet.
  */
+#define ADDR_SPEC_LEN	MAX(IFNAMSIZ, MAX_INET_BUF_LEN)
+
 struct addr_spec {
-    char     spec[IFNAMSIZ];	/* an interface name or an address, verbatim */
-    uint32_t addr;		/* what it last resolved to, 0 for nothing   */
+    char     spec[ADDR_SPEC_LEN]; /* an interface name or an address, verbatim */
+    pim_addr_t addr;		/* what it last resolved to, 0 for nothing   */
     int      local;		/* whether an address written out has to be
 				 * one of ours: the two candidacies source
 				 * their messages from it and Auto-RP, which
@@ -259,6 +263,7 @@ struct addr_spec {
 static struct addr_spec cand_bsr_spec;
 static struct addr_spec cand_rp_spec;
 
+#if PIM_IPV == 4
 /* The same for the two Auto-RP roles, which take three numbers beside the
  * address and so have to carry them until the address resolves */
 static struct autorp_role {
@@ -268,6 +273,7 @@ static struct autorp_role {
     int		     holdtime;
     int		     ttl;
 } autorp_announce_role, autorp_agent_role;
+#endif
 
 /*
  * An interface name first, so that an interface whose name happens to parse
@@ -275,22 +281,22 @@ static struct autorp_role {
  * ifname2addr() already uses.  An address has to be one of ours: pimd sources
  * its own messages from it.
  */
-static uint32_t spec2addr(const char *spec, int local)
+static pim_addr_t spec2addr(const char *spec, int local)
 {
-    char buf[IFNAMSIZ];
-    uint32_t addr;
+    char buf[ADDR_SPEC_LEN];
+    pim_addr_t addr;
 
     strlcpy(buf, spec, sizeof(buf));
 
     addr = ifname2addr(buf);
-    if (!addr)
+    if (addr_is_any(addr))
 	addr = inet_parse(buf, 4);
 
     if (!inet_valid_host(addr))
-	return INADDR_ANY_N;
+	return ADDR_ANY;
 
     if (local && local_address(addr) == NO_VIF)
-	return INADDR_ANY_N;
+	return ADDR_ANY;
 
     return addr;
 }
@@ -310,7 +316,7 @@ static uint32_t spec2addr(const char *spec, int local)
  * time a better-numbered interface appears, but one that found no address at
  * all has to be able to find one later.
  */
-static uint32_t addr_spec_resolve(struct addr_spec *as, int active)
+static pim_addr_t addr_spec_resolve(struct addr_spec *as, int active)
 {
     if (!as->spec[0]) {
 	if (active)
@@ -324,7 +330,7 @@ static uint32_t addr_spec_resolve(struct addr_spec *as, int active)
     return as->addr;
 }
 
-static uint32_t addr_spec_set(struct addr_spec *as, const char *spec, int local)
+static pim_addr_t addr_spec_set(struct addr_spec *as, const char *spec, int local)
 {
     as->local = local;
 
@@ -369,6 +375,16 @@ static int               crp_group_said = FALSE;
  * Populate interface list with interfaces from pimd.conf
  * Returns number of enabled phyint
  */
+/* An address where an interface may be named as well */
+static int is_address(const char *token)
+{
+#if PIM_IPV == 4
+    return isdigit((unsigned char)token[0]);
+#else
+    return strchr(token, ':') != NULL;
+#endif
+}
+
 static int build_iflist(void)
 {
     char buf[LINE_BUFSIZ], *line;
@@ -381,7 +397,7 @@ static int build_iflist(void)
 
     while ((line = fgets(buf, sizeof(buf), fp))) {
 	int enabled = do_vifs;
-	uint32_t addr = 0;
+	pim_addr_t addr = ADDR_ANY;
 	char *token;
 	char ifname[IFNAMSIZ + 1] = "";
 	struct iflist *entry;
@@ -410,7 +426,7 @@ static int build_iflist(void)
 	}
 
 	token = next_word(&line);
-	if (isdigit(token[0]))
+	if (is_address(token))
 	    addr = inet_parse(token, 4);
 	else
 	    strlcpy(ifname, token, sizeof(ifname));
@@ -466,7 +482,7 @@ static void tear_iflist(void)
 /*
  * phyint <IFNAME | ADDRESS> -- Select interface based on name or addr
  */
-static struct iflist *iface_find(char *ifname, uint32_t addr)
+static struct iflist *iface_find(char *ifname, pim_addr_t addr)
 {
     struct iflist *entry;
 
@@ -474,11 +490,46 @@ static struct iflist *iface_find(char *ifname, uint32_t addr)
 	if (!strcasecmp(entry->ifname, ifname))
 	    return entry;
 
-	if (addr && addr != 0xffffffff && addr == entry->addr)
+	if (!addr_is_any(addr) && !addr_eq(addr, ADDR_NONE) && addr_eq(addr, entry->addr))
 	    return entry;
     }
 
     return NULL;
+}
+
+/* The phyint line about the interface @ifa is an address of.  An IPv6 one may
+ * name it by any address it has, and not only by the link-local one its VIF is
+ * built on. */
+static struct iflist *iface_entry(struct ifaddrs *ifaddr, const struct ifaddrs *ifa)
+{
+#if PIM_IPV == 4
+    (void)ifaddr;
+
+    return iface_find(ifa->ifa_name, addr_from_sa(ifa->ifa_addr));
+#else
+    struct ifaddrs *other;
+
+    for (other = ifaddr; other; other = other->ifa_next) {
+	struct iflist *entry;
+
+	if (!other->ifa_addr || other->ifa_addr->sa_family != PIM_AF ||
+	    strcmp(other->ifa_name, ifa->ifa_name))
+	    continue;
+
+	entry = iface_find(other->ifa_name, addr_from_sa(other->ifa_addr));
+	if (entry)
+	    return entry;
+    }
+
+    return NULL;
+#endif
+}
+
+/* Is there a VIF in this address?  An IPv4 alias is a subnet of the VIF its
+ * interface has; the other addresses of an IPv6 one come with the VIF. */
+static int ifa_has_vif(struct ifaddrs *ifaddr, const struct ifaddrs *ifa)
+{
+    return PIM_IPV == 4 || ifa == vif_primary_ifa(ifaddr, ifa->ifa_name);
 }
 
 static int getifmtu(char *ifname)
@@ -502,15 +553,15 @@ static int getifmtu(char *ifname)
  * Returns 1 if the subnet was added, 0 if the vif already had it, and -1
  * on allocation failure.
  */
-static int install_altnet(struct uvif *v, uint32_t subnet, uint32_t mask)
+static int install_altnet(struct uvif *v, pim_addr_t subnet, pim_addr_t mask)
 {
     struct phaddr *ph;
 
-    if (v->uv_subnet == subnet && v->uv_subnetmask == mask)
+    if (addr_eq(v->uv_subnet, subnet) && addr_eq(v->uv_subnetmask, mask))
 	return 0;
 
     for (ph = v->uv_addrs; ph; ph = ph->pa_next) {
-	if (ph->pa_subnet == subnet && ph->pa_subnetmask == mask)
+	if (addr_eq(ph->pa_subnet, subnet) && addr_eq(ph->pa_subnetmask, mask))
 	    return 0;
     }
 
@@ -522,7 +573,7 @@ static int install_altnet(struct uvif *v, uint32_t subnet, uint32_t mask)
 
     ph->pa_subnet      = subnet;
     ph->pa_subnetmask  = mask;
-    ph->pa_subnetbcast = subnet | ~mask;
+    ph->pa_subnetbcast = addr_bcast(subnet, mask);
 
     ph->pa_next = v->uv_addrs;
     v->uv_addrs = ph;
@@ -540,12 +591,11 @@ static int compare_requested_with_kernel(struct ifaddrs *ifaddr, int num)
 
     for (ifa = ifaddr; ifa && num; ifa = ifa->ifa_next) {
 	struct iflist *entry;
-	uint32_t addr;
 
 	/*
 	 * Ignore any interface for an address family other than IP.
 	 */
-	if (!ifa->ifa_addr || !ifa->ifa_netmask || ifa->ifa_addr->sa_family != AF_INET) {
+	if (!ifa->ifa_addr || !ifa->ifa_netmask || ifa->ifa_addr->sa_family != PIM_AF) {
 	    total_interfaces++;  /* Eventually may have IP address later */
 	    continue;
 	}
@@ -558,8 +608,10 @@ static int compare_requested_with_kernel(struct ifaddrs *ifaddr, int num)
 	    continue;
 	}
 
-	addr  = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
-	entry = iface_find(ifa->ifa_name, addr);
+	if (!ifa_has_vif(ifaddr, ifa))
+	    continue;
+
+	entry = iface_entry(ifaddr, ifa);
 	if (!entry || !entry->enabled)
 	    continue;
 
@@ -593,7 +645,7 @@ static int iface_has_inet_addr(struct ifaddrs *ifaddr, const char *ifname)
     struct ifaddrs *ifa;
 
     for (ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
-	if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+	if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != PIM_AF)
 	    continue;
 
 	if (!strcmp(ifa->ifa_name, ifname))
@@ -622,7 +674,7 @@ static void scan_vifs_from_kernel(int rescan)
     struct uvif *v;
     vifi_t vifi;
     short flags;
-    uint32_t addr, mask, subnet;
+    pim_addr_t addr, mask, subnet;
     struct ifaddrs *ifaddr, *ifa;
     int phyint_num, count, valid, added;
     u_int n;
@@ -662,19 +714,22 @@ init_vif_list:
 	/*
 	 * Ignore any interface for an address family other than IP.
 	 */
-	if (!ifa->ifa_addr || !ifa->ifa_netmask || ifa->ifa_addr->sa_family != AF_INET) {
+	if (!ifa->ifa_addr || !ifa->ifa_netmask || ifa->ifa_addr->sa_family != PIM_AF) {
 	    total_interfaces++;  /* Eventually may have IP address later */
 	    continue;
 	}
 
-	addr  = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
-	mask  = ((struct sockaddr_in *)ifa->ifa_netmask)->sin_addr.s_addr;
+	if (!ifa_has_vif(ifaddr, ifa))
+	    continue;
+
+	addr  = addr_from_sa(ifa->ifa_addr);
+	mask  = addr_from_sa(ifa->ifa_netmask);
 	flags = ifa->ifa_flags;
 
 	/*
 	 * Check against .conf file
 	 */
-	entry = iface_find(ifa->ifa_name, addr);
+	entry = iface_entry(ifaddr, ifa);
 	if (do_vifs) {
 	    if (entry && !entry->enabled) {
 		logit(LOG_DEBUG, 0, "phyint %s (%s) disabled, skipping VIF",
@@ -696,11 +751,11 @@ init_vif_list:
 	 */
 	total_interfaces++;
 
-	subnet = addr & mask;
-	if (mask != 0xffffffff) {
-	    valid = inet_valid_subnet(subnet, mask) && addr != subnet && addr != (subnet | ~mask);
+	subnet = addr_and(addr, mask);
+	if (!addr_eq(mask, ADDR_NONE)) {
+	    valid = inet_valid_subnet(subnet, mask) && !addr_eq(addr, subnet) && !addr_eq(addr, addr_bcast(subnet, mask));
 	    if (!valid)
-		valid = inet_valid_host(addr) && ((mask == htonl(0xfffffffe)) || is_set(IFF_POINTOPOINT, flags));
+		valid = inet_valid_host(addr) && (addr_mask_is_p2p(mask) || is_set(IFF_POINTOPOINT, flags));
 	} else {
 	    /*
 	     * A /32 has neither a subnet nor a broadcast address to compare
@@ -731,6 +786,9 @@ init_vif_list:
 		 * "altnet" in pimd.conf: without it no RPF lookup sees a
 		 * source on the alias as directly connected.
 		 */
+		if (PIM_IPV == 6)
+		    break;
+
 		added = install_altnet(v, subnet, mask);
 		if (added > 0)
 		    logit(LOG_INFO, 0, "VIF #%u: Adding %s (%s) as altnet %s",
@@ -746,13 +804,17 @@ init_vif_list:
 	    if (!iface_has_inet_addr(ifaddr, v->uv_name))
 		continue;
 
+	    /* every link has the one subnet of a link-local address */
+	    if (addr_needs_iface(addr))
+		continue;
+
 	    /* we don't care about point-to-point links in same subnet */
 	    if (is_set(IFF_POINTOPOINT, flags))
 		continue;
 	    if (is_set(VIFF_POINT_TO_POINT, v->uv_flags))
 		continue;
 
-	    if (((addr & mask) == v->uv_subnet) && (v->uv_subnetmask == mask)) {
+	    if ((addr_eq(addr_and(addr, mask), v->uv_subnet)) && (addr_eq(v->uv_subnetmask, mask))) {
 		logit(LOG_WARNING, 0, "Ignoring %s, same subnet as %s", ifa->ifa_name, v->uv_name);
 		break;
 	    }
@@ -772,10 +834,7 @@ init_vif_list:
 	v->uv_lcl_addr		= addr;
 	v->uv_subnet		= subnet;
 	v->uv_subnetmask	= mask;
-	if (mask != htonl(0xfffffffe))
-		v->uv_subnetbcast = subnet | ~mask;
-	else
-		v->uv_subnetbcast = 0xffffffff;
+	v->uv_subnetbcast = addr_bcast(subnet, mask);
 
 	strlcpy(v->uv_name, ifa->ifa_name, IFNAMSIZ);
 
@@ -785,7 +844,7 @@ init_vif_list:
 	 * subnets, and one configured in pimd.conf has no address of ours
 	 * on it at all.
 	 */
-	n = vif_secaddrs(ifaddr, v->uv_name, addr, v->uv_secaddrs);
+	n = vif_secaddrs(ifaddr, v->uv_name, addr, v->uv_secaddrs, v->uv_secplens);
 	if (n > MAX_SECADDRS) {
 	    logit(LOG_WARNING, 0, "%s has %u secondary addresses, only the first %d go in its PIM Hello",
 		  v->uv_name, n, MAX_SECADDRS);
@@ -802,16 +861,13 @@ init_vif_list:
 
 	if (is_set(IFF_POINTOPOINT, flags)) {
 	    v->uv_flags |= (VIFF_REXMIT_PRUNES | VIFF_POINT_TO_POINT);
-	    v->uv_rmt_addr = ((struct sockaddr_in *)(ifa->ifa_dstaddr))->sin_addr.s_addr;
-	} else if (mask == htonl(0xfffffffe)) {
+	    v->uv_rmt_addr = ifa->ifa_dstaddr ? addr_from_sa(ifa->ifa_dstaddr) : ADDR_ANY;
+	} else if (addr_mask_is_p2p(mask)) {
 	    /*
 	     * Handle RFC 3021 /31 netmasks as point-to-point links
 	     */
 	    v->uv_flags |= (VIFF_REXMIT_PRUNES | VIFF_POINT_TO_POINT);
-	    if (addr == subnet)
-		v->uv_rmt_addr = addr + htonl(1);
-	    else
-		v->uv_rmt_addr = subnet;
+	    v->uv_rmt_addr = addr_peer(addr);
 	}
 
 	/*
@@ -944,9 +1000,9 @@ static int parse_option(char *word)
 	return CONF_DEFAULT_ROUTE_METRIC;
     if (EQUAL(word, "default-route-distance"))
 	return CONF_DEFAULT_ROUTE_DISTANCE;
-    if (EQUAL(word, "igmp-query-interval"))
+    if (EQUAL(word, GMP_KEYWORD "-query-interval"))
 	return CONF_IGMP_QUERY_INTERVAL;
-    if (EQUAL(word, "igmp-querier-timeout"))
+    if (EQUAL(word, GMP_KEYWORD "-querier-timeout"))
 	return CONF_IGMP_QUERIER_TIMEOUT;
     if (EQUAL(word, "altnet"))
 	return CONF_ALTNET;
@@ -964,10 +1020,12 @@ static int parse_option(char *word)
 	return CONF_REGISTER_SG_LIMIT;
     if (EQUAL(word, "assert-preference"))
 	return CONF_ASSERT_PREFERENCE;
+#if PIM_IPV == 4
     if (EQUAL(word, "autorp"))
 	return CONF_AUTORP;
     if (EQUAL(word, "autorp-limit"))
 	return CONF_AUTORP_LIMIT;
+#endif
     if (EQUAL(word, "rp-set-limit"))
 	return CONF_RP_SET_LIMIT;
     if (EQUAL(word, "crp-accept-from"))
@@ -1004,8 +1062,8 @@ static void parse_prefix_len(char *token, uint32_t *len)
 
 static void validate_prefix_len(uint32_t *len)
 {
-    if (*len > (sizeof(uint32_t) * 8)) {
-	*len = (sizeof(uint32_t) * 8);
+    if (*len > PIM_ADDR_BITS) {
+	*len = PIM_ADDR_BITS;
     } else if (*len < PIM_GROUP_PREFIX_MIN_MASKLEN) {
 	WARN("Too small masklen %u. Defaulting to %d", *len, PIM_GROUP_PREFIX_MIN_MASKLEN);
 	*len = PIM_GROUP_PREFIX_MIN_MASKLEN;
@@ -1044,14 +1102,12 @@ static void reset_crp_acl(void)
     crp_group_said = FALSE;
 }
 
-static int add_crp_acl(struct crp_acl **list, const char *what, uint32_t addr, uint32_t masklen)
+static int add_crp_acl(struct crp_acl **list, const char *what, pim_addr_t addr, uint32_t masklen)
 {
     struct crp_acl *acl;
     size_t num = 0;
 
-    /* VAL_TO_MASK() shifts by 32 - masklen, so bound it here the way
-     * add_reg_acl() does rather than trust the caller. */
-    if (masklen < 1 || masklen > sizeof(uint32_t) * 8) {
+    if (masklen < 1 || masklen > PIM_ADDR_BITS) {
 	logit(LOG_WARNING, 0, "Invalid %s masklen %u, ignoring", what, masklen);
 	return FALSE;
     }
@@ -1071,8 +1127,8 @@ static int add_crp_acl(struct crp_acl **list, const char *what, uint32_t addr, u
 	return FALSE;
     }
 
-    VAL_TO_MASK(acl->mask, masklen);
-    acl->addr    = addr & acl->mask;
+    acl->mask = addr_mask(masklen);
+    acl->addr    = addr_and(addr, acl->mask);
     acl->masklen = masklen;
 
     acl->next = *list;
@@ -1090,7 +1146,7 @@ static int add_crp_acl(struct crp_acl **list, const char *what, uint32_t addr, u
  * refused usually keeps advertising, and a reload re-arms the warning
  * because reset_crp_acl() clears the flag with the list.
  */
-int cand_rp_accepted_from(uint32_t addr)
+int cand_rp_accepted_from(pim_addr_t addr)
 {
     struct crp_acl *acl;
 
@@ -1098,7 +1154,7 @@ int cand_rp_accepted_from(uint32_t addr)
 	return TRUE;
 
     for (acl = crp_from_list; acl; acl = acl->next) {
-	if ((addr & acl->mask) == acl->addr)
+	if (addr_eq(addr_and(addr, acl->mask), acl->addr))
 	    return TRUE;
     }
 
@@ -1118,7 +1174,7 @@ int cand_rp_accepted_from(uint32_t addr)
  * for 224.0.0.0/4 is not one for 239.1.0.0/16, and a filter that let the
  * wider range in would be no filter at all.
  */
-int cand_rp_group_accepted(uint32_t src, uint32_t group, uint32_t masklen)
+int cand_rp_group_accepted(pim_addr_t src, pim_addr_t group, uint32_t masklen)
 {
     struct crp_acl *acl;
 
@@ -1126,7 +1182,7 @@ int cand_rp_group_accepted(uint32_t src, uint32_t group, uint32_t masklen)
 	return TRUE;
 
     for (acl = crp_group_list; acl; acl = acl->next) {
-	if (masklen >= acl->masklen && (group & acl->mask) == acl->addr)
+	if (masklen >= acl->masklen && addr_eq(addr_and(group, acl->mask), acl->addr))
 	    return TRUE;
     }
 
@@ -1147,13 +1203,13 @@ int cand_rp_group_accepted(uint32_t src, uint32_t group, uint32_t masklen)
  * and the default group prefix length.  Shared by crp-accept-from,
  * crp-accept-group and autorp accept-from.
  */
-static int parse_acl_prefix(char *s, const char *what, int group, uint32_t *addr_out,
+static int parse_acl_prefix(char *s, const char *what, int group, pim_addr_t *addr_out,
 			    uint32_t *masklen_out)
 {
-    uint32_t masklen = sizeof(uint32_t) * 8;
+    uint32_t masklen = PIM_ADDR_BITS;
     const char *errstr;
     long long num;
-    uint32_t addr;
+    pim_addr_t addr;
     char *w;
 
     w = next_word(&s);
@@ -1169,18 +1225,18 @@ static int parse_acl_prefix(char *s, const char *what, int group, uint32_t *addr
 
     addr = inet_parse(w, 4);
     if (group) {
-	if (!IN_MULTICAST(ntohl(addr))) {
+	if (!addr_is_mcast(addr)) {
 	    WARN("Invalid %s group '%s', not a multicast address", what, w);
 	    return FALSE;
 	}
-    } else if (addr == 0xffffffff || !inet_valid_host(addr)) {
+    } else if (addr_eq(addr, ADDR_NONE) || !inet_valid_host(addr)) {
 	WARN("Invalid %s address '%s'", what, w);
 	return FALSE;
     }
 
     if (EQUAL((w = next_word(&s)), "masklen")) {
 	w = next_word(&s);
-	num = strtonum(w, 1, sizeof(uint32_t) * 8, &errstr);
+	num = strtonum(w, 1, PIM_ADDR_BITS, &errstr);
 	if (errstr) {
 	    WARN("Invalid %s masklen %s, %s", what, w, errstr);
 	    return FALSE;
@@ -1197,7 +1253,8 @@ static int parse_acl_prefix(char *s, const char *what, int group, uint32_t *addr
 
 static int parse_crp_accept(char *s, struct crp_acl **list, const char *what, int group)
 {
-    uint32_t addr, masklen;
+    pim_addr_t addr;
+    uint32_t masklen;
 
     if (!parse_acl_prefix(s, what, group, &addr, &masklen))
 	return FALSE;
@@ -1217,7 +1274,7 @@ static void reset_cand_rp_prefixes(void)
     cand_rp_prefix_list = NULL;
 }
 
-static int add_cand_rp_prefix(uint32_t group, uint32_t masklen, int priority, int given)
+static int add_cand_rp_prefix(pim_addr_t group, uint32_t masklen, int priority, int given)
 {
     struct cand_rp_prefix *pfx, *last = NULL;
     size_t num = 0;
@@ -1272,7 +1329,7 @@ size_t cand_rp_prefix_count(uint8_t priority)
 }
 
 /* The index'th of those, %FALSE when there is no such prefix */
-int cand_rp_prefix_at(uint8_t priority, size_t index, uint32_t *group, uint32_t *masklen)
+int cand_rp_prefix_at(uint8_t priority, size_t index, pim_addr_t *group, uint32_t *masklen)
 {
     struct cand_rp_prefix *pfx;
 
@@ -1304,16 +1361,12 @@ static void reset_ssm_ranges(void)
     ssm_list = NULL;
 }
 
-static int add_ssm_range(uint32_t group, uint32_t masklen)
+static int add_ssm_range(pim_addr_t group, uint32_t masklen)
 {
     struct ssm_range *range;
     size_t num = 0;
 
-    /* VAL_TO_MASK() shifts by 32 - masklen, so a masklen of zero, or one
-     * larger than the address, is undefined behaviour rather than a wrong
-     * answer.  Both callers bound it already, this keeps a third one from
-     * having to remember. */
-    if (masklen < PIM_GROUP_PREFIX_MIN_MASKLEN || masklen > sizeof(uint32_t) * 8) {
+    if (masklen < PIM_GROUP_PREFIX_MIN_MASKLEN || masklen > PIM_ADDR_BITS) {
 	logit(LOG_WARNING, 0, "Invalid SSM range masklen %u, ignoring", masklen);
 	return FALSE;
     }
@@ -1333,8 +1386,13 @@ static int add_ssm_range(uint32_t group, uint32_t masklen)
 	return FALSE;
     }
 
-    VAL_TO_MASK(range->mask, masklen);
-    range->group   = group & range->mask;
+    range->mask = addr_mask(masklen);
+#if PIM_IPV == 6
+    /* RFC 4607 sec. 1: FF3x::/32, of any scope x */
+    if (addr_eq(group, PIM_SSM_RANGE_DEFAULT_GROUP) && masklen == PIM_SSM_RANGE_DEFAULT_MASKLEN)
+	range->mask.s6_addr[1] = 0xf0;
+#endif
+    range->group   = addr_and(group, range->mask);
     range->masklen = masklen;
 
     range->next = ssm_list;
@@ -1354,7 +1412,7 @@ static int add_ssm_range(uint32_t group, uint32_t masklen)
 static void default_ssm_range(void)
 {
     if (!ssm_list)
-	add_ssm_range(htonl(PIM_SSM_RANGE_DEFAULT_GROUP), PIM_SSM_RANGE_DEFAULT_MASKLEN);
+	add_ssm_range(PIM_SSM_RANGE_DEFAULT_GROUP, PIM_SSM_RANGE_DEFAULT_MASKLEN);
 }
 
 /**
@@ -1364,14 +1422,14 @@ static void default_ssm_range(void)
  * Returns:
  * %TRUE if @group falls in one of the SSM ranges in effect, o.w. %FALSE
  */
-int is_ssm_group(uint32_t group)
+int is_ssm_group(pim_addr_t group)
 {
     struct ssm_range *range;
 
     default_ssm_range();
 
     for (range = ssm_list; range; range = range->next) {
-	if ((group & range->mask) == range->group)
+	if (addr_eq(addr_and(group, range->mask), range->group))
 	    return TRUE;
     }
 
@@ -1400,13 +1458,13 @@ void dump_cand_rp_prefixes(FILE *fp)
     if (ipc_json()) {
 	ipc_table(fp, "Cand-RP group ranges", "cand_rp_range");
 	for (pfx = cand_rp_prefix_list; pfx; pfx = pfx->next) {
-	    char buf[32];
+	    char buf[MAX_INET_BUF_LEN];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
 		     INET_FMT(pfx->group), pfx->masklen);
 
 	    struct ipc_field row[] = {
-		IPC_STR("Range",     -18, buf),
+		IPC_STR("Range",     ADDR_COL - 3, buf),
 		IPC_NUM("Priority",    8, pfx->priority),
 		IPC_END
 	    };
@@ -1434,13 +1492,13 @@ void dump_ssm_ranges(FILE *fp)
     if (ipc_json()) {
 	ipc_table(fp, "SSM group ranges", "ssm_range");
 	for (range = ssm_list; range; range = range->next) {
-	    char buf[32];
+	    char buf[MAX_INET_BUF_LEN];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
 		     INET_FMT(range->group), range->masklen);
 
 	    struct ipc_field row[] = {
-		IPC_STR("Range", -18, buf),
+		IPC_STR("Range", ADDR_COL - 3, buf),
 		IPC_END
 	    };
 
@@ -1470,14 +1528,12 @@ static void reset_reg_acl(void)
     reg_acl_list = NULL;
 }
 
-static int add_reg_acl(uint32_t addr, uint32_t masklen)
+static int add_reg_acl(pim_addr_t addr, uint32_t masklen)
 {
     struct reg_acl *acl;
     size_t num = 0;
 
-    /* VAL_TO_MASK() shifts by 32 - masklen, so bound it here the way
-     * add_ssm_range() does rather than trust the caller. */
-    if (masklen < 1 || masklen > sizeof(uint32_t) * 8) {
+    if (masklen < 1 || masklen > PIM_ADDR_BITS) {
 	logit(LOG_WARNING, 0, "Invalid register-accept-from masklen %u, ignoring", masklen);
 	return FALSE;
     }
@@ -1498,8 +1554,8 @@ static int add_reg_acl(uint32_t addr, uint32_t masklen)
 	return FALSE;
     }
 
-    VAL_TO_MASK(acl->mask, masklen);
-    acl->addr    = addr & acl->mask;
+    acl->mask = addr_mask(masklen);
+    acl->addr    = addr_and(addr, acl->mask);
     acl->masklen = masklen;
 
     acl->next = reg_acl_list;
@@ -1524,7 +1580,7 @@ static int add_reg_acl(uint32_t addr, uint32_t masklen)
  * %TRUE if @addr is covered by a register-accept-from prefix, or if none
  * is configured, o.w. %FALSE
  */
-int register_accepted_from(uint32_t addr)
+int register_accepted_from(pim_addr_t addr)
 {
     struct reg_acl *acl;
 
@@ -1532,7 +1588,7 @@ int register_accepted_from(uint32_t addr)
 	return TRUE;
 
     for (acl = reg_acl_list; acl; acl = acl->next) {
-	if ((addr & acl->mask) == acl->addr)
+	if (addr_eq(addr_and(addr, acl->mask), acl->addr))
 	    return TRUE;
     }
 
@@ -1557,13 +1613,13 @@ void dump_crp_acl(FILE *fp)
 	if (crp_from_list) {
 	    ipc_table(fp, "Cand-RP accept list", "crp_accept_from");
 	    for (acl = crp_from_list; acl; acl = acl->next) {
-		char buf[32];
+		char buf[MAX_INET_BUF_LEN];
 
 		snprintf(buf, sizeof(buf), "%s/%u",
 			 INET_FMT(acl->addr), acl->masklen);
 
 		struct ipc_field row[] = {
-		    IPC_STR("Prefix", -18, buf),
+		    IPC_STR("Prefix", ADDR_COL - 3, buf),
 		    IPC_END
 		};
 
@@ -1575,13 +1631,13 @@ void dump_crp_acl(FILE *fp)
 	if (crp_group_list) {
 	    ipc_table(fp, "Cand-RP group list", "crp_accept_group");
 	    for (acl = crp_group_list; acl; acl = acl->next) {
-		char buf[32];
+		char buf[MAX_INET_BUF_LEN];
 
 		snprintf(buf, sizeof(buf), "%s/%u",
 			 INET_FMT(acl->addr), acl->masklen);
 
 		struct ipc_field row[] = {
-		    IPC_STR("Range", -18, buf),
+		    IPC_STR("Range", ADDR_COL - 3, buf),
 		    IPC_END
 		};
 
@@ -1618,13 +1674,13 @@ void dump_reg_acl(FILE *fp)
 
 	ipc_table(fp, "Register accept list", "register_accept");
 	for (acl = reg_acl_list; acl; acl = acl->next) {
-	    char buf[32];
+	    char buf[MAX_INET_BUF_LEN];
 
 	    snprintf(buf, sizeof(buf), "%s/%u",
 		     INET_FMT(acl->addr), acl->masklen);
 
 	    struct ipc_field row[] = {
-		IPC_STR("Prefix", -18, buf),
+		IPC_STR("Prefix", ADDR_COL - 3, buf),
 		IPC_END
 	    };
 
@@ -1661,7 +1717,7 @@ static void reset_anycast_rp(void)
  * Appended rather than pushed, so that a set is listed in the order its
  * lines were written.
  */
-static int add_anycast_rp(uint32_t anycast, uint32_t member)
+static int add_anycast_rp(pim_addr_t anycast, pim_addr_t member)
 {
     struct anycast_rp *arp, **tail;
     size_t num = 0, members = 0;
@@ -1670,10 +1726,10 @@ static int add_anycast_rp(uint32_t anycast, uint32_t member)
 	arp = *tail;
 	num++;
 
-	if (arp->anycast != anycast)
+	if (!addr_eq(arp->anycast, anycast))
 	    continue;
 
-	if (arp->member == member) {
+	if (addr_eq(arp->member, member)) {
 	    WARN("anycast-rp %s %s given twice, ignoring", INET_FMT(anycast),
 		 INET_FMT(member));
 	    return FALSE;
@@ -1717,7 +1773,7 @@ static int anycast_rp_first(const struct anycast_rp *arp)
     const struct anycast_rp *prev;
 
     for (prev = anycast_rp_list; prev != arp; prev = prev->next) {
-	if (prev->anycast == arp->anycast)
+	if (addr_eq(prev->anycast, arp->anycast))
 	    return FALSE;
     }
 
@@ -1736,14 +1792,14 @@ static void check_anycast_rp(void)
     struct anycast_rp *arp, *m;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	uint32_t local = INADDR_ANY_N;
+	pim_addr_t local = ADDR_ANY;
 	size_t nlocal = 0;
 
 	if (!anycast_rp_first(arp))
 	    continue;
 
 	for (m = arp; m; m = m->next) {
-	    if (m->anycast != arp->anycast)
+	    if (!addr_eq(m->anycast, arp->anycast))
 		continue;
 
 	    if (local_address(m->member) == NO_VIF) {
@@ -1778,7 +1834,7 @@ static void check_anycast_rp(void)
 	 * not name the router.  A Cand-RP advertising it is what a member
 	 * should do; a Cand-BSR using it is several routers claiming to be
 	 * one BSR. */
-	if (cand_bsr_flag && my_bsr_address == arp->anycast)
+	if (cand_bsr_flag && addr_eq(my_bsr_address, arp->anycast))
 	    logit(LOG_WARNING, 0, "%s:%u - bsr-candidate %s is an anycast-rp address, "
 		  "use a unique one", config_file,
 		  arp->lineno, INET_FMT(arp->anycast));
@@ -1792,12 +1848,12 @@ static void check_anycast_rp(void)
  * Returns:
  * %TRUE if an anycast-rp line names @anycast, o.w. %FALSE
  */
-int anycast_rp_configured(uint32_t anycast)
+int anycast_rp_configured(pim_addr_t anycast)
 {
     struct anycast_rp *arp;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	if (arp->anycast == anycast)
+	if (addr_eq(arp->anycast, anycast))
 	    return TRUE;
     }
 
@@ -1812,12 +1868,12 @@ int anycast_rp_configured(uint32_t anycast)
  * Returns:
  * %TRUE if @addr is listed as a member of the set for @anycast, o.w. %FALSE
  */
-int anycast_rp_member(uint32_t anycast, uint32_t addr)
+int anycast_rp_member(pim_addr_t anycast, pim_addr_t addr)
 {
     struct anycast_rp *arp;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	if (arp->anycast == anycast && arp->member == addr)
+	if (addr_eq(arp->anycast, anycast) && addr_eq(arp->member, addr))
 	    return TRUE;
     }
 
@@ -1831,21 +1887,21 @@ int anycast_rp_member(uint32_t anycast, uint32_t addr)
  *
  * Returns:
  * The unique address of member @index, in the order the lines were
- * written, or %INADDR_ANY_N past the last one.
+ * written, or %ADDR_ANY past the last one.
  */
-uint32_t anycast_rp_member_at(uint32_t anycast, size_t index)
+pim_addr_t anycast_rp_member_at(pim_addr_t anycast, size_t index)
 {
     struct anycast_rp *arp;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	if (arp->anycast != anycast)
+	if (!addr_eq(arp->anycast, anycast))
 	    continue;
 
 	if (index-- == 0)
 	    return arp->member;
     }
 
-    return INADDR_ANY_N;
+    return ADDR_ANY;
 }
 
 /**
@@ -1855,18 +1911,18 @@ uint32_t anycast_rp_member_at(uint32_t anycast, size_t index)
  * Looked up now rather than when the file was read, see struct anycast_rp.
  *
  * Returns:
- * The first member address that is local, or %INADDR_ANY_N if none is.
+ * The first member address that is local, or %ADDR_ANY if none is.
  */
-uint32_t anycast_rp_local(uint32_t anycast)
+pim_addr_t anycast_rp_local(pim_addr_t anycast)
 {
     struct anycast_rp *arp;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	if (arp->anycast == anycast && local_address(arp->member) != NO_VIF)
+	if (addr_eq(arp->anycast, anycast) && local_address(arp->member) != NO_VIF)
 	    return arp->member;
     }
 
-    return INADDR_ANY_N;
+    return ADDR_ANY;
 }
 
 /**
@@ -1877,17 +1933,17 @@ uint32_t anycast_rp_local(uint32_t anycast)
  * %TRUE if this router is a member of the set for @anycast and the set
  * has at least one other member, o.w. %FALSE
  */
-int anycast_rp_peers(uint32_t anycast)
+int anycast_rp_peers(pim_addr_t anycast)
 {
-    uint32_t local, member;
+    pim_addr_t local, member;
     size_t i;
 
     local = anycast_rp_local(anycast);
-    if (local == INADDR_ANY_N)
+    if (addr_is_any(local))
 	return FALSE;
 
-    for (i = 0; (member = anycast_rp_member_at(anycast, i)) != INADDR_ANY_N; i++) {
-	if (member != local)
+    for (i = 0; !addr_is_any((member = anycast_rp_member_at(anycast, i))); i++) {
+	if (!addr_eq(member, local))
 	    return TRUE;
     }
 
@@ -1895,12 +1951,12 @@ int anycast_rp_peers(uint32_t anycast)
 }
 
 /* One more Register copied to @member, for "pimctl show status". */
-void anycast_rp_copied(uint32_t anycast, uint32_t member)
+void anycast_rp_copied(pim_addr_t anycast, pim_addr_t member)
 {
     struct anycast_rp *arp;
 
     for (arp = anycast_rp_list; arp; arp = arp->next) {
-	if (arp->anycast == anycast && arp->member == member) {
+	if (addr_eq(arp->anycast, anycast) && addr_eq(arp->member, member)) {
 	    arp->copies++;
 	    return;
 	}
@@ -1926,8 +1982,8 @@ void dump_anycast_rp(FILE *fp)
 	ipc_table(fp, "Anycast-RP sets", "anycast_rp");
 	for (arp = anycast_rp_list; arp; arp = arp->next) {
 	    struct ipc_field row[] = {
-		IPC_STR("Anycast Address", -15, INET_FMT(arp->anycast)),
-		IPC_STR("Member",	   -15, INET_FMT(arp->member)),
+		IPC_STR("Anycast Address", ADDR_COL, INET_FMT(arp->anycast)),
+		IPC_STR("Member",	   ADDR_COL, INET_FMT(arp->member)),
 		IPC_STR("This Router",	   -11, local_address(arp->member) != NO_VIF ? "yes" : "no"),
 		IPC_NUM("Copies",	      6, arp->copies),
 		IPC_END
@@ -1946,7 +2002,7 @@ void dump_anycast_rp(FILE *fp)
 
 	fprintf(fp, "Anycast-RP set       : %s, members", INET_FMT(arp->anycast));
 	for (m = arp; m; m = m->next) {
-	    if (m->anycast != arp->anycast)
+	    if (!addr_eq(m->anycast, arp->anycast))
 		continue;
 
 	    if (local_address(m->member) != NO_VIF)
@@ -1980,11 +2036,11 @@ void dump_anycast_rp(FILE *fp)
  */
 static int parse_phyint(char *s)
 {
-    char *w, c;
-    uint32_t local, altnet_addr, scoped_addr;
+    char *w, *name, c;
+    pim_addr_t addr, local, altnet_addr, altnet_mask, scoped_addr;
     vifi_t vifi;
     struct uvif *v;
-    uint32_t n, altnet_mask, altnet_masklen = 0, scoped_masklen = 0;
+    uint32_t n, altnet_masklen = 0, scoped_masklen = 0;
     struct vif_acl *v_acl;
     int added;
 
@@ -1993,19 +2049,26 @@ static int parse_phyint(char *s)
 	return FALSE;
     }
 
-    local = ifname2addr(w);
-    if (!local) {
-	local = inet_parse(w, 4);
-	if (!inet_valid_host(local)) {
-	    WARN("Unknown phyint name or invalid address '%s', skipping.", w);
+    name = w;
+    addr = inet_parse(name, 4);
+    if (!inet_valid_host(addr)) {
+	addr = ADDR_ANY;
+	for (vifi = 0; vifi < numvifs; vifi++) {
+	    if (!strcasecmp(uvifs[vifi].uv_name, name))
+		break;
+	}
+	if (vifi >= numvifs) {
+	    WARN("Unknown phyint name or invalid address '%s', skipping.", name);
 	    return FALSE;
 	}
     }
 
     for (vifi = phyint_first, v = &uvifs[phyint_first]; vifi < numvifs; ++vifi, ++v) {
 
-	if (local != v->uv_lcl_addr)
+	if (addr_is_any(addr) ? strcasecmp(v->uv_name, name) != 0 : !vif_has_addr(v, addr))
 	    continue;
+
+	local = v->uv_lcl_addr;
 
 	while (!EQUAL((w = next_word(&s)), "")) {
 	    char *t;
@@ -2032,12 +2095,12 @@ static int parse_phyint(char *s)
 		continue;
 	    }
 
-	    if (EQUAL(w, "igmpv2")) {
+	    if (EQUAL(w, PIM_IPV == 4 ? "igmpv2" : "mldv1")) {
 		v->uv_flags |=  VIFF_IGMPV2;
 		continue;
 	    }
 
-	    if (EQUAL(w, "igmpv3")) {
+	    if (EQUAL(w, PIM_IPV == 4 ? "igmpv3" : "mldv2")) {
 		v->uv_flags &= ~VIFF_IGMPV2;
 		continue;
 	    }
@@ -2060,7 +2123,7 @@ static int parse_phyint(char *s)
 		parse_prefix_len (w, &altnet_masklen);
 
 		altnet_addr = ifname2addr(w);
-		if (!altnet_addr) {
+		if (addr_is_any(altnet_addr)) {
 		    altnet_addr = inet_parse(w, 4);
 		    if (!inet_valid_host(altnet_addr)) {
 			WARN("Invalid altnet address '%s'", w);
@@ -2084,34 +2147,29 @@ static int parse_phyint(char *s)
 		    s = t;
 		}
 
-		/*
-		 * VAL_TO_MASK() shifts by 32 - masklen, so anything above 32
-		 * shifts by more than the type is wide.  Zero needs no guard
-		 * here, unlike in the scoped branch below: it never reaches
-		 * the macro, it is how the vif's own netmask is asked for.
-		 */
-		if (altnet_masklen > 32) {
+		/* Zero is how the vif's own netmask is asked for */
+		if (altnet_masklen > PIM_ADDR_BITS) {
 		    WARN("Too large (%u) altnet masklen for phyint %s", altnet_masklen,
 			 INET_FMT(local));
 		    continue;
 		}
 
 		if (altnet_masklen) {
-		    VAL_TO_MASK(altnet_mask, altnet_masklen);
+		    altnet_mask = addr_mask(altnet_masklen);
 		} else {
 		    altnet_mask = v->uv_subnetmask;
 		}
 
-		if (altnet_addr & ~altnet_mask)
+		if (addr_has_host_bits(altnet_addr, altnet_mask))
 		    WARN("Extra subnet %s/%d has host bits set", INET_FMT(altnet_addr), altnet_masklen);
 
-		added = install_altnet(v, altnet_addr & altnet_mask, altnet_mask);
+		added = install_altnet(v, addr_and(altnet_addr, altnet_mask), altnet_mask);
 		if (added < 0)
 		    return FALSE;
 
 		/* NETNAME(), not the masklen off the line: it is zero whenever
 		 * the interface netmask was the one used */
-		logit(LOG_DEBUG, 0, "ALTNET: %s%s", NETNAME(altnet_addr & altnet_mask, altnet_mask),
+		logit(LOG_DEBUG, 0, "ALTNET: %s%s", NETNAME(addr_and(altnet_addr, altnet_mask), altnet_mask),
 		      added ? "" : ", already known");
 	    } /* altnet */
 
@@ -2128,9 +2186,9 @@ static int parse_phyint(char *s)
 		parse_prefix_len (w, &scoped_masklen);
 
 		scoped_addr = ifname2addr(w);
-		if (!scoped_addr) {
+		if (addr_is_any(scoped_addr)) {
 		    scoped_addr = inet_parse(w, 4);
-		    if (!IN_MULTICAST(ntohl(scoped_addr))) {
+		    if (!addr_is_mcast(scoped_addr)) {
 			WARN("Invalid scoped address '%s'", w);
 			return FALSE;
 		    }
@@ -2151,14 +2209,12 @@ static int parse_phyint(char *s)
 		    s = t;
 		}
 
-		/* Invalid config. VAL_TO_MASK() also requires len > 0 or shift op will fail. */
 		if (!scoped_masklen) {
 		    WARN("Too small (0) scoped masklen for phyint %s", INET_FMT(local));
 		    continue;
 		}
 
-		/* And no more than 32, or it shifts by more than the type is wide. */
-		if (scoped_masklen > 32) {
+		if (scoped_masklen > PIM_ADDR_BITS) {
 		    WARN("Too large (%u) scoped masklen for phyint %s", scoped_masklen,
 			 INET_FMT(local));
 		    continue;
@@ -2168,14 +2224,14 @@ static int parse_phyint(char *s)
 		if (!v_acl)
 		    return FALSE;
 
-		VAL_TO_MASK(v_acl->acl_mask, scoped_masklen);
-		v_acl->acl_addr = scoped_addr & v_acl->acl_mask;
-		if (scoped_addr & ~v_acl->acl_mask)
+		v_acl->acl_mask = addr_mask(scoped_masklen);
+		v_acl->acl_addr = addr_and(scoped_addr, v_acl->acl_mask);
+		if (addr_has_host_bits(scoped_addr, v_acl->acl_mask))
 		    WARN("Boundary spec %s/%d has host bits set", INET_FMT(scoped_addr), scoped_masklen);
 
 		v_acl->acl_next = v->uv_acl;
 		v->uv_acl = v_acl;
-		logit(LOG_DEBUG, 0, "SCOPED %s/%x", INET_FMT(v_acl->acl_addr), v_acl->acl_mask);
+		logit(LOG_DEBUG, 0, "SCOPED %s/%u", INET_FMT(v_acl->acl_addr), scoped_masklen);
 	    } /* scoped */
 
 	    /*
@@ -2190,12 +2246,12 @@ static int parse_phyint(char *s)
 	     * spell `ip igmp access-group'.  An empty list accepts every
 	     * group, which is what pimd has always done.
 	     */
-	    if (EQUAL(w, "igmp-accept-groups")) {
+	    if (EQUAL(w, GMP_KEYWORD "-accept-groups")) {
 		uint32_t grp_masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
-		uint32_t grp_addr;
+		pim_addr_t grp_addr;
 
 		if (EQUAL((w = next_word(&s)), "")) {
-		    WARN("Missing igmp-accept-groups group for phyint %s",
+		    WARN("Missing " GMP_KEYWORD "-accept-groups group for phyint %s",
 			 INET_FMT(local));
 		    continue;
 		}
@@ -2203,15 +2259,15 @@ static int parse_phyint(char *s)
 		parse_prefix_len(w, &grp_masklen);
 
 		grp_addr = inet_parse(w, 4);
-		if (!IN_MULTICAST(ntohl(grp_addr))) {
-		    WARN("Invalid igmp-accept-groups group '%s', not a multicast address", w);
+		if (!addr_is_mcast(grp_addr)) {
+		    WARN("Invalid " GMP_KEYWORD "-accept-groups group '%s', not a multicast address", w);
 		    continue;
 		}
 
 		t = s;
 		if (EQUAL((w = next_word(&s)), "masklen")) {
 		    if (EQUAL((w = next_word(&s)), "") || sscanf(w, "%u", &grp_masklen) != 1) {
-			WARN("Invalid igmp-accept-groups masklen for phyint %s",
+			WARN("Invalid " GMP_KEYWORD "-accept-groups masklen for phyint %s",
 			     INET_FMT(local));
 			continue;
 		    }
@@ -2219,27 +2275,24 @@ static int parse_phyint(char *s)
 		    s = t;
 		}
 
-		/* VAL_TO_MASK() shifts by 32 - masklen, the same hazard the
-		 * two branches above guard.
-		 */
-		if (grp_masklen < 1 || grp_masklen > 32) {
-		    WARN("Invalid (%u) igmp-accept-groups masklen for phyint %s",
+		if (grp_masklen < 1 || grp_masklen > PIM_ADDR_BITS) {
+		    WARN("Invalid (%u) " GMP_KEYWORD "-accept-groups masklen for phyint %s",
 			 grp_masklen, INET_FMT(local));
 		    continue;
 		}
 
 		v_acl = calloc(1, sizeof(struct vif_acl));
 		if (!v_acl) {
-		    logit(LOG_WARNING, 0, "Out of memory when adding igmp-accept-groups");
+		    logit(LOG_WARNING, 0, "Out of memory when adding " GMP_KEYWORD "-accept-groups");
 		    continue;
 		}
 
-		VAL_TO_MASK(v_acl->acl_mask, grp_masklen);
-		v_acl->acl_addr = grp_addr & v_acl->acl_mask;
+		v_acl->acl_mask = addr_mask(grp_masklen);
+		v_acl->acl_addr = addr_and(grp_addr, v_acl->acl_mask);
 		v_acl->acl_next = v->uv_grp_acl;
 		v->uv_grp_acl = v_acl;
 
-		logit(LOG_INFO, 0, "Accepting IGMP memberships on %s for %s/%u", v->uv_name,
+		logit(LOG_INFO, 0, "Accepting " GMP_NAME " memberships on %s for %s/%u", v->uv_name,
 		      INET_FMT(v_acl->acl_addr), grp_masklen);
 		continue;
 	    } /* igmp-accept-groups */
@@ -2259,7 +2312,7 @@ static int parse_phyint(char *s)
 	     */
 	    if (EQUAL(w, "accept-nbr-from")) {
 		struct phaddr *pa;
-		uint32_t acl_addr;
+		pim_addr_t acl_addr;
 		uint32_t acl_masklen = 0;
 
 		if (EQUAL((w = next_word(&s)), "")) {
@@ -2270,7 +2323,7 @@ static int parse_phyint(char *s)
 		parse_prefix_len(w, &acl_masklen);
 
 		acl_addr = inet_parse(w, 4);
-		if (acl_addr == 0xffffffff) {
+		if (addr_eq(acl_addr, ADDR_NONE)) {
 		    WARN("Invalid accept-nbr-from address '%s'", w);
 		    continue;
 		}
@@ -2286,12 +2339,9 @@ static int parse_phyint(char *s)
 		}
 
 		if (!acl_masklen)
-		    acl_masklen = 32;	/* one router, the common case */
+		    acl_masklen = PIM_ADDR_BITS;	/* one router, the common case */
 
-		/* VAL_TO_MASK() shifts by 32 - masklen, the same hazard the
-		 * altnet branch above guards.
-		 */
-		if (acl_masklen > 32) {
+		if (acl_masklen > PIM_ADDR_BITS) {
 		    WARN("Too large (%u) accept-nbr-from masklen for phyint %s",
 			 acl_masklen, INET_FMT(local));
 		    continue;
@@ -2303,8 +2353,8 @@ static int parse_phyint(char *s)
 		    continue;
 		}
 
-		VAL_TO_MASK(pa->pa_subnetmask, acl_masklen);
-		pa->pa_subnet = acl_addr & pa->pa_subnetmask;
+		pa->pa_subnetmask = addr_mask(acl_masklen);
+		pa->pa_subnet = addr_and(acl_addr, pa->pa_subnetmask);
 		pa->pa_next = v->uv_nbr_acl;
 		v->uv_nbr_acl = pa;
 
@@ -2414,7 +2464,7 @@ static int parse_phyint(char *s)
 	break;
     }
     if (vifi == numvifs) {
-	WARN("phyint %s is not a valid interface", INET_FMT(local));
+	WARN("phyint %s is not a valid interface", name);
 	return FALSE;
     }
 
@@ -2437,7 +2487,7 @@ static int parse_rp_candidate(char *s)
     u_int time = PIM_DEFAULT_CAND_RP_ADV_PERIOD;
     u_int priority = PIM_DEFAULT_CAND_RP_PRIORITY;
     char *w, *spec = NULL;
-    uint32_t local = INADDR_ANY_N;
+    pim_addr_t local = ADDR_ANY;
 
     while (!EQUAL((w = next_word(&s)), "")) {
 	if (EQUAL(w, "priority")) {
@@ -2508,7 +2558,7 @@ static int parse_rp_candidate(char *s)
     my_cand_rp_priority = priority;
     my_cand_rp_adv_period = time;
     cand_rp_configured = TRUE;
-    cand_rp_flag = local != INADDR_ANY_N;
+    cand_rp_flag = !addr_is_any(local);
 
     if (cand_rp_flag)
 	logit(LOG_INFO, 0, "Local Cand-RP address %s, priority %u, interval %u sec",
@@ -2540,7 +2590,7 @@ static int parse_rp_candidate(char *s)
 static int parse_group_prefix(char *s)
 {
     uint32_t masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
-    uint32_t group_addr;
+    pim_addr_t group_addr;
     uint32_t priority = 0;
     int given = FALSE;
     char *w;
@@ -2554,7 +2604,7 @@ static int parse_group_prefix(char *s)
     parse_prefix_len (w, &masklen);
 
     group_addr = inet_parse(w, 4);
-    if (!IN_MULTICAST(ntohl(group_addr))) {
+    if (!addr_is_mcast(group_addr)) {
 	WARN("Group address '%s' is not a valid multicast address", INET_FMT(group_addr));
 	return FALSE;
     }
@@ -2624,7 +2674,10 @@ static int parse_group_prefix(char *s)
 static int parse_ssm_range(char *s)
 {
     uint32_t masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
-    uint32_t group, mask;
+#if PIM_IPV == 4
+    pim_addr_t mask;
+#endif
+    pim_addr_t group;
     const char *errstr;
     long long num;
     char *w;
@@ -2636,7 +2689,7 @@ static int parse_ssm_range(char *s)
     }
 
     if (EQUAL(w, "default")) {
-	group   = htonl(PIM_SSM_RANGE_DEFAULT_GROUP);
+	group   = PIM_SSM_RANGE_DEFAULT_GROUP;
 	masklen = PIM_SSM_RANGE_DEFAULT_MASKLEN;
 	goto add;
     }
@@ -2644,14 +2697,14 @@ static int parse_ssm_range(char *s)
     parse_prefix_len (w, &masklen);
 
     group = inet_parse(w, 4);
-    if (!IN_MULTICAST(ntohl(group))) {
+    if (!addr_is_mcast(group)) {
 	WARN("Group address '%s' is not a valid multicast address", INET_FMT(group));
 	return FALSE;
     }
 
     if (EQUAL((w = next_word(&s)), "masklen")) {
 	w = next_word(&s);
-	num = strtonum(w, PIM_GROUP_PREFIX_MIN_MASKLEN, sizeof(uint32_t) * 8, &errstr);
+	num = strtonum(w, PIM_GROUP_PREFIX_MIN_MASKLEN, PIM_ADDR_BITS, &errstr);
 	if (errstr) {
 	    WARN("Invalid ssm-range masklen %s, %s", w, errstr);
 	    return FALSE;
@@ -2663,12 +2716,19 @@ static int parse_ssm_range(char *s)
     validate_prefix_len(&masklen);
 
     /* The link-local groups are never source specific, RFC 5771 sec. 4 */
-    VAL_TO_MASK(mask, masklen < 24 ? masklen : 24);
-    if ((group & mask) == (htonl(INADDR_UNSPEC_GROUP) & mask)) {
+#if PIM_IPV == 4
+    mask = addr_mask(masklen < 24 ? masklen : 24);
+    if (addr_match(group, ADDR_GROUPS, mask)) {
 	WARN("SSM range %s/%u overlaps the link-local groups 224.0.0.0/24",
 	     INET_FMT(group), masklen);
 	return FALSE;
     }
+#else
+    if (masklen >= 16 && addr_is_local_group(group)) {
+	WARN("SSM range %s/%u is of link-local groups", INET_FMT(group), masklen);
+	return FALSE;
+    }
+#endif
 
   add:
     return add_ssm_range(group, masklen);
@@ -2699,10 +2759,10 @@ static int parse_ssm_range(char *s)
  */
 static int parse_register_accept_from(char *s)
 {
-    uint32_t masklen = sizeof(uint32_t) * 8;
+    uint32_t masklen = PIM_ADDR_BITS;
     const char *errstr;
     long long num;
-    uint32_t addr;
+    pim_addr_t addr;
     char *w;
 
     w = next_word(&s);
@@ -2714,14 +2774,14 @@ static int parse_register_accept_from(char *s)
     parse_prefix_len(w, &masklen);
 
     addr = inet_parse(w, 4);
-    if (addr == 0xffffffff || !inet_valid_host(addr)) {
+    if (addr_eq(addr, ADDR_NONE) || !inet_valid_host(addr)) {
 	WARN("Invalid register-accept-from address '%s'", w);
 	return FALSE;
     }
 
     if (EQUAL((w = next_word(&s)), "masklen")) {
 	w = next_word(&s);
-	num = strtonum(w, 1, sizeof(uint32_t) * 8, &errstr);
+	num = strtonum(w, 1, PIM_ADDR_BITS, &errstr);
 	if (errstr) {
 	    WARN("Invalid register-accept-from masklen %s, %s", w, errstr);
 	    return FALSE;
@@ -2752,7 +2812,7 @@ static int parse_register_accept_from(char *s)
  */
 static int parse_anycast_rp(char *s)
 {
-    uint32_t anycast, member;
+    pim_addr_t anycast, member;
     char *w;
 
     w = next_word(&s);
@@ -2762,7 +2822,7 @@ static int parse_anycast_rp(char *s)
     }
 
     anycast = inet_parse(w, 4);
-    if (anycast == 0xffffffff || !inet_valid_host(anycast)) {
+    if (addr_eq(anycast, ADDR_NONE) || !inet_valid_host(anycast)) {
 	WARN("Invalid anycast-rp address '%s'", w);
 	return FALSE;
     }
@@ -2774,14 +2834,14 @@ static int parse_anycast_rp(char *s)
     }
 
     member = inet_parse(w, 4);
-    if (member == 0xffffffff || !inet_valid_host(member)) {
+    if (addr_eq(member, ADDR_NONE) || !inet_valid_host(member)) {
 	WARN("Invalid anycast-rp member address '%s'", w);
 	return FALSE;
     }
 
     /* RFC 4610 sec. 3: the addresses the members talk to each other with
      * must be different from the anycast address. */
-    if (member == anycast) {
+    if (addr_eq(member, anycast)) {
 	WARN("anycast-rp member %s is the anycast address, a member needs a unique one",
 	     INET_FMT(member));
 	return FALSE;
@@ -2803,7 +2863,7 @@ static int parse_bsr_candidate(char *s)
     u_int time = PIM_BOOTSTRAP_PERIOD;
     uint32_t priority = PIM_DEFAULT_BSR_PRIORITY;
     char *w, *spec = NULL;
-    uint32_t local = INADDR_ANY_N;
+    pim_addr_t local = ADDR_ANY;
 
     while (!EQUAL((w = next_word(&s)), "")) {
 	if (EQUAL(w, "priority")) {
@@ -2864,10 +2924,10 @@ static int parse_bsr_candidate(char *s)
 
     my_bsr_address  = local;
     my_bsr_priority = priority;
-    MASKLEN_TO_MASK(RP_DEFAULT_IPV4_HASHMASKLEN, my_bsr_hash_mask);
+    my_bsr_hash_mask = addr_mask(RP_DEFAULT_HASHMASKLEN);
     my_bsr_adv_period = time;
     cand_bsr_configured = TRUE;
-    cand_bsr_flag   = local != INADDR_ANY_N;
+    cand_bsr_flag   = !addr_is_any(local);
 
     if (cand_bsr_flag)
 	logit(LOG_INFO, 0,
@@ -2899,8 +2959,8 @@ static int parse_bsr_candidate(char *s)
 static int parse_rp_address(char *s)
 {
     char *w;
-    uint32_t local = 0xffffffff;
-    uint32_t group_addr = htonl(INADDR_UNSPEC_GROUP);
+    pim_addr_t local = ADDR_NONE;
+    pim_addr_t group_addr = ADDR_GROUPS;
     uint32_t masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
     struct rp_hold *rph;
 
@@ -2912,7 +2972,7 @@ static int parse_rp_address(char *s)
     }
 
     local = inet_parse(w, 4);
-    if (local == 0xffffffff) {
+    if (addr_eq(local, ADDR_NONE)) {
 	WARN("Invalid rp-address %s", w);
 	return FALSE;
     }
@@ -2930,7 +2990,7 @@ static int parse_rp_address(char *s)
 	parse_prefix_len (w, &masklen);
 
 	group_addr = inet_parse(w, 4);
-	if (!IN_MULTICAST(ntohl(group_addr))) {
+	if (!addr_is_mcast(group_addr)) {
 	    WARN("%s is not a valid multicast address", INET_FMT(group_addr));
 	    return FALSE;
 	}
@@ -2957,7 +3017,7 @@ static int parse_rp_address(char *s)
 	    }
 	}
     } else {
-	group_addr = htonl(INADDR_UNSPEC_GROUP);
+	group_addr = ADDR_GROUPS;
 	masklen = PIM_GROUP_PREFIX_MIN_MASKLEN;
     }
 
@@ -2972,7 +3032,7 @@ static int parse_rp_address(char *s)
 
     rph->address = local;
     rph->group = group_addr;
-    VAL_TO_MASK(rph->mask, masklen);
+    rph->mask = addr_mask(masklen);
 
     /* attach at the beginning */
     rph->next = g_rp_hold;
@@ -3320,6 +3380,7 @@ static int parse_multipath(char *s)
     return TRUE;
 }
 
+#if PIM_IPV == 4
 /**
  * parse_autorp - Parse autorp option
  * @s: String token
@@ -3363,7 +3424,8 @@ static int parse_autorp(char *s)
 
     /* Who Auto-RP messages are taken from, autorp_accepted_from() */
     if (EQUAL(w, "accept-from")) {
-	uint32_t addr, masklen;
+	pim_addr_t addr;
+	uint32_t masklen;
 
 	if (!parse_acl_prefix(s, "autorp accept-from", FALSE, &addr, &masklen))
 	    return FALSE;
@@ -3405,7 +3467,7 @@ static int parse_autorp(char *s)
 	int holdtime = -1;
 	int ttl = AUTORP_DEFAULT_SCOPE;
 	struct autorp_role *role;
-	uint32_t addr;
+	pim_addr_t addr;
 	char *what = w;
 
 	w = next_word(&s);
@@ -3466,7 +3528,7 @@ static int parse_autorp(char *s)
 	else
 	    autorp_announce_set(addr, interval, holdtime, ttl);
 
-	if (addr != INADDR_ANY_N)
+	if (!addr_is_any(addr))
 	    logit(LOG_INFO, 0, "Auto-RP %s %s, interval %d, holdtime %d, scope %d",
 		  agent ? "mapping agent" : "announcing",
 		  INET_FMT(addr), interval, holdtime, ttl);
@@ -3484,14 +3546,15 @@ static int parse_autorp(char *s)
      * which is the one thing Auto-RP can say and a Bootstrap cannot.
      */
     if (EQUAL(w, "group-prefix")) {
-	uint32_t group, masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
+	pim_addr_t group;
+	uint32_t masklen = PIM_GROUP_PREFIX_DEFAULT_MASKLEN;
 	int negative = FALSE;
 
 	w = next_word(&s);
 	parse_prefix_len(w, &masklen);
 
 	group = inet_parse(w, 4);
-	if (!IN_MULTICAST(ntohl(group))) {
+	if (!addr_is_mcast(group)) {
 	    WARN("Invalid autorp group-prefix '%s'", w);
 	    return FALSE;
 	}
@@ -3532,6 +3595,8 @@ static int parse_autorp(char *s)
     return FALSE;
 }
 
+#endif /* PIM_IPV */
+
 /**
  * parse_igmp_query_interval - Parse igmp-query-interval option
  * @s: String token
@@ -3553,11 +3618,11 @@ static int parse_igmp_query_interval(char *s)
     char *w;
 
     if (EQUAL((w = next_word(&s)), "")) {
-	WARN("Missing argument to igmp-query-interval; defaulting to %u", IGMP_QUERY_INTERVAL);
+	WARN("Missing argument to " GMP_KEYWORD "-query-interval; defaulting to %u", IGMP_QUERY_INTERVAL);
     } else {
 	num = strtonum(w, 1, 65535, &errstr);
 	if (errstr)
-	    WARN("Invalid igmp-query-interval %s, %s; defaulting to %u", w, errstr, IGMP_QUERY_INTERVAL);
+	    WARN("Invalid " GMP_KEYWORD "-query-interval %s, %s; defaulting to %u", w, errstr, IGMP_QUERY_INTERVAL);
 	else
 	    value = (uint32_t)num;
     }
@@ -3635,11 +3700,11 @@ static int parse_igmp_querier_timeout(char *s)
     char *w;
 
     if (EQUAL((w = next_word(&s)), "")) {
-	WARN("Missing argument to igmp-querier-timeout, computing it from the query interval ...");
+	WARN("Missing argument to " GMP_KEYWORD "-querier-timeout, computing it from the query interval ...");
     } else {
 	num = strtonum(w, 8, 65535, &errstr);
 	if (errstr)
-	    WARN("Invalid igmp-querier-timeout %s, %s; computing it from the query interval ...", w, errstr);
+	    WARN("Invalid " GMP_KEYWORD "-querier-timeout %s, %s; computing it from the query interval ...", w, errstr);
 	else
 	    value = (uint32_t)num;
     }
@@ -3669,7 +3734,7 @@ static void check_igmp_timers(void)
 
     /* 1) Prevent invalid configuration */
     if (igmp_querier_timeout <= igmp_query_interval) {
-	logit(LOG_WARNING, 0, "IGMP querier timeout %u must be larger than the query interval %u, using %u instead",
+	logit(LOG_WARNING, 0, GMP_NAME " querier timeout %u must be larger than the query interval %u, using %u instead",
 	      igmp_querier_timeout, igmp_query_interval, recommended);
 	igmp_querier_timeout = recommended;
 	return;
@@ -3677,7 +3742,7 @@ static void check_igmp_timers(void)
 
     /* 2) Warn power user of potentially too low setting. */
     if (igmp_querier_timeout < recommended)
-	logit(LOG_WARNING, 0, "IGMP querier timeout %u is smaller than the recommended %u"
+	logit(LOG_WARNING, 0, GMP_NAME " querier timeout %u is smaller than the recommended %u"
 	      " = robustness %u x query interval %u + query response interval %u / 2, allowing ...",
 	      igmp_querier_timeout, recommended, IGMP_ROBUSTNESS_VARIABLE, igmp_query_interval,
 	      IGMP_QUERY_RESPONSE_INTERVAL);
@@ -3703,10 +3768,14 @@ void config_vifs_from_file(void)
     register_sg_limit = PIM_REGISTER_SG_LIMIT;
     assert_pref_from_rib = FALSE;
     multipath_rpf = FALSE;
+    rp_set_limit = PIM_RP_SET_LIMIT;
+#if PIM_IPV == 4
     autorp_enabled = TRUE;
     autorp_limit = PIM_AUTORP_LIMIT;
-    rp_set_limit = PIM_RP_SET_LIMIT;
     autorp_config_reset();
+    memset(&autorp_announce_role, 0, sizeof(autorp_announce_role));
+    memset(&autorp_agent_role, 0, sizeof(autorp_agent_role));
+#endif
 
     /* Reset flags on file (re)load */
     cand_rp_flag = FALSE;
@@ -3715,8 +3784,6 @@ void config_vifs_from_file(void)
     cand_bsr_configured = FALSE;
     memset(&cand_bsr_spec, 0, sizeof(cand_bsr_spec));
     memset(&cand_rp_spec, 0, sizeof(cand_rp_spec));
-    memset(&autorp_announce_role, 0, sizeof(autorp_announce_role));
-    memset(&autorp_agent_role, 0, sizeof(autorp_agent_role));
     reset_ssm_ranges();
     reset_reg_acl();
     reset_anycast_rp();
@@ -3825,6 +3892,7 @@ void config_vifs_from_file(void)
 		parse_multipath(s);
 		break;
 
+#if PIM_IPV == 4
 	    case CONF_AUTORP:
 		parse_autorp(s);
 		break;
@@ -3832,6 +3900,7 @@ void config_vifs_from_file(void)
 	    case CONF_AUTORP_LIMIT:
 		parse_state_limit(s, "autorp-limit", &autorp_limit, PIM_AUTORP_LIMIT);
 		break;
+#endif
 
 	    case CONF_CRP_ACCEPT_FROM:
 		parse_crp_accept(s, &crp_from_list, "crp-accept-from", FALSE);
@@ -3892,7 +3961,7 @@ void config_vifs_from_file(void)
 	 * which is a range like any other from here on: an advertisement
 	 * naming no range at all is what RFC 5059 sec. 4.2 forbids. */
 	if (!cand_rp_prefix_list)
-	    add_cand_rp_prefix(htonl(ALL_MCAST_GROUPS_ADDR), ALL_MCAST_GROUPS_LEN,
+	    add_cand_rp_prefix(ADDR_GROUPS, ADDR_GROUPS_LEN,
 			       my_cand_rp_priority, FALSE);
     }
 
@@ -3900,8 +3969,8 @@ void config_vifs_from_file(void)
     check_anycast_rp();
 
     IF_DEBUG(DEBUG_IGMP) {
-	logit(LOG_INFO, 0, "IGMP query interval  : %u sec", igmp_query_interval);
-	logit(LOG_INFO, 0, "IGMP querier timeout : %u sec", igmp_querier_timeout);
+	logit(LOG_INFO, 0, GMP_NAME " query interval  : %u sec", igmp_query_interval);
+	logit(LOG_INFO, 0, GMP_NAME " querier timeout : %u sec", igmp_querier_timeout);
     }
 }
 
@@ -3919,30 +3988,32 @@ void config_vifs_from_file(void)
  * nothing when the answer has not changed, so the common case of this is a
  * couple of string compares a minute.
  */
+#if PIM_IPV == 4
 static void autorp_role_resolve(struct autorp_role *role,
-				void (*set)(uint32_t, int, int, int),
+				void (*set)(pim_addr_t, int, int, int),
 				const char *what)
 {
-    uint32_t prev, addr;
+    pim_addr_t prev, addr;
 
     if (!role->configured)
 	return;
 
     prev = role->as.addr;
-    addr = addr_spec_resolve(&role->as, prev != INADDR_ANY_N);
-    if (addr == prev)
+    addr = addr_spec_resolve(&role->as, !addr_is_any(prev));
+    if (addr_eq(addr, prev))
 	return;
 
-    if (addr != INADDR_ANY_N)
+    if (!addr_is_any(addr))
 	logit(LOG_NOTICE, 0, "Auto-RP %s address is %s now, was %s", what,
 	      INET_FMT(addr),
-	      prev != INADDR_ANY_N ? INET_FMT(prev) : "unresolved");
+	      !addr_is_any(prev) ? INET_FMT(prev) : "unresolved");
     else
 	logit(LOG_NOTICE, 0, "Auto-RP %s address %s is gone, standing down", what,
 	      INET_FMT(prev));
 
     set(addr, role->interval, role->holdtime, role->ttl);
 }
+#endif
 
 void config_resolve_addrs(void)
 {
@@ -3952,22 +4023,24 @@ void config_resolve_addrs(void)
     if (cand_rp_configured)
 	cand_rp_address_set(addr_spec_resolve(&cand_rp_spec, cand_rp_flag));
 
+#if PIM_IPV == 4
     autorp_role_resolve(&autorp_announce_role, autorp_announce_set, "announce");
     autorp_role_resolve(&autorp_agent_role, autorp_agent_set, "mapping agent");
+#endif
 }
 
 
-static uint32_t ifname2addr(char *s)
+static pim_addr_t ifname2addr(char *s)
 {
     vifi_t vifi;
     struct uvif *v;
 
     for (vifi = 0, v = uvifs; vifi < numvifs; vifi++, v++) {
 	if (!strcasecmp(v->uv_name, s))
-	    return v->uv_lcl_addr;
+	    return vif_global_addr(v);
     }
 
-    return 0;
+    return ADDR_ANY;
 }
 
 

@@ -88,32 +88,32 @@ int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
 	return 0;
 }
 
-int k_req_incoming(uint32_t source, struct rpfctl *rpf)
+int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 {
 	uint32_t addr = ntohl(source);
 
-	rpf->source.s_addr      = source;
-	rpf->iif                = NO_VIF;
-	rpf->rpfneighbor.s_addr = INADDR_ANY;
-	rpf->metric             = RPF_METRIC_UNKNOWN;
-	rpf->pref               = RPF_PREF_UNKNOWN;
+	rpf->source = source;
+	rpf->iif = NO_VIF;
+	rpf->rpfneighbor = ADDR_ANY;
+	rpf->metric = RPF_METRIC_UNKNOWN;
+	rpf->pref = RPF_PREF_UNKNOWN;
 
 	/* Nothing is routed to a link-local address, which is what the
 	 * invented RP of every SSM range is; netlink.c and routesock.c
 	 * both refuse it before asking the kernel, so this does too.
 	 */
-	if (IN_LINK_LOCAL_RANGE(source))
+	if (addr_is_linklocal(source))
 		return FALSE;
 
 	if ((addr & FUZZ_MASK24) == FUZZ_IF0_NET) {
-		rpf->iif    = FUZZ_VIF0;
+		rpf->iif = FUZZ_VIF0;
 		rpf->metric = FUZZ_METRIC_CONNECTED;
 
 		return TRUE;
 	}
 
 	if ((addr & FUZZ_MASK24) == FUZZ_IF1_NET) {
-		rpf->iif    = FUZZ_VIF1;
+		rpf->iif = FUZZ_VIF1;
 		rpf->metric = FUZZ_METRIC_CONNECTED;
 
 		return TRUE;
@@ -122,9 +122,9 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	/* The default route: out of the first interface, through the first
 	 * of the neighbors the harness installs there.
 	 */
-	rpf->iif                = FUZZ_VIF0;
-	rpf->rpfneighbor.s_addr = htonl(FUZZ_NBR0_ADDR);
-	rpf->metric             = FUZZ_METRIC_REMOTE;
+	rpf->iif = FUZZ_VIF0;
+	rpf->rpfneighbor = htonl(FUZZ_NBR0_ADDR);
+	rpf->metric = FUZZ_METRIC_REMOTE;
 
 	return TRUE;
 }

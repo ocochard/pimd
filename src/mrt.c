@@ -50,14 +50,14 @@ grpentry_t		*grp_norp_list;
 /*
  * Local functions definition
  */
-static srcentry_t *create_srcentry  (uint32_t, int);
-static int	   search_srclist    (uint32_t, srcentry_t **);
-static int	   search_srcmrtlink (srcentry_t *, uint32_t, mrtentry_t **);
+static srcentry_t *create_srcentry  (pim_addr_t, int);
+static int	   search_srclist    (pim_addr_t, srcentry_t **);
+static int	   search_srcmrtlink (srcentry_t *, pim_addr_t, mrtentry_t **);
 static void	   insert_srcmrtlink (mrtentry_t *, mrtentry_t *, srcentry_t *);
 
-static grpentry_t *create_grpentry   (uint32_t);
-static int	   search_grplist    (uint32_t, grpentry_t **);
-static int	   search_grpmrtlink (grpentry_t *, uint32_t, mrtentry_t **);
+static grpentry_t *create_grpentry   (pim_addr_t);
+static int	   search_grplist    (pim_addr_t, grpentry_t **);
+static int	   search_grpmrtlink (grpentry_t *, pim_addr_t, mrtentry_t **);
 static void	   insert_grpmrtlink (mrtentry_t *, mrtentry_t *, grpentry_t *);
 
 static mrtentry_t *alloc_mrtentry    (srcentry_t *, grpentry_t *);
@@ -98,7 +98,7 @@ void init_pim_mrt(void)
     }
     srclist->next       = NULL;
     srclist->prev       = NULL;
-    srclist->address	= INADDR_ANY_N;
+    srclist->address = ADDR_ANY;
     srclist->mrtlink    = NULL;
     srclist->incoming   = NO_VIF;
     srclist->upstream   = NULL;
@@ -118,19 +118,19 @@ void init_pim_mrt(void)
     grplist->prev       = NULL;
     grplist->rpnext     = NULL;
     grplist->rpprev     = NULL;
-    grplist->group	= INADDR_ANY_N;
-    grplist->rpaddr     = INADDR_ANY_N;
+    grplist->group = ADDR_ANY;
+    grplist->rpaddr = ADDR_ANY;
     grplist->mrtlink    = NULL;
     grplist->active_rp_grp = NULL;
     grplist->grp_route   = NULL;
 }
 
 
-grpentry_t *find_group(uint32_t group)
+grpentry_t *find_group(pim_addr_t group)
 {
     grpentry_t *grp;
 
-    if (!IN_MULTICAST(ntohl(group)))
+    if (!addr_is_mcast(group))
 	return NULL;
 
     if (search_grplist(group, &grp) == TRUE)
@@ -161,7 +161,7 @@ void grp_chain_unlink(grpentry_t *grp)
 static void grp_norp_link(grpentry_t *grp)
 {
     grp->active_rp_grp = NULL;
-    grp->rpaddr = INADDR_ANY_N;
+    grp->rpaddr = ADDR_ANY;
     grp->rpprev = NULL;
     grp->rpnext = grp_norp_list;
     if (grp_norp_list)
@@ -182,7 +182,7 @@ int grp_keep_without_rp(grpentry_t *grp)
     int keep = FALSE;
 
     grp->active_rp_grp = NULL;
-    grp->rpaddr = INADDR_ANY_N;
+    grp->rpaddr = ADDR_ANY;
     grp->rpnext = grp->rpprev = NULL;
 
     for (mrt = grp->mrtlink; mrt; mrt = mrt->grpnext) {
@@ -218,7 +218,7 @@ int grp_keep_without_rp(grpentry_t *grp)
     return TRUE;
 }
 
-mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char create)
+mrtentry_t *find_route(pim_addr_t source, pim_addr_t group, uint16_t flags, char create)
 {
     srcentry_t *src	   = NULL;
     grpentry_t *grp	   = NULL;
@@ -229,7 +229,7 @@ mrtentry_t *find_route(uint32_t source, uint32_t group, uint16_t flags, char cre
     rp_grp_entry_t *rp_grp = NULL;
 
     if (flags & (MRTF_SG | MRTF_WC)) {
-	if (!IN_MULTICAST(ntohl(group))) {
+	if (!addr_is_mcast(group)) {
 	    logit(LOG_WARNING, 0, "%s: Not a multicast group address (%s) ...",
 		  __func__, INET_FMT(group));
 	    return NULL;
@@ -602,18 +602,17 @@ void delete_mrtentry(mrtentry_t *mrt)
 }
 
 
-static int search_srclist(uint32_t source, srcentry_t **found)
+static int search_srclist(pim_addr_t source, srcentry_t **found)
 {
     srcentry_t *prev, *node;
-    uint32_t source_h = ntohl(source);
 
     for (prev = srclist, node = prev->next; node; prev = node, node = node->next) {
 	/* The srclist is ordered with the smallest addresses first.
 	 * The first entry is not used. */
-	if (ntohl(node->address) < source_h)
+	if (addr_gt(source, node->address))
 	    continue;
 
-	if (node->address == source) {
+	if (addr_eq(node->address, source)) {
 	    *found = node;
 	    return TRUE;
 	}
@@ -626,18 +625,17 @@ static int search_srclist(uint32_t source, srcentry_t **found)
 }
 
 
-static int search_grplist(uint32_t group, grpentry_t **found)
+static int search_grplist(pim_addr_t group, grpentry_t **found)
 {
     grpentry_t *prev, *node;
-    uint32_t group_h = ntohl(group);
 
     for (prev = grplist, node = prev->next; node; prev = node, node = node->next) {
 	/* The grplist is ordered with the smallest address first.
 	 * The first entry is not used. */
-	if (ntohl(node->group) < group_h)
+	if (addr_gt(group, node->group))
 	    continue;
 
-	if (node->group == group) {
+	if (addr_eq(node->group, group)) {
 	    *found = node;
 	    return TRUE;
 	}
@@ -659,7 +657,7 @@ static int search_grplist(uint32_t group, grpentry_t **found)
  * NO_VIF matches no interface; what would take it as one asks
  * source_resolve() (src/route.c) first.
  */
-static srcentry_t *create_srcentry(uint32_t source, int any)
+static srcentry_t *create_srcentry(pim_addr_t source, int any)
 {
     srcentry_t *node;
     srcentry_t *prev;
@@ -703,7 +701,7 @@ static srcentry_t *create_srcentry(uint32_t source, int any)
 }
 
 
-static grpentry_t *create_grpentry(uint32_t group)
+static grpentry_t *create_grpentry(pim_addr_t group)
 {
     grpentry_t *node;
     grpentry_t *prev;
@@ -727,7 +725,7 @@ static grpentry_t *create_grpentry(uint32_t group)
      * To become (*,G) routing entry, we must setup node->grp_route
      */
     node->group		= group;
-    node->rpaddr	= INADDR_ANY_N;
+    node->rpaddr	= ADDR_ANY;
     node->mrtlink	= NULL;
     node->active_rp_grp	= NULL;
     node->grp_route	= NULL;
@@ -754,19 +752,18 @@ static grpentry_t *create_grpentry(uint32_t group)
  * that entry. Otherwise return FALSE and *found points the previous
  * entry, or NULL if first in the chain.
  */
-static int search_srcmrtlink(srcentry_t *src, uint32_t group, mrtentry_t **found)
+static int search_srcmrtlink(srcentry_t *src, pim_addr_t group, mrtentry_t **found)
 {
     mrtentry_t *node;
     mrtentry_t *prev = NULL;
-    uint32_t group_h = ntohl(group);
 
     for (node = src->mrtlink; node; prev = node, node = node->srcnext) {
 	/* The entries are ordered with the smaller group address first.
 	 * The addresses are in network order. */
-	if (ntohl(node->group->group) < group_h)
+	if (addr_gt(group, node->group->group))
 	    continue;
 
-	if (node->group->group == group) {
+	if (addr_eq(node->group->group, group)) {
 	    *found = node;
 	    return TRUE;
 	}
@@ -785,19 +782,18 @@ static int search_srcmrtlink(srcentry_t *src, uint32_t group, mrtentry_t **found
  * that entry.  Otherwise return FALSE and *found points the previous
  * entry, or NULL if first in the chain.
  */
-static int search_grpmrtlink(grpentry_t *grp, uint32_t source, mrtentry_t **found)
+static int search_grpmrtlink(grpentry_t *grp, pim_addr_t source, mrtentry_t **found)
 {
     mrtentry_t *node;
     mrtentry_t *prev = NULL;
-    uint32_t source_h = ntohl(source);
 
     for (node = grp->mrtlink; node; prev = node, node = node->grpnext) {
 	/* The entries are ordered with the smaller source address first.
 	 * The addresses are in network order. */
-	if (ntohl(node->source->address) < source_h)
+	if (addr_gt(source, node->source->address))
 	    continue;
 
-	if (source == node->source->address) {
+	if (addr_eq(source, node->source->address)) {
 	    *found = node;
 	    return TRUE;
 	}
@@ -931,8 +927,8 @@ static mrtentry_t *create_mrtentry(srcentry_t *src, grpentry_t *grp, uint16_t fl
 {
     mrtentry_t *node;
     mrtentry_t *grp_insert, *src_insert; /* pointers to insert */
-    uint32_t source;
-    uint32_t group;
+    pim_addr_t source;
+    pim_addr_t group;
 
     if (flags & MRTF_SG) {
 	/* (S,G) entry */
@@ -1041,27 +1037,23 @@ void delete_single_kernel_cache(mrtentry_t *mrt, kernel_cache_t *node)
 }
 
 
-void delete_single_kernel_cache_addr(mrtentry_t *mrt, uint32_t source, uint32_t group)
+void delete_single_kernel_cache_addr(mrtentry_t *mrt, pim_addr_t source, pim_addr_t group)
 {
-    uint32_t source_h;
-    uint32_t group_h;
     kernel_cache_t *node;
 
     if (!mrt)
 	return;
 
-    source_h = ntohl(source);
-    group_h  = ntohl(group);
 
     /* Find the exact (S,G) kernel_cache entry */
     for (node = mrt->kernel_cache; node; node = node->next) {
-	if (ntohl(node->group) < group_h)
+	if (addr_gt(group, node->group))
 	    continue;
-	if (ntohl(node->group) > group_h)
+	if (addr_gt(node->group, group))
 	    return;	/* Not found */
-	if (ntohl(node->source) < source_h)
+	if (addr_gt(source, node->source))
 	    continue;
-	if (ntohl(node->source) > source_h)
+	if (addr_gt(node->source, source))
 	    return;	/* Not found */
 
 	/* Found exact match */
@@ -1099,10 +1091,8 @@ void delete_single_kernel_cache_addr(mrtentry_t *mrt, uint32_t source, uint32_t 
  * Installs kernel cache for (source, group). Assumes mrt
  * is the correct entry.
  */
-void add_kernel_cache(mrtentry_t *mrt, uint32_t source, uint32_t group, uint16_t flags)
+void add_kernel_cache(mrtentry_t *mrt, pim_addr_t source, pim_addr_t group, uint16_t flags)
 {
-    uint32_t source_h;
-    uint32_t group_h;
     kernel_cache_t *next;
     kernel_cache_t *prev;
     kernel_cache_t *node;
@@ -1136,18 +1126,16 @@ void add_kernel_cache(mrtentry_t *mrt, uint32_t source, uint32_t group, uint16_t
 	return;
     }
 
-    source_h = ntohl(source);
-    group_h  = ntohl(group);
     prev     = NULL;
 
     for (next = mrt->kernel_cache; next; prev = next, next = next->next) {
-	if (ntohl(next->group) < group_h)
+	if (addr_gt(group, next->group))
 	    continue;
-	if (ntohl(next->group) > group_h)
+	if (addr_gt(next->group, group))
 	    break;
-	if (ntohl(next->source) < source_h)
+	if (addr_gt(source, next->source))
 	    continue;
-	if (ntohl(next->source) > source_h)
+	if (addr_gt(next->source, source))
 	    break;
 
 	/* Found exact match. Nothing to change. */
@@ -1188,8 +1176,8 @@ void move_kernel_cache(mrtentry_t *mrt, uint16_t flags)
 {
     kernel_cache_t *node;
     mrtentry_t     *mrtentry_rp;
-    uint32_t	    group_h;
-    uint32_t	    source_h;
+    pim_addr_t	    group;
+    pim_addr_t	    source;
     int		    found;
 
     if (!mrt)
@@ -1223,20 +1211,20 @@ void move_kernel_cache(mrtentry_t *mrt, uint16_t flags)
 	}
 
 	/* Find the exact entry */
-	source_h = ntohl(mrt->source->address);
-	group_h  = ntohl(mrt->group->group);
+	source = mrt->source->address;
+	group  = mrt->group->group;
 	found = FALSE;
 	for (node = mrtentry_rp->kernel_cache; node; node = node->next) {
-	    if (ntohl(node->group) < group_h)
+	    if (addr_gt(group, node->group))
 		continue;
 
-	    if (ntohl(node->group) > group_h)
+	    if (addr_gt(node->group, group))
 		break;
 
-	    if (ntohl(node->source) < source_h)
+	    if (addr_gt(source, node->source))
 		continue;
 
-	    if (ntohl(node->source) > source_h)
+	    if (addr_gt(node->source, source))
 		break;
 
 	    /* We found it! */

@@ -73,7 +73,7 @@ static struct debugname {
     {	"rp",		    DEBUG_PIM_CAND_RP,	  2	    },
     {	"detail",	    DEBUG_PIM_DETAIL,	  5	    },
     {	"pim_detail",	    DEBUG_PIM_DETAIL,	  5	    },
-    {	"igmp",		    DEBUG_IGMP,		  1	    },
+    {	GMP_KEYWORD,	    DEBUG_IGMP,		  1	    },
     {	"interfaces",	    DEBUG_IF,		  2	    },
     {	"vifs",		    DEBUG_IF,		  1	    },
     {	"jp",		    DEBUG_PIM_JOIN_PRUNE, 5	    },

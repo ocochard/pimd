@@ -39,9 +39,10 @@
 char	*pim_recv_buf;		/* input packet buffer   */
 char	*pim_send_buf;		/* output packet buffer  */
 
-uint32_t	allpimrouters_group;	/* ALL_PIM_ROUTERS address in net order */
+pim_addr_t	allpimrouters_group;	/* ALL_PIM_ROUTERS address in net order */
 int	pim_socket;		/* socket for PIM control msgs */
 
+#if PIM_IPV == 4
 /*
  * Local variables.
  */
@@ -52,7 +53,7 @@ static uint16_t ip_id = 0;
  * Local function definitions.
  */
 static void pim_read   (int sd);
-static int  send_frame (char *buf, size_t len, size_t frag, size_t mtu, struct sockaddr *dst, size_t salen);
+static int  send_frame (char *buf, size_t len, struct sockaddr *dst, size_t salen);
 
 /*
  * Setup raw kernel socket for PIM protocol and send/receive buffers.
@@ -152,6 +153,7 @@ static void pim_read(int sd)
 
     sigprocmask(SIG_SETMASK, &oblock, (sigset_t *)NULL);
 }
+#endif /* PIM_IPV, src/pim6.c has the IPv6 socket */
 
 /*
  * May a message of this type have arrived addressed to this?
@@ -169,16 +171,16 @@ static void pim_read(int sd)
  * 3.5.2 has the DR unicast the RP set to a router that has just come up, so
  * this router both sends and accepts one that way.  Nothing else does.
  */
-static int pim_dst_ok(int type, uint32_t dst)
+static int pim_dst_ok(int type, pim_addr_t dst)
 {
     switch (type) {
 	case PIM_HELLO:
 	case PIM_JOIN_PRUNE:
 	case PIM_ASSERT:
-	    return dst == allpimrouters_group;
+	    return addr_eq(dst, allpimrouters_group);
 
 	case PIM_BOOTSTRAP:
-	    return dst == allpimrouters_group || local_address(dst) != NO_VIF;
+	    return addr_eq(dst, allpimrouters_group) || local_address(dst) != NO_VIF;
 
 	case PIM_REGISTER:
 	case PIM_REGISTER_STOP:
@@ -194,15 +196,15 @@ static int pim_dst_ok(int type, uint32_t dst)
     }
 }
 
+#if PIM_IPV == 4
 /* Declared in defs.h: the fuzz harness of test/fuzz/fuzz_pim.c calls this
  * rather than copy the checks it makes before the switch.
  */
 void accept_pim(ssize_t recvlen)
 {
-    uint32_t src, dst;
+    pim_addr_t src, dst;
     struct ip *ip;
-    pim_header_t *pim;
-    int iphdrlen, pimlen;
+    int iphdrlen;
     char source[20], dest[20];
 
     if (recvlen < (ssize_t)sizeof(struct ip)) {
@@ -220,19 +222,29 @@ void accept_pim(ssize_t recvlen)
 	return;
     }
 
-    pim		= (pim_header_t *)(pim_recv_buf + iphdrlen);
-    pimlen	= recvlen - iphdrlen;
+    pim_dispatch(src, dst, ip->ip_ttl, pim_recv_buf + iphdrlen, (size_t)(recvlen - iphdrlen));
+}
+#endif
+
+/*
+ * One PIM message, its header first and its IP header gone, to the function
+ * of its type.
+ */
+void pim_dispatch(pim_addr_t src, pim_addr_t dst, uint8_t ttl, char *msg, size_t pimlen)
+{
+    pim_header_t *pim = (pim_header_t *)msg;
+    char source[MAX_INET_BUF_LEN], dest[MAX_INET_BUF_LEN];
 
     /* Sanity check packet length */
-    if (pimlen < (ssize_t)sizeof(*pim)) {
-	logit(LOG_WARNING, 0, "IP data field too short (%d bytes) for PIM header, from %s to %s",
+    if (pimlen < sizeof(*pim)) {
+	logit(LOG_WARNING, 0, "IP data field too short (%zu bytes) for PIM header, from %s to %s",
 	      pimlen, inet_fmt(src, source, sizeof(source)), inet_fmt(dst, dest, sizeof(dest)));
 	return;
     }
 
     IF_DEBUG(DEBUG_PIM_DETAIL) {
 	IF_DEBUG(DEBUG_PIM) {
-	    logit(LOG_DEBUG, 0, "RECV %5zd bytes %s from %-15s to %s ", recvlen,
+	    logit(LOG_DEBUG, 0, "RECV %5zu bytes %s from %-15s to %s ", pimlen,
 		  packet_kind(IPPROTO_PIM, pim->pim_type, 0),
 		  inet_fmt(src, source, sizeof(source)), inet_fmt(dst, dest, sizeof(dest)));
 	}
@@ -272,7 +284,7 @@ void accept_pim(ssize_t recvlen)
 	    break;
 
 	case PIM_REGISTER:
-	    receive_pim_register(src, dst, ip->ip_ttl, (char *)(pim), pimlen);
+	    receive_pim_register(src, dst, ttl, (char *)(pim), pimlen);
 	    break;
 
 	case PIM_REGISTER_STOP:
@@ -311,12 +323,14 @@ void accept_pim(ssize_t recvlen)
 }
 
 
+#if PIM_IPV == 4
 /*
- * Send a multicast PIM packet from src to dst, PIM message type = "type"
- * and data length (after the PIM header) = "len"
+ * Send a multicast PIM packet out of @v, from its address, to dst, PIM
+ * message type = "type" and data length (after the PIM header) = "len"
  */
-void send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len)
+void send_pim(char *buf, struct uvif *v, pim_addr_t dst, int type, size_t len)
 {
+    pim_addr_t src = v->uv_lcl_addr;
     struct sockaddr_in sin;
     struct ip *ip;
     pim_header_t *pim;
@@ -347,9 +361,9 @@ void send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len)
 
     /* TODO: XXX: if start using this code for PIM_REGISTERS, exclude the
      * encapsulated packet from the checsum. */
-    pim->pim_cksum     = inet_cksum((uint16_t *)pim, sizeof(pim_header_t) + len);
+    pim->pim_cksum     = pim_cksum(src, dst, pim, sizeof(pim_header_t) + len);
 
-    if (IN_MULTICAST(ntohl(dst))) {
+    if (addr_is_mcast(dst)) {
 	k_set_if(pim_socket, src);
 	if ((dst == allhosts_group) ||
 	    (dst == allrouters_group) ||
@@ -412,7 +426,7 @@ void send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len)
 	IF_DEBUG(DEBUG_PIM) {
 	    logit(LOG_DEBUG, 0, "SENT %5d bytes %s from %-15s to %s",
 		  sendlen, packet_kind(IPPROTO_PIM, type, 0),
-		  src == INADDR_ANY_N ? "INADDR_ANY" :
+		  addr_is_any(src) ? "INADDR_ANY" :
 		  inet_fmt(src, source, sizeof(source)), inet_fmt(dst, dest, sizeof(dest)));
 	}
     }
@@ -428,15 +442,19 @@ void send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len)
  * into the Register itself.  Everything else passes 0.  `ttl` is the Time
  * to Live of the outgoing header, MAXTTL for every message pimd originates;
  * RFC 4610 sec. 4 has a Register copied between Anycast-RP members carry
- * the TTL of the one it copies.
+ * the TTL of the one it copies.  @v is the link @dst is a neighbor on, or
+ * NULL where the routing table says how to get there; an IPv4 address says
+ * the same without it.
  */
-void send_pim_unicast(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src, uint32_t dst, int type, size_t len)
+void send_pim_unicast(char *buf, uint8_t tos, uint8_t ttl, const struct uvif *v, pim_addr_t src, pim_addr_t dst, int type, size_t len)
 {
     struct sockaddr_in sin;
     struct ip *ip;
     pim_header_t *pim;
     int result, sendlen = sizeof(struct ip) + sizeof(pim_header_t) + len;
     char source[20], dest[20];
+
+    (void)v;
 
     /* Prepare the IP header */
     ip                 = (struct ip *)buf;
@@ -469,9 +487,9 @@ void send_pim_unicast(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src
      * PIM_REGISTER messages don't include the encapsulated inner packet in the checksum
      */
     if (PIM_REGISTER == type) {
-	pim->pim_cksum	= inet_cksum((uint16_t *)pim, sizeof(pim_header_t) + sizeof(pim_register_t));
+	pim->pim_cksum	= pim_cksum(src, dst, pim, sizeof(pim_header_t) + sizeof(pim_register_t));
     } else {
-        pim->pim_cksum	= inet_cksum((uint16_t *)pim, sizeof(pim_header_t) + len);
+        pim->pim_cksum	= pim_cksum(src, dst, pim, sizeof(pim_header_t) + len);
     }
 
     memset(&sin, 0, sizeof(sin));
@@ -489,7 +507,7 @@ void send_pim_unicast(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src
 	}
     }
 
-    result = send_frame(buf, sendlen, 0, mtu, (struct sockaddr *)&sin, sizeof(sin));
+    result = send_frame(buf, sendlen, (struct sockaddr *)&sin, sizeof(sin));
     if (result) {
 	logit(LOG_WARNING, errno, "sendto from %s to %s",
 	      inet_fmt(ip->ip_src.s_addr, source, sizeof(source)),
@@ -515,8 +533,7 @@ void send_pim_unicast(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src
  *          It then tries to re-send by splitting the frame in two equal halves,
  *          calling send_frame() recursively until the frame has been sent.
  */
-static int send_frame(char *buf, size_t len, size_t frag __attribute__((unused)),
-		      size_t mtu __attribute__((unused)), struct sockaddr *dst, size_t salen)
+static int send_frame(char *buf, size_t len, struct sockaddr *dst, size_t salen)
 {
     struct ip *ip = (struct ip *)buf;
     char source[20], dest[20];
@@ -543,7 +560,7 @@ static int send_frame(char *buf, size_t len, size_t frag __attribute__((unused))
 		/* send first half */
 		ip->ip_len = htons(sendlen);
 		ip->ip_off = htons(offset | IP_MF);
-		if (send_frame(buf, sendlen, 1, newlen1, dst, salen) == 0) {
+		if (send_frame(buf, sendlen, dst, salen) == 0) {
 		    /* send second half */
 		    struct ip *ip2 = (struct ip *)(buf + newlen1);
 		    size_t newlen2 = len - sendlen;
@@ -552,7 +569,7 @@ static int send_frame(char *buf, size_t len, size_t frag __attribute__((unused))
 		    memcpy(ip2, ip, hdrsize);
 		    ip2->ip_len = htons(sendlen);
 		    ip2->ip_off = htons(offset + (newlen1 >> 3)); /* keep flgs */
-		    return send_frame((char *)ip2, sendlen, 1, newlen2, dst, salen);
+		    return send_frame((char *)ip2, sendlen, dst, salen);
 		}
 
 		return -1;
@@ -568,6 +585,7 @@ static int send_frame(char *buf, size_t len, size_t frag __attribute__((unused))
 
     return 0;
 }
+#endif /* PIM_IPV, src/pim6.c sends over IPv6 */
 
 /**
  * Local Variables:

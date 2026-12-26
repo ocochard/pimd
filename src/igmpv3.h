@@ -31,6 +31,8 @@
 #ifndef PIMD_IGMPV3_H_
 #define PIMD_IGMPV3_H_
 
+#include "pim_addr.h"
+
 /*
  * IGMPv3 report modes.
  */
@@ -48,7 +50,7 @@ struct igmpv3_query {
     uint8_t  type;
     uint8_t  code;
     uint16_t csum;
-    uint32_t group;
+    pim_addr_t group;
 #if defined(BYTE_ORDER) && (BYTE_ORDER == LITTLE_ENDIAN)
     uint8_t  qrv:3,
              suppress:1,
@@ -67,12 +69,11 @@ struct igmpv3_grec {
     uint8_t  grec_type;
     uint8_t  grec_auxwords;
     uint16_t grec_nsrcs;
-    uint32_t grec_mca;
-    uint32_t grec_src[0];
+    pim_addr_t grec_mca;
+    pim_addr_t grec_src[0];
 };
 
-#define IGMP_GRPREC_HDRLEN		8
-#define IGMP_V3_GROUP_RECORD_MIN_SIZE	8
+#define IGMP_V3_GROUP_RECORD_MIN_SIZE	((int)(4 + sizeof(pim_addr_t)))
 
 /*
  * Sources pimd is willing to hold for one group on one interface.  Not a
@@ -116,7 +117,7 @@ struct igmpv3_cursor {
 
 typedef struct {
     uint8_t  type;
-    uint32_t group;		/* network order */
+    pim_addr_t group;		/* network order */
     uint16_t nsrcs;
     const uint8_t *srcs;	/* nsrcs addresses */
     size_t   size;		/* the whole record, header, sources and aux data */
@@ -138,15 +139,15 @@ typedef struct {
  * destination are read out of here; process_kernel_call() asks the rest.
  */
 typedef struct {
-    uint32_t src;		/* network order */
-    uint32_t dst;		/* network order */
+    pim_addr_t src;		/* network order */
+    pim_addr_t dst;		/* network order */
     uint8_t  proto;
     size_t   iphdrlen;		/* as the header says, bounded by the packet */
     size_t   ipdatalen;		/* the IGMP message, its header included */
     const uint8_t *igmp;	/* that message */
     uint8_t  type;
     uint8_t  code;
-    uint32_t group;		/* network order */
+    pim_addr_t group;		/* network order */
     int      query_version;	/* of a query, by its length: 1, 2, 3, or 0 for none */
 } igmp_pkt_t;
 
@@ -156,11 +157,38 @@ typedef struct {
 #define IGMP_PKT_BAD_HLEN	3	/* a header length the packet cannot have */
 #define IGMP_PKT_SHORT_IGMP	4	/* no room behind it for an IGMP header	*/
 
+#if PIM_IPV == 6
+/*
+ * MLD, RFC 2710 and RFC 3810: IGMPv2 and IGMPv3 in ICMPv6 messages.  A v2
+ * report is an IGMPv3 one with longer addresses and is read the same way.
+ */
+#define MLD_QUERY		130
+#define MLD_REPORT_V1		131
+#define MLD_DONE		132
+#define MLD_REPORT_V2		143
+
+#define MLD_HDRLEN		24	/* type, code, checksum, delay, reserved, group */
+#define MLD_QUERY_V2_LEN	28	/* and QRV, QQIC and the number of sources */
+
+typedef struct {
+    uint8_t  type;
+    uint32_t max_delay;		/* milliseconds */
+    pim_addr_t group;		/* of a query, a v1 report or a Done */
+    int      query_version;	/* of a query, by its length: 1, 2, or 0 for none */
+} mld_pkt_t;
+
+#define MLD_PKT_OK		0
+#define MLD_PKT_SHORT		1
+#define MLD_PKT_UPCALL		2	/* type 0, the kernel's */
+
+int      mld_parse_packet   (const void *buf, size_t len, mld_pkt_t *pkt);
+#endif
+
 int      igmp_parse_packet  (const void *buf, size_t len, igmp_pkt_t *pkt);
 int      igmpv3_parse_report(const void *report, size_t len, struct igmpv3_cursor *c,
 			     uint8_t *type, uint16_t *ngrec);
 int      igmpv3_parse_record(struct igmpv3_cursor *c, igmpv3_rec_t *rec);
-uint32_t igmpv3_source(const igmpv3_rec_t *rec, uint16_t i);
+pim_addr_t igmpv3_source(const igmpv3_rec_t *rec, uint16_t i);
 
 #endif /* PIMD_IGMPV3_H_ */
 

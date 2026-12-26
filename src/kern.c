@@ -74,6 +74,7 @@ int curttl = 0;
  * with the step that failed so that the caller can keep the message it
  * always printed for it.
  */
+#if PIM_IPV == 4
 int kern_mrt_init(int sd)
 {
     int v = 1;
@@ -153,6 +154,7 @@ int kern_sg_cnt(int sd, struct sioc_sg_req *sgreq)
 
     return 0;
 }
+#endif /* PIM_IPV, src/kern6.c has the IPv6 calls */
 
 
 void k_init_pim(int socket)
@@ -286,6 +288,7 @@ void k_set_rcvbuf(int socket, int bufsize, int minsize)
 }
 
 
+#if PIM_IPV == 4
 /*
  * Set/reset the IP_HDRINCL option. My guess is we don't need it for raw
  * sockets, but having it here won't hurt. Well, unless you are running
@@ -360,7 +363,7 @@ void k_set_recvttl(int socket __attribute__((unused)), int val __attribute__((un
  * has none there, and its TTL, -1 where the kernel did not say.  Returns what
  * recvmsg(2) does.
  */
-ssize_t k_recv(int socket, void *buf, size_t len, uint32_t *from, vifi_t *vifi, int *ttl)
+ssize_t k_recv(int socket, void *buf, size_t len, pim_addr_t *from, vifi_t *vifi, int *ttl)
 {
     struct sockaddr_in sin;
     struct cmsghdr *cmsg;
@@ -493,7 +496,7 @@ void k_set_loop(int socket, int flag)
 /*
  * Set the IP_MULTICAST_IF option on local interface ifa.
  */
-void k_set_if(int socket, uint32_t ifa)
+void k_set_if(int socket, pim_addr_t ifa)
 {
     struct in_addr adr;
 
@@ -559,7 +562,7 @@ static int mcast_ifaddr(struct uvif *v, struct in_addr *addr)
 /*
  * Join a multicast group on virtual interface 'v'.
  */
-void k_join(int socket, uint32_t grp, struct uvif *v)
+void k_join(int socket, pim_addr_t grp, struct uvif *v)
 {
 #ifdef __linux__
     struct ip_mreqn mreq;
@@ -594,7 +597,7 @@ void k_join(int socket, uint32_t grp, struct uvif *v)
 /*
  * Leave a multicast group on virtual interface 'v'.
  */
-void k_leave(int socket, uint32_t grp, struct uvif *v)
+void k_leave(int socket, pim_addr_t grp, struct uvif *v)
 {
 #ifdef __linux__
     struct ip_mreqn mreq;
@@ -649,15 +652,87 @@ static void uvif_to_vifctl(struct vifctl *vc, struct uvif *v)
 	vc->vifc_rmt_addr.s_addr = 0;
 }
 
+/* An MFC entry of @source and @group, forwarding nowhere, and one interface
+ * more to forward out of; and the entry a counter is asked for */
+static void mfc_fill(kern_mfc_t *mc, pim_addr_t source, pim_addr_t group, vifi_t iif)
+{
+    memset(mc, 0, sizeof(*mc));
+    mc->mfcc_origin.s_addr   = source;
+    mc->mfcc_mcastgrp.s_addr = group;
+    mc->mfcc_parent	     = iif;
+}
+
+static void mfc_oif(kern_mfc_t *mc, vifi_t vifi, uint8_t threshold)
+{
+    mc->mfcc_ttls[vifi] = threshold;
+}
+
+static void sgcnt_fill(kern_sgcnt_t *sg, pim_addr_t source, pim_addr_t group)
+{
+    memset(sg, 0, sizeof(*sg));
+    sg->src.s_addr = source;
+    sg->grp.s_addr = group;
+}
+
+#else /* PIM_IPV == 6 */
+
+/* By interface and not by address, and with no threshold and no rate limit,
+ * which the IPv6 kernels have dropped */
+static void uvif_to_vifctl(kern_vif_t *vc, struct uvif *v)
+{
+    if (v->uv_flags & VIFF_REGISTER) {
+	vc->mif6c_flags = MIFF_REGISTER;
+	/* Any interface there is: the BSDs refuse an index that names none
+	 * before they look at the flag, and make the interface themselves */
+	vc->mif6c_pifi  = phys_vif > 0 ? uvifs[phys_vif].uv_ifindex : 1;
+    } else {
+	vc->mif6c_flags = 0;
+	vc->mif6c_pifi  = v->uv_ifindex;
+    }
+}
+
+static void sin6_fill(struct sockaddr_in6 *sin6, pim_addr_t addr)
+{
+    struct sockaddr_storage ss;
+
+    addr_to_sa(&ss, addr, 0, 0);
+    memcpy(sin6, &ss, sizeof(*sin6));
+}
+
+/* An MFC entry of @source and @group, forwarding nowhere, and one interface
+ * more to forward out of; and the entry a counter is asked for */
+static void mfc_fill(kern_mfc_t *mc, pim_addr_t source, pim_addr_t group, vifi_t iif)
+{
+    memset(mc, 0, sizeof(*mc));
+    sin6_fill(&mc->mf6cc_origin, source);
+    sin6_fill(&mc->mf6cc_mcastgrp, group);
+    mc->mf6cc_parent = iif;
+}
+
+static void mfc_oif(kern_mfc_t *mc, vifi_t vifi, uint8_t threshold)
+{
+    (void)threshold;
+    IF_SET(vifi, &mc->mf6cc_ifset);
+}
+
+static void sgcnt_fill(kern_sgcnt_t *sg, pim_addr_t source, pim_addr_t group)
+{
+    memset(sg, 0, sizeof(*sg));
+    sin6_fill(&sg->src, source);
+    sin6_fill(&sg->grp, group);
+}
+#endif /* PIM_IPV */
+
 /*
  * Add a virtual interface in the kernel.
  */
 void k_add_vif(int socket, vifi_t vifi, struct uvif *v)
 {
-    struct vifctl vc;
+    kern_vif_t vc;
     int rc;
 
-    vc.vifc_vifi = vifi;
+    memset(&vc, 0, sizeof(vc));
+    KERN_VIF_INDEX(&vc) = vifi;
     uvif_to_vifctl(&vc, v);
 
     if (priv_enabled())
@@ -676,14 +751,14 @@ void k_add_vif(int socket, vifi_t vifi, struct uvif *v)
  */
 void k_del_vif(int socket, vifi_t vifi, struct uvif *v)
 {
-    struct vifctl vc;
+    kern_vif_t vc;
     int rc;
 
     /* Which half of this the kernel reads is kern_del_vif()'s business;
      * the vifctl is built either way, since it is what crosses to the
      * privileged half and both systems are served by one message. */
     memset(&vc, 0, sizeof(vc));
-    vc.vifc_vifi = vifi;
+    KERN_VIF_INDEX(&vc) = vifi;
     if (v)
 	uvif_to_vifctl(&vc, v);
 
@@ -704,25 +779,23 @@ void k_del_vif(int socket, vifi_t vifi, struct uvif *v)
 /*
  * Delete all MFC entries for particular routing entry from the kernel.
  */
-int k_del_mfc(int socket, uint32_t source, uint32_t group)
+int k_del_mfc(int socket, pim_addr_t source, pim_addr_t group)
 {
-    struct mfcctl mc;
+    kern_mfc_t mc;
 
-    memset(&mc, 0, sizeof(mc));
-    mc.mfcc_origin.s_addr   = source;
-    mc.mfcc_mcastgrp.s_addr = group;
+    mfc_fill(&mc, source, group, 0);
 
     if ((priv_enabled() ? priv_del_mfc(&mc) : kern_del_mfc(socket, &mc)) < 0) {
 	logit(LOG_WARNING, errno, "Failed removing MFC entry src %s, grp %s",
-	      INET_FMT(mc.mfcc_origin.s_addr),
-	      INET_FMT(mc.mfcc_mcastgrp.s_addr));
+	      INET_FMT(source),
+	      INET_FMT(group));
 
 	return FALSE;
     }
 
     logit(LOG_INFO, 0, "Removed MFC entry src %s, grp %s",
-	INET_FMT(mc.mfcc_origin.s_addr),
-	INET_FMT(mc.mfcc_mcastgrp.s_addr));
+	INET_FMT(source),
+	INET_FMT(group));
 
     return TRUE;
 }
@@ -731,23 +804,20 @@ int k_del_mfc(int socket, uint32_t source, uint32_t group)
 /*
  * Install/modify a MFC entry in the kernel
  */
-int k_chg_mfc(int socket, uint32_t source, uint32_t group, vifi_t iif, uint8_t *oifs, uint32_t rp_addr __attribute__((unused)))
+int k_chg_mfc(int socket, pim_addr_t source, pim_addr_t group, vifi_t iif, uint8_t *oifs, pim_addr_t rp_addr __attribute__((unused)))
 {
     char           input[IFNAMSIZ], output[MAXVIFS * (IFNAMSIZ + 2)] = "";
     int		   scoped_iif = FALSE;
     vifi_t	   vifi;
     struct uvif   *v;
-    struct mfcctl  mc;
+    kern_mfc_t	   mc;
 
-    memset(&mc, 0, sizeof(mc));
-    mc.mfcc_origin.s_addr    = source;
-    mc.mfcc_mcastgrp.s_addr  = group;
-    mc.mfcc_parent	     = iif;
+    mfc_fill(&mc, source, group, iif);
     /*
      * draft-ietf-pim-sm-v2-new-05.txt section 4.2 mentions iif is removed
      * at the packet forwarding phase
      */
-    PIMD_VIFM_CLR(mc.mfcc_parent, oifs);
+    PIMD_VIFM_CLR(iif, oifs);
 
     /* An interface configured as an administrative boundary for the group,
      * RFC 2365 and `scoped' in pimd.conf, is not one the kernel may forward
@@ -772,28 +842,26 @@ int k_chg_mfc(int socket, uint32_t source, uint32_t group, vifi_t iif, uint8_t *
 
     for (vifi = 0, v = uvifs; vifi < numvifs; vifi++, v++) {
 	if (PIMD_VIFM_ISSET(vifi, oifs) && !scoped_iif && !scoped_addr(vifi, group)) {
-	    mc.mfcc_ttls[vifi] = v->uv_threshold;
+	    mfc_oif(&mc, vifi, v->uv_threshold);
 	    if (output[0] != 0)
 		strlcat(output, ", ", sizeof(output));
 	    strlcat(output, v->uv_name, sizeof(output));
-	} else {
-	    mc.mfcc_ttls[vifi] = 0;
 	}
     }
     strlcpy(input, uvifs[iif].uv_name, sizeof(input));
 
     if ((priv_enabled() ? priv_chg_mfc(&mc) : kern_chg_mfc(socket, &mc)) < 0) {
 	logit(LOG_WARNING, errno, "Failed adding MFC entry src %s grp %s from %s to %s",
-	      INET_FMT(mc.mfcc_origin.s_addr),
-	      INET_FMT(mc.mfcc_mcastgrp.s_addr),
+	      INET_FMT(source),
+	      INET_FMT(group),
 	      input, output);
 
 	return FALSE;
     }
 
     logit(LOG_INFO, 0, "Added kernel MFC entry src %s grp %s from %s to %s",
-	  INET_FMT(mc.mfcc_origin.s_addr),
-	  INET_FMT(mc.mfcc_mcastgrp.s_addr),
+	  INET_FMT(source),
+	  INET_FMT(group),
 	  input, output);
 
     return TRUE;
@@ -804,13 +872,11 @@ int k_chg_mfc(int socket, uint32_t source, uint32_t group, vifi_t iif, uint8_t *
  * Gets the number of packets, bytes, and number op packets arrived
  * on wrong if in the kernel for particular (S,G) entry.
  */
-int k_get_sg_cnt(int socket, uint32_t source, uint32_t group, struct sg_count *retval)
+int k_get_sg_cnt(int socket, pim_addr_t source, pim_addr_t group, struct sg_count *retval)
 {
-    struct sioc_sg_req sgreq;
+    kern_sgcnt_t sgreq;
 
-    memset(&sgreq, 0, sizeof(sgreq));
-    sgreq.src.s_addr = source;
-    sgreq.grp.s_addr = group;
+    sgcnt_fill(&sgreq, source, group);
     if ((priv_enabled() ? priv_sg_cnt(&sgreq) : kern_sg_cnt(socket, &sgreq)) < 0) {
 	logit(LOG_WARNING, errno, "Failed reading kernel count (SIOCGETSGCNT) for (S,G) on (%s, %s)",
 	      INET_FMT(source), INET_FMT(group));

@@ -103,7 +103,7 @@ typedef struct build_jp_message_ {
     uint8_t *jp_message;       /* The Join/Prune message                     */
     uint32_t jp_message_size;  /* Size of the Join/Prune message (in bytes)  */
     uint16_t holdtime;	      /* Join/Prune message holdtime field	    */
-    uint32_t curr_group;	      /* Current group address			    */
+    pim_addr_t curr_group;	      /* Current group address			    */
     uint8_t  curr_group_msklen;/* Current group masklen			    */
     uint8_t  curr_group_wc;    /* Current group set carries a (*,G) Join,   *
 				* so RFC 7761 sec. 4.9.5.2 will not let the  *
@@ -122,7 +122,7 @@ typedef struct build_jp_message_ {
 typedef struct pim_nbr_entry {
     struct pim_nbr_entry *next;		  /* link to next neighbor	    */
     struct pim_nbr_entry *prev;		  /* link to prev neighbor	    */
-    uint32_t		  address;	  /* neighbor address		    */
+    pim_addr_t		  address;	  /* neighbor address		    */
     int8_t                dr_prio_present;/* If set, this neighbor has prio */
     uint32_t              dr_prio;	  /* DR priority: 1 (default)       */
     uint32_t              genid;	  /* Cached generation ID           */
@@ -137,7 +137,7 @@ typedef struct pim_nbr_entry {
     /* Its Address List option, RFC 7761 sec. 4.3.4: the other addresses it
      * has on this link, so that a next hop naming one of them maps to the
      * neighbor a Join has to be sent to. */
-    uint32_t             *secaddrs;
+    pim_addr_t             *secaddrs;
     uint16_t              nsecaddrs;
     int8_t		  bootstrap_owed; /* RFC 5059 sec. 3.5, sent after
 					   * our triggered Hello	    */
@@ -154,7 +154,7 @@ typedef struct pim_nbr_entry {
 typedef struct srcentry {
     struct srcentry	 *next;		/* link to next entry		    */
     struct srcentry	 *prev;		/* link to prev entry		    */
-    uint32_t		  address;	/* source or RP address		    */
+    pim_addr_t		  address;	/* source or RP address		    */
     struct mrtentry	 *mrtlink;	/* link to routing entries	    */
     vifi_t		  incoming;	/* incoming vif			    */
     struct pim_nbr_entry *upstream;	/* upstream router		    */
@@ -182,9 +182,9 @@ typedef struct grp_mask {
     struct grp_mask	*next;
     struct grp_mask	*prev;
     struct rp_grp_entry *grp_rp_next;
-    uint32_t		 group_addr;
-    uint32_t		 group_mask;
-    uint32_t		 hash_mask;
+    pim_addr_t		 group_addr;
+    pim_addr_t		 group_mask;
+    pim_addr_t		 hash_mask;
     uint16_t		 fragment_tag;	  /* Used for garbage collection    */
     uint8_t		 group_rp_number; /* Used when assembling segments  */
 } grp_mask_t;
@@ -227,8 +227,8 @@ typedef struct grpentry {
     struct grpentry	*prev;	       /* link to prev entry		    */
     struct grpentry	*rpnext;       /* next grp for the same RP	    */
     struct grpentry	*rpprev;       /* prev grp for the same RP	    */
-    uint32_t		 group;	       /* subnet group of multicasts	    */
-    uint32_t		 rpaddr;       /* The IP address of the RP	    */
+    pim_addr_t		 group;	       /* subnet group of multicasts	    */
+    pim_addr_t		 rpaddr;       /* The IP address of the RP	    */
     struct mrtentry	*mrtlink;      /* link to (S,G) routing entries	    */
     rp_grp_entry_t	*active_rp_grp;/* Pointer to the active rp_grp entry*/
     struct mrtentry	*grp_route;    /* Pointer to the (*,G) routing entry*/
@@ -237,7 +237,7 @@ typedef struct grpentry {
 /*
  * RFC 7761 sec. 4.6.1 and sec. 4.6.2 keep one Assert state machine per
  * (S,G,I) and per (*,G,I): who won on that interface, the metric it won
- * with, and an Assert Timer.  `winner` is INADDR_ANY_N in NoInfo and the
+ * with, and an Assert Timer.  `winner` is ADDR_ANY in NoInfo and the
  * address that won the election otherwise, and `is_winner` says whether
  * that address was ours.
  *
@@ -256,10 +256,10 @@ typedef struct grpentry {
  * is not on the shortest path tree.
  */
 struct assert_state {
-    uint32_t		 winner;	/* AssertWinner(S,G,I), 0 = NoInfo  */
+    pim_addr_t		 winner;	/* AssertWinner(S,G,I), 0 = NoInfo  */
     uint32_t		 preference;	/* AssertWinnerMetric(S,G,I), with  */
     uint32_t		 metric;	/*   the RPT bit in the preference  */
-    uint32_t		 source;	/* Source our own Assert named	    */
+    pim_addr_t		 source;	/* Source our own Assert named	    */
     uint64_t		 expires;	/* AT(S,G,I) / AT(*,G,I), when it
 					 * runs out on the clock of
 					 * timer_now(); 0 is not running    */
@@ -387,8 +387,8 @@ struct vif_count {
 typedef struct kernel_cache {
     struct kernel_cache *next;
     struct kernel_cache *prev;
-    uint32_t		 source;
-    uint32_t		 group;
+    pim_addr_t		 source;
+    pim_addr_t		 group;
     struct sg_count      sg_count; /* The (s,g) data retated counters (see above) */
 } kernel_cache_t;
 

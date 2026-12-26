@@ -31,6 +31,12 @@
 #include <linux/rtnetlink.h>
 #endif
 
+#if PIM_IPV == 4
+#define RTMGRP_IFADDR	RTMGRP_IPV4_IFADDR
+#else
+#define RTMGRP_IFADDR	RTMGRP_IPV6_IFADDR
+#endif
+
 const char *rpf_backend = "netlink";
 
 /*
@@ -55,16 +61,16 @@ static uint32_t seq;
 static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf);
 static int init_ifevent(void);
 static void ifevent_read(int fd);
-static int getroute(uint32_t dst, unsigned int flags, char *buf, size_t len);
-static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto);
+static int getroute(pim_addr_t dst, unsigned int flags, char *buf, size_t len);
+static int fib_entry(pim_addr_t dst, uint32_t *metric, uint8_t *proto);
 
 /* Room for one route in reply, its next hops included: a multipath one lists
  * each of them, in some tens of bytes apiece */
 #define ROUTE_REPLY_MAX	4096
 
-static int addattr32(struct nlmsghdr *n, size_t maxlen, int type, uint32_t data)
+static int addattr_addr(struct nlmsghdr *n, size_t maxlen, int type, pim_addr_t addr)
 {
-    int len = RTA_LENGTH(4);
+    int len = RTA_LENGTH(sizeof(addr));
     struct rtattr *rta;
 
     if (NLMSG_ALIGN(n->nlmsg_len) + len > maxlen)
@@ -73,7 +79,7 @@ static int addattr32(struct nlmsghdr *n, size_t maxlen, int type, uint32_t data)
     rta = (struct rtattr *)(((char *)n) + NLMSG_ALIGN(n->nlmsg_len));
     rta->rta_type = type;
     rta->rta_len = len;
-    memcpy(RTA_DATA(rta), &data, 4);
+    memcpy(RTA_DATA(rta), &addr, sizeof(addr));
     n->nlmsg_len = NLMSG_ALIGN(n->nlmsg_len) + len;
 
     return 0;
@@ -165,7 +171,7 @@ static int init_ifevent(void)
 
     memset(&local, 0, sizeof(local));
     local.nl_family = AF_NETLINK;
-    local.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR;
+    local.nl_groups = RTMGRP_LINK | RTMGRP_IFADDR;
     if (bind(ifevent_socket, (struct sockaddr *)&local, sizeof(local)) < 0) {
 	logit(LOG_WARNING, errno, "Failed subscribing to netlink interface events");
 	close(ifevent_socket);
@@ -289,15 +295,15 @@ void routesock_clean(void)
 }
 
 /* get the rpf neighbor info */
-int k_req_incoming(uint32_t source, struct rpfctl *rpf)
+int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 {
     int l;
     char buf[ROUTE_REPLY_MAX];
     struct nlmsghdr *n = (struct nlmsghdr *)buf;
 
-    rpf->source.s_addr      = source;
+    rpf->source      = source;
     rpf->iif                = NO_VIF;     /* Initialize, will be changed in kernel */
-    rpf->rpfneighbor.s_addr = INADDR_ANY; /* Initialize */
+    rpf->rpfneighbor = ADDR_ANY; /* Initialize */
     rpf->metric             = RPF_METRIC_UNKNOWN;
     rpf->pref               = RPF_PREF_UNKNOWN;
 
@@ -308,7 +314,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
      * SSM range a static RP of 169.254.0.1 for exactly that reason; an
      * SSM group has no RP now, and the test stays for any other.
      */
-    if (IN_LINK_LOCAL_RANGE(source)) {
+    if (addr_is_linklocal(source)) {
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "k_req_incoming: link-local source %s is not routable",
 		  INET_FMT(source));
@@ -317,13 +323,13 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
     }
 
     IF_DEBUG(DEBUG_RPF)
-	logit(LOG_DEBUG, 0, "k_req_incoming: ask path to %s", INET_FMT(rpf->source.s_addr));
+	logit(LOG_DEBUG, 0, "k_req_incoming: ask path to %s", INET_FMT(rpf->source));
 
     /* Not just "did the read fail": everything below reads the header the
      * answer begins with, and the length handed to getmsg() is what is
      * left after it.  A reply shorter than that header would be read
      * anyway and would make that length negative (Coverity CID 1678721). */
-    l = getroute(rpf->source.s_addr, 0, buf, sizeof(buf));
+    l = getroute(rpf->source, 0, buf, sizeof(buf));
     if (l < (int)sizeof(*n))
 	return FALSE;
 
@@ -339,7 +345,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	    logit(LOG_WARNING, 0, "Wrong netlink answer type: %d", n->nlmsg_type);
 	else IF_DEBUG(DEBUG_RPF | DEBUG_KERN)
 	    logit(LOG_DEBUG, errno, "Failed getting route for %s",
-		  INET_FMT(rpf->source.s_addr));
+		  INET_FMT(rpf->source));
 
 	return FALSE;
     }
@@ -354,7 +360,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
  * Send one RTM_GETROUTE for dst, with rtm_flags set to flags, and read the
  * answer to it into buf.  Returns the length read, or -1.
  */
-static int getroute(uint32_t dst, unsigned int flags, char *buf, size_t len)
+static int getroute(pim_addr_t dst, unsigned int flags, char *buf, size_t len)
 {
     int l, rlen;
     struct nlmsghdr *n = (struct nlmsghdr *)buf;
@@ -371,10 +377,10 @@ static int getroute(uint32_t dst, unsigned int flags, char *buf, size_t len)
     n->nlmsg_seq = ++seq;
 
     memset(r, 0, sizeof(*r));
-    r->rtm_family = AF_INET;
-    r->rtm_dst_len = 32;
+    r->rtm_family = PIM_AF;
+    r->rtm_dst_len = PIM_ADDR_BITS;
     r->rtm_flags = flags;
-    addattr32(n, len, RTA_DST, dst);
+    addattr_addr(n, len, RTA_DST, dst);
     addr.nl_family = AF_NETLINK;
     addr.nl_groups = 0;
     addr.nl_pid = 0;
@@ -421,7 +427,7 @@ static int getroute(uint32_t dst, unsigned int flags, char *buf, size_t len)
  * stays the one the ordinary lookup chose, since the entry of a multipath
  * route lists them all.
  */
-static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto)
+static int fib_entry(pim_addr_t dst, uint32_t *metric, uint8_t *proto)
 {
 #ifdef RTM_F_FIB_MATCH
     int l;
@@ -456,7 +462,7 @@ static int fib_entry(uint32_t dst, uint32_t *metric, uint8_t *proto)
 
 /*
  * One entry of an RTA_MULTIPATH, @len bytes of it: FALSE for a next hop that
- * is of no use, with no IPv4 gateway, out of an interface that is no VIF, or
+ * is of no use, with no gateway of this family, out of an interface that is no VIF, or
  * that the kernel does not forward through.
  *
  * Attributes and entries alike are walked by hand for the reason
@@ -479,7 +485,7 @@ static int nexthop_entry(const struct rtnexthop *rtnh, size_t len, struct rpf_ne
     if (vifi >= numvifs)
 	return FALSE;
 
-    nh->addr   = INADDR_ANY_N;
+    nh->addr = ADDR_ANY;
     nh->vifi   = vifi;
     nh->metric = RPF_METRIC_UNKNOWN;
 
@@ -490,12 +496,10 @@ static int nexthop_entry(const struct rtnexthop *rtnh, size_t len, struct rpf_ne
 	if (alen < sizeof(*rta) || alen > left)
 	    break;
 
-	if (alen == RTA_LENGTH(sizeof(uint32_t))) {
-	    if (rta->rta_type == RTA_GATEWAY)
-		memcpy(&nh->addr, cp + RTA_LENGTH(0), sizeof(nh->addr));
-	    else if (rta->rta_type == RTA_PRIORITY)
-		memcpy(&nh->metric, cp + RTA_LENGTH(0), sizeof(nh->metric));
-	}
+	if (rta->rta_type == RTA_GATEWAY && alen == RTA_LENGTH(sizeof(nh->addr)))
+	    memcpy(&nh->addr, cp + RTA_LENGTH(0), sizeof(nh->addr));
+	else if (rta->rta_type == RTA_PRIORITY && alen == RTA_LENGTH(sizeof(nh->metric)))
+	    memcpy(&nh->metric, cp + RTA_LENGTH(0), sizeof(nh->metric));
 
 	alen = NLMSG_ALIGN(alen);
 	if (alen > left)
@@ -504,7 +508,7 @@ static int nexthop_entry(const struct rtnexthop *rtnh, size_t len, struct rpf_ne
 	left -= alen;
     }
 
-    return nh->addr != INADDR_ANY_N;
+    return !addr_is_any(nh->addr);
 }
 
 /*
@@ -513,7 +517,7 @@ static int nexthop_entry(const struct rtnexthop *rtnh, size_t len, struct rpf_ne
  * having picked one already in the answer to an ordinary lookup; FreeBSD has
  * no such flag and lists them always.
  */
-int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+int k_req_nexthops(pim_addr_t source, struct rpf_nexthop *nh, int max)
 {
     char buf[ROUTE_REPLY_MAX];
     struct nlmsghdr *n = (struct nlmsghdr *)buf;
@@ -630,7 +634,7 @@ static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf)
     }
 
     rpf->iif = NO_VIF;
-    rpf->rpfneighbor.s_addr = INADDR_ANY;
+    rpf->rpfneighbor = ADDR_ANY;
     rpf->metric = RPF_METRIC_UNKNOWN;
     rpf->pref = RPF_PREF_UNKNOWN;
 
@@ -645,8 +649,8 @@ static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf)
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "netlink: local address");
 
-	if ((rpf->iif = local_address(rpf->source.s_addr)) != MAXVIFS) {
-	    rpf->rpfneighbor.s_addr = rpf->source.s_addr;
+	if ((rpf->iif = local_address(rpf->source)) != MAXVIFS) {
+	    rpf->rpfneighbor = rpf->source;
 
 	    return TRUE;
 	}
@@ -689,14 +693,16 @@ static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf)
     IF_DEBUG(DEBUG_RPF)
 	logit(LOG_DEBUG, 0, "netlink: vif %d, ifindex=%d", vifi, ifindex);
 
-    if (rta[RTA_GATEWAY] && RTA_PAYLOAD(rta[RTA_GATEWAY]) >= (int)sizeof(uint32_t)) {
-	uint32_t gw = *(uint32_t *)RTA_DATA(rta[RTA_GATEWAY]);
+    if (rta[RTA_GATEWAY] && RTA_PAYLOAD(rta[RTA_GATEWAY]) >= (int)sizeof(pim_addr_t)) {
+	pim_addr_t gw;
+
+	memcpy(&gw, RTA_DATA(rta[RTA_GATEWAY]), sizeof(gw));
 
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "netlink: gateway is %s", INET_FMT(gw));
-	rpf->rpfneighbor.s_addr = gw;
+	rpf->rpfneighbor = gw;
     } else {
-	rpf->rpfneighbor.s_addr = rpf->source.s_addr;
+	rpf->rpfneighbor = rpf->source;
     }
 
     /* MRIB.metric, which RFC 7761 sec. 4.6.3 wants in the Assert: on Linux
@@ -727,7 +733,7 @@ static int getmsg(struct rtmsg *rtm, int msglen, struct rpfctl *rpf)
 	uint32_t metric = 0;
 	uint8_t entry = RTPROT_UNSPEC;
 
-	if (fib_entry(rpf->source.s_addr, &metric, &entry)) {
+	if (fib_entry(rpf->source, &metric, &entry)) {
 	    if (!have)
 		rpf->metric = metric;
 	    if (proto == RTPROT_UNSPEC)

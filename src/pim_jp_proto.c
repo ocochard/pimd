@@ -239,7 +239,7 @@ static const char *jp_entry_kind(uint8_t flags)
    |        Pruned Source Address n (Encoded-Source format)        |
    +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  */
-static void log_pim_join_prune(uint32_t src, const pim_jp_t *jp, char* ifname)
+static void log_pim_join_prune(pim_addr_t src, const pim_jp_t *jp, char* ifname)
 {
     const uint8_t *set = jp->groups;
     pim_jp_grp_t gset;
@@ -279,7 +279,7 @@ static void log_pim_join_prune(uint32_t src, const pim_jp_t *jp, char* ifname)
 void send_prune_echo(mrtentry_t *mrt, vifi_t vifi)
 {
     struct uvif *v = &uvifs[vifi];
-    uint32_t source;
+    pim_addr_t source;
     uint8_t flags = USADDR_S_BIT;
     struct pim_writer w;
     uint8_t *start;
@@ -325,7 +325,7 @@ void send_prune_echo(mrtentry_t *mrt, vifi_t vifi)
 	      INET_FMT(source),
 	      INET_FMT(mrt->group->group), v->uv_name);
 
-    send_pim(pim_send_buf, v->uv_lcl_addr, allpimrouters_group, PIM_JOIN_PRUNE,
+    send_pim(pim_send_buf, v, allpimrouters_group, PIM_JOIN_PRUNE,
 	     pim_writer_used(&w, start));
 }
 
@@ -371,7 +371,7 @@ uint32_t rpt_prune_entries = 0;
  * because the entries outlive the neighbor, and a count kept per neighbor
  * starts over when it says Hello again.
  */
-static mrtentry_t *rpt_prune_entry(uint32_t src, uint32_t source, uint32_t group)
+static mrtentry_t *rpt_prune_entry(pim_addr_t src, pim_addr_t source, pim_addr_t group)
 {
     static int warned = FALSE;
     mrtentry_t *mrt;
@@ -435,14 +435,14 @@ static void rpt_prune(mrtentry_t *mrt, vifi_t vifi, uint16_t holdtime, int wc_jo
  * Does the Pruned list of group set @gset hold a Prune(S,G,rpt) for
  * @source?
  */
-static int jp_prunes_rpt(const pim_jp_grp_t *gset, uint32_t source)
+static int jp_prunes_rpt(const pim_jp_grp_t *gset, pim_addr_t source)
 {
     pim_jp_src_t esrc;
     uint16_t i;
 
     for (i = 0; i < gset->num_p; i++) {
 	pim_jp_source(gset, (uint32_t)gset->num_j + i, &esrc);
-	if (esrc.addr == source &&
+	if (addr_eq(esrc.addr, source) &&
 	    (esrc.flags & (USADDR_RP_BIT | USADDR_WC_BIT)) == USADDR_RP_BIT)
 	    return TRUE;
     }
@@ -467,7 +467,7 @@ static int jp_prunes_rpt(const pim_jp_grp_t *gset, uint32_t source)
  * routers written to RFC 2362, and every router on the link seeing one
  * building state for a source it may never receive is too much for that.
  */
-static void rpt_see_prune(uint32_t src, uint32_t source, uint32_t group, pim_nbr_entry_t *upstream,
+static void rpt_see_prune(pim_addr_t src, pim_addr_t source, pim_addr_t group, pim_nbr_entry_t *upstream,
 			  vifi_t vifi, uint16_t holdtime, int rpt)
 {
     mrtentry_t *mwc, *mrt;
@@ -477,7 +477,7 @@ static void rpt_see_prune(uint32_t src, uint32_t source, uint32_t group, pim_nbr
     if (IN_PIM_SSM_RANGE(group))
 	return;
 
-    mwc = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+    mwc = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
     if (!mwc || !(mwc->flags & MRTF_WC) || mwc->upstream != upstream)
 	return;
 
@@ -517,7 +517,7 @@ static void rpt_see_prune(uint32_t src, uint32_t source, uint32_t group, pim_nbr
     }
 }
 
-int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), char *msg, size_t len)
+int receive_pim_join_prune(pim_addr_t src, pim_addr_t dst __attribute__((unused)), char *msg, size_t len)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -528,10 +528,10 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
     uint8_t num_groups;
     uint16_t holdtime;
     uint32_t si;
-    uint32_t source;
-    uint32_t group;
-    uint32_t s_mask;
-    uint32_t g_mask;
+    pim_addr_t source;
+    pim_addr_t group;
+    pim_addr_t s_mask;
+    pim_addr_t g_mask;
     uint8_t s_flags;
     rpentry_t *rpentry;
     mrtentry_t *mrt;
@@ -557,7 +557,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
     }
 
     /* Checksum */
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(src, dst, msg, len))
 	return FALSE;
 
     v = &uvifs[vifi];
@@ -675,10 +675,10 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
      * RECOMMENDED that for backwards compatibility PIM Join/Prune messages
      * with an upstream neighbor address field of all zeros also be
      * accepted".  There is nobody else on the link it could be for. */
-    if (jp.upstream == INADDR_ANY_N && (v->uv_flags & VIFF_POINT_TO_POINT))
+    if (addr_is_any(jp.upstream) && (v->uv_flags & VIFF_POINT_TO_POINT))
 	jp.upstream = v->uv_lcl_addr;
 
-    if (jp.upstream != v->uv_lcl_addr) {
+    if (!addr_eq(jp.upstream, v->uv_lcl_addr)) {
 	/* if I am not the target of the join message */
 	/* Join/Prune suppression code. This either modifies the J/P timers
 	 * or triggers an overriding Join.
@@ -687,20 +687,20 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 	 * them in the same message. We don't bother to modify both timers
 	 * here. The Join/Prune sending function will take care of that.
 	 */
-	upstream_router = find_pim_nbr(jp.upstream);
+	upstream_router = find_pim_nbr_nexthop(vifi, jp.upstream);
 	if (!upstream_router)
 	    return FALSE;   /* I have no such neighbor */
 
 	set = jp.groups;
 	while (num_groups--) {
 	    set = pim_jp_group(set, &gset);
-	    MASKLEN_TO_MASK(gset.masklen, g_mask);
+	    g_mask = addr_mask(gset.masklen);
 	    group = gset.group;
-	    if (!IN_MULTICAST(ntohl(group)))
+	    if (!addr_is_mcast(group))
 		continue; /* Ignore this group and jump to the next */
 
 	    /* (*,*,RP), which RFC 7761 Appendix A removed: nothing to suppress */
-	    if ((ntohl(group) == CLASSD_PREFIX) && (gset.masklen == STAR_STAR_RP_MSKLEN))
+	    if (addr_eq(group, ADDR_GROUPS) && (gset.masklen == ADDR_GROUPS_LEN))
 		continue;
 
 	    /* (*,G) or (S,G) suppression */
@@ -716,11 +716,11 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		    continue;
 
 		s_flags = esrc.flags;
-		MASKLEN_TO_MASK(esrc.masklen, s_mask);
+		s_mask = addr_mask(esrc.masklen);
 
 		if ((s_flags & USADDR_RP_BIT) && (s_flags & USADDR_WC_BIT)) {
 		    /* (*,G) JOIN_REQUEST (toward the RP) */
-		    mrt = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+		    mrt = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
 		    if (!mrt)
 			continue;
 
@@ -729,7 +729,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 			continue;
 
 		    /* (*,G) Join suppresion */
-		    if (source != mrt->group->active_rp_grp->rp->rpentry->address)
+		    if (!addr_eq(source, mrt->group->active_rp_grp->rp->rpentry->address))
 			continue;  /* The RP address doesn't match. Ignore. */
 
 		    jp_suppress(mrt, holdtime);
@@ -769,7 +769,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		    continue;
 
 		s_flags = esrc.flags;
-		MASKLEN_TO_MASK(esrc.masklen, s_mask);
+		s_mask = addr_mask(esrc.masklen);
 		if ((s_flags & USADDR_RP_BIT) && (s_flags & USADDR_WC_BIT)) {
 		    /* (*,G) prune suppression.  "See Prune(*,G) to
 		     * RPF'(*,G)", RFC 7761 sec. 4.5.4, whatever RP it names:
@@ -779,7 +779,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		     * its new RP in the Prune to the old upstream.  An override
 		     * kept to Prunes naming our RP let that one prune the LAN
 		     * under us. */
-		    mrt = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+		    mrt = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
 		    if (!mrt)
 			continue;
 
@@ -873,11 +873,11 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
     while (num_groups--) {
 	set = pim_jp_group(set, &gset);
 	group = gset.group;
-	if (!IN_MULTICAST(ntohl(group)))
+	if (!addr_is_mcast(group))
 	    continue;		/* Ignore this group and jump to the next one */
 
-	if ((ntohl(group) == CLASSD_PREFIX)
-	    && (gset.masklen == STAR_STAR_RP_MSKLEN)) {
+	if (addr_eq(group, ADDR_GROUPS)
+	    && (gset.masklen == ADDR_GROUPS_LEN)) {
 	    /* (*,*,RP). Jump to the next group. */
 	    continue;
 	}
@@ -909,7 +909,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		break;
 
 	    if ((esrc.flags & USADDR_RP_BIT) && (esrc.flags & USADDR_WC_BIT)) {
-		if (!rpentry || rpentry->address != esrc.addr)
+		if (!rpentry || !addr_eq(rpentry->address, esrc.addr))
 		    break;
 
 		/* "Receive Join(*,G)" of sec. 4.5.3: Prune and Prune-Pending
@@ -927,7 +927,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		 * loop makes before it creates one, the SSM range and the
 		 * RP, and the entry keeps MRTF_NEW for that loop's
 		 * immediate Join upstream. */
-		mrt = find_route(INADDR_ANY_N, group, MRTF_WC, CREATE);
+		mrt = find_route(ADDR_ANY, group, MRTF_WC, CREATE);
 		if (mrt) {
 		    for (mrt_srcs = mrt->group->mrtlink;
 			 mrt_srcs;
@@ -997,7 +997,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		 * the (*,G) whose joins it prunes. */
 		mrt = find_route(source, group, MRTF_SG, DONT_CREATE);
 		if (!mrt) {
-		    if (!find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE))
+		    if (!find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE))
 			continue;
 
 		    mrt = rpt_prune_entry(src, source, group);
@@ -1026,7 +1026,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		/* The (*,G) or nothing: find_route() makes no (*,*,RP) entry
 		 * any more, and the branch that built a (*,G) out of one went
 		 * with it */
-		mrt = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+		mrt = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
 		if (!mrt)
 		    continue;
 
@@ -1092,7 +1092,7 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		continue;
 
 	    s_flags = esrc.flags;
-	    MASKLEN_TO_MASK(esrc.masklen, s_mask);
+	    s_mask = addr_mask(esrc.masklen);
 
 	    /* Rule 4 again, and this is the arm it is really about: the one
 	     * above refuses a Prune that would have taken such state away,
@@ -1114,10 +1114,10 @@ int receive_pim_join_prune(uint32_t src, uint32_t dst __attribute__((unused)), c
 		 * entries of the same group set are still processed, above
 		 * and below.
 		 */
-		if (!rpentry || rpentry->address != source)
+		if (!rpentry || !addr_eq(rpentry->address, source))
 		    continue;
 
-		mrt = find_route(INADDR_ANY_N, group, MRTF_WC, CREATE);
+		mrt = find_route(ADDR_ANY, group, MRTF_WC, CREATE);
 		if (!mrt)
 		    continue;
 
@@ -1386,10 +1386,11 @@ static uint32_t jp_pending_size(build_jp_message_t *bjpm, int new_grp)
  * Returns TRUE either way.  An entry the section tells us to leave out is
  * not a failure to add one.
  */
-static int jp_prune_keep_smallest(build_jp_message_t *bjpm, uint32_t source, uint8_t src_msklen)
+static int jp_prune_keep_smallest(build_jp_message_t *bjpm, pim_addr_t source, uint8_t src_msklen)
 {
     uint8_t *entry, *largest = NULL;
-    uint32_t off, dropped;
+    pim_addr_t dropped;
+    uint32_t off;
 
     for (off = 0; off + PIM_ENCODE_SRC_ADDR_LEN <= bjpm->prune_list_size;
 	 off += PIM_ENCODE_SRC_ADDR_LEN) {
@@ -1398,11 +1399,11 @@ static int jp_prune_keep_smallest(build_jp_message_t *bjpm, uint32_t source, uin
 	if (!(entry[2] & USADDR_RP_BIT))
 	    continue;
 
-	if (!largest || memcmp(entry + 4, largest + 4, sizeof(uint32_t)) > 0)
+	if (!largest || memcmp(entry + 4, largest + 4, sizeof(pim_addr_t)) > 0)
 	    largest = entry;
     }
 
-    /* Network byte order is big endian, so memcmp() over the four address
+    /* Network byte order is big endian, so memcmp() over the address
      * bytes is the comparison the section asks for. */
     if (!largest || memcmp(largest + 4, &source, sizeof(source)) < 0) {
 	IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
@@ -1428,8 +1429,8 @@ static int jp_prune_keep_smallest(build_jp_message_t *bjpm, uint32_t source, uin
     return TRUE;
 }
 
-int add_jp_entry(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, uint32_t group,
-		 uint8_t grp_msklen, uint32_t source, uint8_t src_msklen,
+int add_jp_entry(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, pim_addr_t group,
+		 uint8_t grp_msklen, pim_addr_t source, uint8_t src_msklen,
 		 uint16_t addr_flags, uint8_t join_prune)
 {
     build_jp_message_t *bjpm;
@@ -1443,7 +1444,7 @@ int add_jp_entry(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, uint32_t group,
     bjpm = pim_nbr->build_jp_message;
 
     if (bjpm) {
-	if ((bjpm->curr_group != group)
+	if ((!addr_eq(bjpm->curr_group, group))
 	    || (bjpm->curr_group_msklen != grp_msklen)
 	    || (bjpm->holdtime != holdtime)) {
 
@@ -1598,7 +1599,7 @@ static build_jp_message_t *get_jp_working_buff(void)
 	    return NULL;
 	}
 
-	bjpm->curr_group = INADDR_ANY_N;
+	bjpm->curr_group = ADDR_ANY;
 	bjpm->curr_group_msklen = 0;
 	bjpm->curr_group_wc = FALSE;
 	bjpm->holdtime = 0;
@@ -1614,7 +1615,7 @@ static build_jp_message_t *get_jp_working_buff(void)
     bjpm->join_addr_number  = 0;
     bjpm->prune_list_size   = 0;
     bjpm->prune_addr_number = 0;
-    bjpm->curr_group        = INADDR_ANY_N;
+    bjpm->curr_group = ADDR_ANY;
     bjpm->curr_group_msklen = 0;
     bjpm->curr_group_wc     = FALSE;
 
@@ -1667,7 +1668,7 @@ static void pack_jp_message_grp(pim_nbr_entry_t *pim_nbr)
 	    bjpm->jp_message_size += pim_writer_used(&w, bjpm->jp_message + bjpm->jp_message_size);
 	    (*bjpm->num_groups_ptr)++;
 	}
-	bjpm->curr_group = INADDR_ANY_N;
+	bjpm->curr_group = ADDR_ANY;
 	bjpm->curr_group_msklen = 0;
 	bjpm->curr_group_wc = FALSE;
 	bjpm->join_list_size = 0;
@@ -1704,7 +1705,7 @@ static void jp_message_send(pim_nbr_entry_t *pim_nbr, build_jp_message_t *bjpm)
     IF_DEBUG(DEBUG_PIM_JOIN_PRUNE)
 	logit(LOG_INFO, 0, "Send PIM JOIN/PRUNE from %s on %s",
 	      INET_FMT(uvifs[vifi].uv_lcl_addr), uvifs[vifi].uv_name);
-    send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr, allpimrouters_group,
+    send_pim(pim_send_buf, &uvifs[vifi], allpimrouters_group,
 	     PIM_JOIN_PRUNE, bjpm->jp_message_size);
 }
 

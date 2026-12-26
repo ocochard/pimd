@@ -36,8 +36,8 @@
 #include <arpa/inet.h>
 #include "defs.h"
 
-static int send_pim_register_stop  (uint32_t reg_src, uint32_t reg_dst, uint32_t inner_grp, uint32_t inner_source);
-static int build_null_register     (uint32_t source, uint32_t group);
+static int send_pim_register_stop  (pim_addr_t reg_src, pim_addr_t reg_dst, pim_addr_t inner_grp, pim_addr_t inner_source);
+static int build_null_register     (pim_addr_t source, pim_addr_t group);
 
 /************************************************************************
  *                        PIM_REGISTER
@@ -51,7 +51,7 @@ static int build_null_register     (uint32_t source, uint32_t group);
  * RP for the address returned is still the caller's to check, the same way
  * it was before there were copies.
  */
-static uint32_t register_rp_address(uint32_t reg_src, uint32_t reg_dst, uint32_t group, int *copy)
+static pim_addr_t register_rp_address(pim_addr_t reg_src, pim_addr_t reg_dst, pim_addr_t group, int *copy)
 {
     static time_t last_misaddressed;
     rpentry_t *rp;
@@ -60,7 +60,7 @@ static uint32_t register_rp_address(uint32_t reg_src, uint32_t reg_dst, uint32_t
     *copy = FALSE;
 
     rp = rp_match(group);
-    if (!rp || rp->address == reg_dst || !anycast_rp_configured(rp->address))
+    if (!rp || addr_eq(rp->address, reg_dst) || !anycast_rp_configured(rp->address))
 	return reg_dst;
 
     if (anycast_rp_member(rp->address, reg_src) && anycast_rp_member(rp->address, reg_dst) &&
@@ -104,7 +104,7 @@ uint32_t register_sg_entries = 0;
  * the state, and so the Keepalive Timer and the join a copy would have made;
  * the Register-Stop it is owed is still sent.
  */
-static mrtentry_t *register_sg_entry(uint32_t source, uint32_t group)
+static mrtentry_t *register_sg_entry(pim_addr_t source, pim_addr_t group)
 {
     static int warned = FALSE;
     mrtentry_t *mrt;
@@ -150,7 +150,7 @@ static mrtentry_t *register_sg_entry(uint32_t source, uint32_t group)
  * its Keepalive Timer started when the switch policy would switch, as RFC
  * 7761 sec. 4.4.2 has it.  The caller sends the Register-Stop, if any.
  */
-static mrtentry_t *register_sg_state(uint32_t inner_src, uint32_t inner_grp)
+static mrtentry_t *register_sg_state(pim_addr_t inner_src, pim_addr_t inner_grp)
 {
     mrtentry_t *mrtentry;
 
@@ -164,6 +164,29 @@ static mrtentry_t *register_sg_state(uint32_t inner_src, uint32_t inner_grp)
 	mrtentry->flags |= MRTF_KAT;
 
     return mrtentry;
+}
+
+/* The checksum of a Null-Register's dummy header, @len bytes of the IP header
+ * at @hdr or, in IPv6, of the PIM header behind it: 0 of one that is right */
+static uint16_t null_register_cksum(const uint8_t *hdr, size_t len, pim_addr_t source, pim_addr_t group)
+{
+#if PIM_IPV == 4
+    (void)source;
+    (void)group;
+
+    return (uint16_t)inet_cksum((uint16_t *)(uintptr_t)hdr, len);
+#else
+    return pim_cksum(source, group, hdr + IP_HDR_MINLEN, len);
+#endif
+}
+
+/* The address a source on @vifi is registered from, which the RP has to be
+ * able to answer: ADDR_ANY where this router has none that is routed */
+static pim_addr_t register_source(vifi_t vifi)
+{
+    pim_addr_t addr = vif_global_addr(&uvifs[vifi]);
+
+    return addr_is_any(addr) ? max_local_address() : addr;
 }
 
 /*
@@ -189,19 +212,19 @@ static mrtentry_t *register_sg_state(uint32_t inner_src, uint32_t inner_grp)
  * pim_send_buf is rebuilt for every member rather than filled once:
  * send_frame() (src/pim.c) rewrites the IP header in it when it fragments.
  */
-static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl, const pim_reg_t *reg)
+static void copy_register_to_set(pim_addr_t anycast, pim_addr_t reg_src, uint8_t ttl, const pim_reg_t *reg)
 {
     static time_t window, last_warned;
     static size_t sent, sent_data;
-    uint32_t local, member;
-    uint32_t inner_src = reg->inner_src, inner_grp = reg->inner_grp;
+    pim_addr_t local, member;
+    pim_addr_t inner_src = reg->inner_src, inner_grp = reg->inner_grp;
     size_t iplen = 0, i, others = 0;
     int pktlen, whole;
     uint8_t tos = 0;
     time_t now;
 
     local = anycast_rp_local(anycast);
-    if (local == INADDR_ANY_N)
+    if (addr_is_any(local))
 	return;
 
     if (ttl <= 1) {
@@ -211,13 +234,13 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
 	return;
     }
 
-    /* The inner ip_len is the sender's, so it is held to what is in the
+    /* The inner length is the sender's, so it is held to what is in the
      * buffer, which pim_parse_register() says as `whole', and to what the
      * send buffer has room for. */
     if (!reg->is_null)
 	iplen = reg->inner_len;
     whole = reg->whole &&
-	iplen <= SEND_BUF_SIZE - sizeof(struct ip) - sizeof(pim_header_t) - sizeof(pim_register_t);
+	iplen <= SEND_BUF_SIZE - PIM_IP_HDRLEN - sizeof(pim_header_t) - sizeof(pim_register_t);
 
     /* Every Register accepted here goes out once per other member, and the
      * sender need not be a DR that Register-Stops and rate-limits itself:
@@ -226,8 +249,8 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
      * that the members of a set all get a copy or none do.  Past the data
      * budget the copy is a Null-Register, which carries the state that the
      * members need and not the bytes; past the whole budget there is none. */
-    for (i = 0; (member = anycast_rp_member_at(anycast, i)) != INADDR_ANY_N; i++) {
-	if (member != local)
+    for (i = 0; !addr_is_any(member = anycast_rp_member_at(anycast, i)); i++) {
+	if (!addr_eq(member, local))
 	    others++;
     }
     if (!others)
@@ -256,8 +279,8 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
     if (whole)
 	tos = reg->inner_tos;
 
-    for (i = 0; (member = anycast_rp_member_at(anycast, i)) != INADDR_ANY_N; i++) {
-	if (member == local)
+    for (i = 0; !addr_is_any(member = anycast_rp_member_at(anycast, i)); i++) {
+	if (addr_eq(member, local))
 	    continue;
 
 	if (whole) {
@@ -278,14 +301,14 @@ static void copy_register_to_set(uint32_t anycast, uint32_t reg_src, uint8_t ttl
 		  INET_FMT(inner_grp), INET_FMT(member), ttl - 1,
 		  whole ? "data" : "null");
 
-	send_pim_unicast(pim_send_buf, tos, ttl - 1, 0, local, member, PIM_REGISTER, pktlen);
+	send_pim_unicast(pim_send_buf, tos, ttl - 1, NULL, local, member, PIM_REGISTER, pktlen);
 	anycast_rp_copied(anycast, member);
     }
 }
 
-int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *msg, size_t len)
+int receive_pim_register(pim_addr_t reg_src, pim_addr_t reg_dst, uint8_t ttl, char *msg, size_t len)
 {
-    uint32_t inner_src, inner_grp, rpaddr;
+    pim_addr_t inner_src, inner_grp, rpaddr;
     pim_reg_t reg;
     int is_null;
     int is_copy;
@@ -367,8 +390,8 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
      * verify the checksum over the first 8 bytes, and if fails,
      * then over the whole Register
      */
-    if ((inet_cksum((uint16_t *)msg, sizeof(pim_header_t) + sizeof(pim_register_t)))
-	&& (inet_cksum((uint16_t *)msg, len))) {
+    if (pim_cksum(reg_src, reg_dst, msg, sizeof(pim_header_t) + sizeof(pim_register_t))
+	&& pim_cksum(reg_src, reg_dst, msg, len)) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM REGISTER from DR %s: invalid PIM header checksum",
 		  INET_FMT(reg_src));
@@ -405,7 +428,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	return FALSE;
     }
 
-    if (reg.null_hlen && inet_cksum((uint16_t *)(uintptr_t)reg.inner, reg.null_hlen)) {
+    if (reg.null_hlen && null_register_cksum(reg.inner, reg.null_hlen, reg.inner_src, reg.inner_grp)) {
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_INFO, 0, "PIM Null-Register from %s: bad checksum in the dummy IP header",
 		  INET_FMT(reg_src));
@@ -422,12 +445,12 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
      * respectively. XXX: not in the spec.
      * PIM-SSM support: inner_grp must not be in PIM-SSM range
      */
-    if ((!inet_valid_host(inner_src)) || (!IN_MULTICAST(ntohl(inner_grp))) || IN_PIM_SSM_RANGE(inner_grp)) {
+    if ((!inet_valid_host(inner_src)) || (!addr_is_mcast(inner_grp)) || IN_PIM_SSM_RANGE(inner_grp)) {
 	if (!inet_valid_host(inner_src))
 	    logit(LOG_WARNING, 0, "Inner source address of register message by %s is invalid: %s",
 		  INET_FMT(reg_src), INET_FMT(inner_src));
 
-	if (!IN_MULTICAST(ntohl(inner_grp)))
+	if (!addr_is_mcast(inner_grp))
 	    logit(LOG_WARNING, 0, "Inner group address of register message by %s is invalid: %s",
 		  INET_FMT(reg_src), INET_FMT(inner_grp));
 
@@ -441,7 +464,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
     /* Before anything below can return: the other members of an
      * Anycast-RP set are owed a copy however this router answers. */
     rp = rp_match(inner_grp);
-    if (!is_copy && rp && rp->address == reg_dst && i_am_rp(reg_dst) &&
+    if (!is_copy && rp && addr_eq(rp->address, reg_dst) && i_am_rp(reg_dst) &&
 	anycast_rp_configured(reg_dst) && !anycast_rp_member(reg_dst, reg_src))
 	copy_register_to_set(reg_dst, reg_src, ttl, &reg);
 
@@ -460,7 +483,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	 * to name, each for PIM_DATA_TIMEOUT seconds.
 	 */
 	rp = rp_match(inner_grp);
-	if (!i_am_rp(reg_dst) || !rp || rp->address != rpaddr) {
+	if (!i_am_rp(reg_dst) || !rp || !addr_eq(rp->address, rpaddr)) {
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_DEBUG, 0, "Not RP in address %s, no state for group %s source %s",
 		      INET_FMT(reg_dst), INET_FMT(inner_grp),
@@ -622,7 +645,7 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
 	    return FALSE;
 	} else { /* XXX: TODO: check with the spec again */
 	    if (!is_null) {
-		uint32_t mfc_source = inner_src;
+		pim_addr_t mfc_source = inner_src;
 
 		/* Install cache entry in the kernel */
 		/* TODO: XXX: probably redundant here, because the
@@ -667,35 +690,37 @@ int receive_pim_register(uint32_t reg_src, uint32_t reg_dst, uint8_t ttl, char *
  * RFC 4610 sec. 5.1's "the router itself".  The Registers go from this
  * router's own member address, which is what tells the members receiving
  * them that they came from inside the set, so that they neither copy them
- * on nor refuse them for being sent to their unique address.  @ip is the
- * packet to encapsulate, @pktlen long, or NULL for a Null-Register.
+ * on nor refuse them for being sent to their unique address.  @packet is what
+ * to encapsulate, @pktlen long and of type of service @tos, or NULL for a
+ * Null-Register.
  *
  * One Register-Suppression timer covers the whole set, the caller's: the
  * first member to send a Register-Stop suppresses the Registers to all of
  * them, and the probes that follow go to all of them.
  */
-static void register_to_set(uint32_t anycast, uint32_t source, uint32_t group, struct ip *ip, int pktlen)
+static void register_to_set(pim_addr_t anycast, pim_addr_t source, pim_addr_t group,
+			    const uint8_t *packet, uint8_t tos, int pktlen)
 {
-    uint32_t local, member;
+    pim_addr_t local, member;
     size_t i;
     int len;
 
     local = anycast_rp_local(anycast);
-    if (local == INADDR_ANY_N)
+    if (addr_is_any(local))
 	return;
 
-    for (i = 0; (member = anycast_rp_member_at(anycast, i)) != INADDR_ANY_N; i++) {
-	if (member == local)
+    for (i = 0; !addr_is_any(member = anycast_rp_member_at(anycast, i)); i++) {
+	if (addr_eq(member, local))
 	    continue;
 
 	/* Rebuilt per member, send_frame() rewrites the buffer when it
 	 * fragments, see copy_register_to_set() */
-	if (ip) {
+	if (packet) {
 	    struct pim_writer w;
 	    uint8_t *start = pim_body_writer(&w);
 
 	    pim_put_u32(&w, 0);		/* No flags set */
-	    pim_put_bytes(&w, ip, (size_t)pktlen);
+	    pim_put_bytes(&w, packet, (size_t)pktlen);
 	    if (w.full) {
 		pim_body_overrun("Register");
 		return;
@@ -710,9 +735,9 @@ static void register_to_set(uint32_t anycast, uint32_t source, uint32_t group, s
 	IF_DEBUG(DEBUG_PIM_REGISTER)
 	    logit(LOG_DEBUG, 0, "Send PIM Register for (%s, %s) to Anycast-RP member %s, %s",
 		  INET_FMT(source), INET_FMT(group),
-		  INET_FMT(member), ip ? "data" : "null");
+		  INET_FMT(member), packet ? "data" : "null");
 
-	send_pim_unicast(pim_send_buf, ip ? ip->ip_tos : 0, MAXTTL, 0, local, member,
+	send_pim_unicast(pim_send_buf, tos, MAXTTL, NULL, local, member,
 			 PIM_REGISTER, len);
     }
 }
@@ -720,14 +745,15 @@ static void register_to_set(uint32_t anycast, uint32_t source, uint32_t group, s
 
 int send_pim_register(char *packet, size_t len)
 {
-    struct ip  *ip;
-    uint32_t     source, group;
+    const uint8_t *ip = (const uint8_t *)packet;
+    pim_reg_t   inner;
+    pim_addr_t     source, group;
     vifi_t	vifi;
     rpentry_t  *rpentry;
     mrtentry_t *mrtentry;
     mrtentry_t *mrtentry2;
-    uint32_t     reg_src, reg_dst;
-    int		reg_mtu, pktlen = 0;
+    pim_addr_t     reg_src, reg_dst;
+    int		pktlen;
     struct pim_writer w;
     uint8_t    *start;
     int		anycast = FALSE;
@@ -735,20 +761,20 @@ int send_pim_register(char *packet, size_t len)
     /* `len` is what the kernel actually handed up behind its own header.
      * Both the addresses read here and the copy further down are inside the
      * encapsulated packet, so neither may be reached on the word of its own
-     * ip_len: a header that claims more than arrived would have us send the
+     * length field: a header that claims more than arrived would have us send the
      * bytes that follow it in the receive buffer to the RP.
      */
-    if (len < sizeof(struct ip)) {
+    if (len < IP_HDR_MINLEN) {
 	logit(LOG_WARNING, 0, "Kernel upcall too short (%zu bytes) for the packet to register", len);
 	return FALSE;
     }
 
-    ip     = (struct ip *)packet;
-    source = ip->ip_src.s_addr;
-    group  = ip->ip_dst.s_addr;
+    pim_parse_inner(ip, &inner);
+    source = inner.inner_src;
+    group  = inner.inner_grp;
 
-    pktlen = ntohs(ip->ip_len);
-    if (pktlen < (int)sizeof(struct ip) || (size_t)pktlen > len) {
+    pktlen = (int)inner.inner_len;
+    if (pktlen < IP_HDR_MINLEN || (size_t)pktlen > len) {
 	logit(LOG_WARNING, 0, "Kernel upcall for %s claims %d bytes, %zu arrived",
 	      INET_FMT(group), pktlen, len);
 	return FALSE;
@@ -781,7 +807,7 @@ int send_pim_register(char *packet, size_t len)
 
     if (mrtentry->flags & MRTF_NEW) {
 	/* A new entry, log it */
-	reg_src = uvifs[vifi].uv_lcl_addr;
+	reg_src = register_source(vifi);
 	reg_dst = mrtentry->group->rpaddr;
 
 	IF_DEBUG(DEBUG_PIM_REGISTER)
@@ -809,7 +835,7 @@ int send_pim_register(char *packet, size_t len)
 	 * Encapsulate the data and send to the RP.
 	 */
 	if (anycast) {
-	    register_to_set(rpentry->address, source, group, ip, pktlen);
+	    register_to_set(rpentry->address, source, group, ip, inner.inner_tos, pktlen);
 	    return TRUE;
 	}
 
@@ -823,16 +849,17 @@ int send_pim_register(char *packet, size_t len)
 	if (w.full)
 	    return pim_body_overrun("Register");
 
-	pktlen = (int)pim_writer_used(&w, start); /* 'sizeof(struct ip) + sizeof(pim_header_t)' added by send_pim()  */
-	reg_mtu = uvifs[vifi].uv_mtu; /* XXX: Use PMTU to RP instead! */
-	reg_src = uvifs[vifi].uv_lcl_addr;
+	pktlen = (int)pim_writer_used(&w, start); /* the headers are added by send_pim_unicast() */
+	reg_src = register_source(vifi);
+	if (addr_is_any(reg_src))
+	    return FALSE;
 	reg_dst = mrtentry->group->rpaddr;
 
-	/* `ip` is still the packet the source sent, so its ToS byte is the
-	 * ECN bits and the DSCP RFC 7761 sec. 4.4.1 asks us to copy into the
+	/* The ToS byte of the packet the source sent is the ECN bits and the
+	 * DSCP RFC 7761 sec. 4.4.1 asks us to copy into the
 	 * encapsulating header rather than set on our own.
 	 */
-	send_pim_unicast(pim_send_buf, ip->ip_tos, MAXTTL, reg_mtu, reg_src, reg_dst, PIM_REGISTER, pktlen);
+	send_pim_unicast(pim_send_buf, inner.inner_tos, MAXTTL, NULL, reg_src, reg_dst, PIM_REGISTER, pktlen);
 
 	return TRUE;
     }
@@ -842,18 +869,14 @@ int send_pim_register(char *packet, size_t len)
 
 
 /*
- * A Null-Register for (@source,@group) in pim_send_buf, behind the room
- * send_pim_unicast() fills with the IP and PIM headers.  Returns the length
- * to hand it, the Register header and the dummy IP header.
+ * A Null-Register for (@source,@group), RFC 7761 sec. 4.9.3, in pim_send_buf
+ * behind the room send_pim_unicast() fills with the IP and PIM headers: the
+ * flags word with the N bit, and a dummy IP header carrying the source and
+ * the group, written field by field at the wire's offsets rather than through
+ * struct ip's bitfields, and checksummed once written.  Returns the length to
+ * hand send_pim_unicast(), or 0 if it did not fit, which it always does.
  */
-/*
- * A Null-Register, RFC 7761 sec. 4.9.3: the flags word with the N bit, and
- * a dummy IPv4 header carrying the source and the group, written field by
- * field at the wire's offsets rather than through struct ip's bitfields,
- * and checksummed once written.  Returns its length, or 0 if it did not
- * fit, which at 24 bytes it always does.
- */
-static int build_null_register(uint32_t source, uint32_t group)
+static int build_null_register(pim_addr_t source, pim_addr_t group)
 {
     struct pim_writer w;
     uint8_t *start, *hdr;
@@ -866,10 +889,15 @@ static int build_null_register(uint32_t source, uint32_t group)
 	return 0;
     }
 
-    /* inet_cksum() sums in network order and returns the result so, which
-     * is how the header carries it */
-    sum = (uint16_t)inet_cksum((uint16_t *)(void *)hdr, IP_HDR_MINLEN);
+    /* The sum is of network order words, and is in the order the header
+     * carries it in */
+#if PIM_IPV == 4
+    sum = null_register_cksum(hdr, IP_HDR_MINLEN, source, group);
     memcpy(hdr + IP_OFF_SUM, &sum, sizeof(sum));
+#else
+    sum = null_register_cksum(hdr, IP_NULL_PIMLEN, source, group);
+    memcpy(hdr + IP_HDR_MINLEN + 2, &sum, sizeof(sum));
+#endif
 
     /* include the dummy ip header */
     return (int)pim_writer_used(&w, start);
@@ -878,9 +906,9 @@ static int build_null_register(uint32_t source, uint32_t group)
 
 int send_pim_null_register(mrtentry_t *mrtentry)
 {
-    int reg_mtu, pktlen;
+    int pktlen;
     vifi_t vifi;
-    uint32_t reg_src, reg_dst;
+    pim_addr_t reg_src, reg_dst;
 
     /* A group no RP covers has nobody to probe */
     if (!mrtentry->group->active_rp_grp)
@@ -897,7 +925,7 @@ int send_pim_null_register(mrtentry_t *mrtentry)
 	    return FALSE;
 
 	register_to_set(mrtentry->group->rpaddr, mrtentry->source->address,
-			mrtentry->group->group, NULL, 0);
+			mrtentry->group->group, NULL, 0, 0);
 	return TRUE;
     }
 
@@ -905,11 +933,12 @@ int send_pim_null_register(mrtentry_t *mrtentry)
     if (!pktlen)
 	return FALSE;
 
-    reg_mtu = uvifs[vifi].uv_mtu;
     reg_dst = mrtentry->group->rpaddr;
-    reg_src = uvifs[vifi].uv_lcl_addr;
+    reg_src = register_source(vifi);
+    if (addr_is_any(reg_src))
+	return FALSE;
 
-    send_pim_unicast(pim_send_buf, 0, MAXTTL, reg_mtu, reg_src, reg_dst, PIM_REGISTER, pktlen);
+    send_pim_unicast(pim_send_buf, 0, MAXTTL, NULL, reg_src, reg_dst, PIM_REGISTER, pktlen);
 
     return TRUE;
 }
@@ -921,7 +950,7 @@ int send_pim_null_register(mrtentry_t *mrtentry)
 /* A Register-Stop from another member of the Anycast-RP set this router is
  * registering its own source to, see register_to_set(): the RP of the group
  * is this router, and the sender is one of the members it sent to. */
-static int register_stop_from_set(uint32_t rpaddr, uint32_t reg_src)
+static int register_stop_from_set(pim_addr_t rpaddr, pim_addr_t reg_src)
 {
     return i_am_rp(rpaddr) && anycast_rp_member(rpaddr, reg_src) && local_address(reg_src) == NO_VIF;
 }
@@ -946,14 +975,14 @@ static void suppress_register(mrtentry_t *mrt)
 }
 
 
-int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, size_t len)
+int receive_pim_register_stop(pim_addr_t reg_src, pim_addr_t reg_dst, char *msg, size_t len)
 {
     pim_sg_msg_t rs;
     mrtentry_t *mrtentry;
     grpentry_t *grp;
 
     /* Checksum */
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(reg_src, reg_dst, msg, len))
 	return FALSE;
 
     /* Every bound is pim_parse_register_stop()'s, src/pim_parse.c */
@@ -981,7 +1010,7 @@ int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, siz
 	      INET_FMT(rs.group));
 
     /* TODO: apply the group mask and do register_stop for all grp addresses */
-    if (rs.source == INADDR_ANY_N) {
+    if (addr_is_any(rs.source)) {
 	/* An old RP saying RFC 2362's "stop encapsulating all sources for
 	 * this group".  RFC 7761 sec. 4.4.1 does not have us send these, but
 	 * it does have us accept one, as a Register-Stop(S,G) for every
@@ -990,7 +1019,7 @@ int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, siz
 	 */
 	grp = find_group(rs.group);
 	if (!grp || !grp->active_rp_grp ||
-	    (grp->rpaddr != reg_src && !register_stop_from_set(grp->rpaddr, reg_src)))
+	    (!addr_eq(grp->rpaddr, reg_src) && !register_stop_from_set(grp->rpaddr, reg_src)))
 	    return FALSE;
 
 	for (mrtentry = grp->mrtlink; mrtentry; mrtentry = mrtentry->grpnext) {
@@ -1033,7 +1062,7 @@ int receive_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, char *msg, siz
 
 /* Unicasts a REGISTER_STOP message to the DR */
 static int
-send_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, uint32_t inner_grp, uint32_t inner_src)
+send_pim_register_stop(pim_addr_t reg_src, pim_addr_t reg_dst, pim_addr_t inner_grp, pim_addr_t inner_src)
 {
     struct pim_writer w;
     uint8_t *start;
@@ -1059,7 +1088,7 @@ send_pim_register_stop(uint32_t reg_src, uint32_t reg_dst, uint32_t inner_grp, u
     if (!pim_encode_register_stop(&w, inner_grp, inner_src))
 	return pim_body_overrun("Register-Stop");
 
-    send_pim_unicast(pim_send_buf, 0, MAXTTL, 0, reg_src, reg_dst, PIM_REGISTER_STOP,
+    send_pim_unicast(pim_send_buf, 0, MAXTTL, NULL, reg_src, reg_dst, PIM_REGISTER_STOP,
 		     pim_writer_used(&w, start));
 
     return TRUE;

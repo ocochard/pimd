@@ -97,9 +97,9 @@ int pim_put_u32(struct pim_writer *w, uint32_t val)
 }
 
 /* Encoded-Unicast, RFC 7761 sec. 4.9.1, of an address in network order */
-int pim_put_euaddr(struct pim_writer *w, uint32_t addr)
+int pim_put_euaddr(struct pim_writer *w, pim_addr_t addr)
 {
-    uint8_t b[PIM_ENCODE_UNI_ADDR_LEN] = { ADDRF_IPv4, ADDRT_IPv4 };
+    uint8_t b[PIM_ENCODE_UNI_ADDR_LEN] = { PIM_ADDRF, ADDRT_NATIVE };
 
     memcpy(b + 2, &addr, sizeof(addr));
 
@@ -107,26 +107,26 @@ int pim_put_euaddr(struct pim_writer *w, uint32_t addr)
 }
 
 /* Encoded-Group: the address masked to its length, RFC 7761 sec. 4.9.1 */
-int pim_put_egaddr(struct pim_writer *w, uint32_t addr, uint8_t masklen, uint8_t reserved)
+int pim_put_egaddr(struct pim_writer *w, pim_addr_t addr, uint8_t masklen, uint8_t reserved)
 {
-    uint8_t b[PIM_ENCODE_GRP_ADDR_LEN] = { ADDRF_IPv4, ADDRT_IPv4, reserved, masklen };
-    uint32_t mask;
+    uint8_t b[PIM_ENCODE_GRP_ADDR_LEN] = { PIM_ADDRF, ADDRT_NATIVE, reserved, masklen };
+    pim_addr_t mask;
 
-    MASKLEN_TO_MASK(masklen, mask);
-    addr &= mask;
+    mask = addr_mask(masklen);
+    addr = addr_and(addr, mask);
     memcpy(b + 4, &addr, sizeof(addr));
 
     return pim_put(w, b, sizeof(b));
 }
 
 /* Encoded-Source: the address masked to its length, sec. 4.9.1 */
-int pim_put_esaddr(struct pim_writer *w, uint32_t addr, uint8_t masklen, uint8_t flags)
+int pim_put_esaddr(struct pim_writer *w, pim_addr_t addr, uint8_t masklen, uint8_t flags)
 {
-    uint8_t b[PIM_ENCODE_SRC_ADDR_LEN] = { ADDRF_IPv4, ADDRT_IPv4, flags, masklen };
-    uint32_t mask;
+    uint8_t b[PIM_ENCODE_SRC_ADDR_LEN] = { PIM_ADDRF, ADDRT_NATIVE, flags, masklen };
+    pim_addr_t mask;
 
-    MASKLEN_TO_MASK(masklen, mask);
-    addr &= mask;
+    mask = addr_mask(masklen);
+    addr = addr_and(addr, mask);
     memcpy(b + 4, &addr, sizeof(addr));
 
     return pim_put(w, b, sizeof(b));
@@ -139,7 +139,7 @@ int pim_put_esaddr(struct pim_writer *w, uint32_t addr, uint8_t masklen, uint8_t
  */
 
 /* A Register-Stop, RFC 7761 sec. 4.9.4: the group and the source */
-int pim_encode_register_stop(struct pim_writer *w, uint32_t group, uint32_t source)
+int pim_encode_register_stop(struct pim_writer *w, pim_addr_t group, pim_addr_t source)
 {
     pim_put_egaddr(w, group, SINGLE_GRP_MSKLEN, 0);
     pim_put_euaddr(w, source);
@@ -149,7 +149,7 @@ int pim_encode_register_stop(struct pim_writer *w, uint32_t group, uint32_t sour
 
 /* An Assert, sec. 4.9.6: the same two, and the metric preference -- RPT
  * bit included -- and the metric */
-int pim_encode_assert(struct pim_writer *w, uint32_t group, uint32_t source,
+int pim_encode_assert(struct pim_writer *w, pim_addr_t group, pim_addr_t source,
 		      uint32_t preference, uint32_t metric)
 {
     pim_encode_register_stop(w, group, source);
@@ -164,7 +164,7 @@ int pim_encode_assert(struct pim_writer *w, uint32_t group, uint32_t source,
  * Fragment Tag, the Hash Mask Len, the BSR Priority and the BSR's address.
  */
 int pim_encode_bsr_hdr(struct pim_writer *w, uint16_t frag_tag, uint8_t hash_masklen,
-		       uint8_t priority, uint32_t bsr)
+		       uint8_t priority, pim_addr_t bsr)
 {
     pim_put_u16(w, frag_tag);
     pim_put_u8(w, hash_masklen);
@@ -176,7 +176,7 @@ int pim_encode_bsr_hdr(struct pim_writer *w, uint16_t frag_tag, uint8_t hash_mas
 
 /* A group set: the group range, the RP Count, the Frag RP Count of the
  * records that follow it, and a reserved word */
-int pim_encode_bsr_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
+int pim_encode_bsr_group(struct pim_writer *w, pim_addr_t group, uint8_t masklen,
 			 uint8_t rp_count, uint8_t frag_rp_count)
 {
     pim_put_egaddr(w, group, masklen, 0);
@@ -189,7 +189,7 @@ int pim_encode_bsr_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
 
 /* One RP record: the RP's address, its Holdtime and Priority, a reserved
  * byte */
-int pim_encode_bsr_rp(struct pim_writer *w, uint32_t rp, uint16_t holdtime, uint8_t priority)
+int pim_encode_bsr_rp(struct pim_writer *w, pim_addr_t rp, uint16_t holdtime, uint8_t priority)
 {
     pim_put_euaddr(w, rp);
     pim_put_u16(w, holdtime);
@@ -205,7 +205,7 @@ int pim_encode_bsr_rp(struct pim_writer *w, uint32_t rp, uint16_t holdtime, uint
  * caller has packed its group sets, *@num_groups says where -- and the
  * Holdtime.
  */
-int pim_encode_jp_hdr(struct pim_writer *w, uint32_t upstream, uint16_t holdtime,
+int pim_encode_jp_hdr(struct pim_writer *w, pim_addr_t upstream, uint16_t holdtime,
 		      uint8_t **num_groups)
 {
     pim_put_euaddr(w, upstream);
@@ -219,7 +219,7 @@ int pim_encode_jp_hdr(struct pim_writer *w, uint32_t upstream, uint16_t holdtime
 
 /* A group set: the group, the two counts, then the joined sources the
  * caller has encoded with pim_encode_jp_source(), then the pruned ones */
-int pim_encode_jp_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
+int pim_encode_jp_group(struct pim_writer *w, pim_addr_t group, uint8_t masklen,
 			uint16_t num_joins, uint16_t num_prunes,
 			const void *joins, size_t joins_len,
 			const void *prunes, size_t prunes_len)
@@ -234,7 +234,7 @@ int pim_encode_jp_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
 }
 
 /* One joined or pruned source, with its S, W and R bits */
-int pim_encode_jp_source(struct pim_writer *w, uint32_t source, uint8_t masklen, uint8_t flags)
+int pim_encode_jp_source(struct pim_writer *w, pim_addr_t source, uint8_t masklen, uint8_t flags)
 {
     return pim_put_esaddr(w, source, masklen, flags);
 }
@@ -248,7 +248,7 @@ int pim_encode_jp_source(struct pim_writer *w, uint32_t source, uint8_t masklen,
  */
 int pim_encode_hello(struct pim_writer *w, uint16_t holdtime, uint16_t propagation_delay,
 		     uint16_t override_interval, uint32_t dr_prio, uint32_t genid,
-		     const uint32_t *secaddrs, size_t nsec)
+		     const pim_addr_t *secaddrs, size_t nsec)
 {
     size_t i;
 
@@ -293,7 +293,7 @@ int pim_encode_hello(struct pim_writer *w, uint16_t holdtime, uint16_t propagati
  * RP's address.  pim_encode_crp_prefix() writes each prefix after it.
  */
 int pim_encode_crp_hdr(struct pim_writer *w, uint8_t priority, uint16_t holdtime,
-		       uint32_t rp, uint8_t **cnt)
+		       pim_addr_t rp, uint8_t **cnt)
 {
     *cnt = w->p;
     pim_put_u8(w, 0);
@@ -304,25 +304,27 @@ int pim_encode_crp_hdr(struct pim_writer *w, uint8_t priority, uint16_t holdtime
     return !w->full;
 }
 
-int pim_encode_crp_prefix(struct pim_writer *w, uint32_t group, uint8_t masklen)
+int pim_encode_crp_prefix(struct pim_writer *w, pim_addr_t group, uint8_t masklen)
 {
     return pim_put_egaddr(w, group, masklen, 0);
 }
 
 /*
  * A Null-Register, sec. 4.9.3: the flags word with the N bit, and the
- * dummy IPv4 header of the source and the group a Register of theirs would
- * carry, without options, with @ttl.  Its checksum is left zero for the
- * caller, which has inet_cksum() and this file does not; *@hdr says where
- * the header starts.
+ * dummy IP header of the source and the group a Register of theirs would
+ * carry, without options, with @ttl.  *@hdr says where the header starts.
+ * A checksum is left zero for the caller, which has the functions for it
+ * and this file does not: the header's own in IPv4, and in IPv6, which has
+ * none, that of the dummy PIM header behind it.
  */
-int pim_encode_null_register(struct pim_writer *w, uint32_t source, uint32_t group,
+int pim_encode_null_register(struct pim_writer *w, pim_addr_t source, pim_addr_t group,
 			     uint8_t ttl, uint8_t **hdr)
 {
     pim_put_u32(w, PIM_REGISTER_NULL_REGISTER_BIT);
 
     *hdr = w->p;
-    pim_put_u8(w, (IP_HDR_V4 << 4) | (IP_HDR_MINLEN >> 2));
+#if PIM_IPV == 4
+    pim_put_u8(w, (IP_HDR_VERSION << 4) | (IP_HDR_MINLEN >> 2));
     pim_put_u8(w, 0);				/* ToS */
     pim_put_u16(w, IP_HDR_MINLEN);		/* Total length */
     pim_put_u16(w, 0);				/* Id */
@@ -332,6 +334,15 @@ int pim_encode_null_register(struct pim_writer *w, uint32_t source, uint32_t gro
     pim_put_u16(w, 0);				/* Checksum, the caller's */
     pim_put_bytes(w, &source, sizeof(source));
     pim_put_bytes(w, &group, sizeof(group));
+#else
+    pim_put_u32(w, (uint32_t)IP_HDR_VERSION << 28);
+    pim_put_u16(w, IP_NULL_PIMLEN);
+    pim_put_u8(w, IPPROTO_PIM);			/* 103 */
+    pim_put_u8(w, ttl);
+    pim_put_bytes(w, &source, sizeof(source));
+    pim_put_bytes(w, &group, sizeof(group));
+    pim_put_u32(w, 0);				/* Version, type and reserved 0, checksum */
+#endif
 
     return !w->full;
 }
@@ -353,7 +364,7 @@ int autorp_encode_hdr(struct pim_writer *w, unsigned type, unsigned rpcnt, uint1
 }
 
 /* An RP block: the address, this router's PIM version, a prefix count */
-int autorp_encode_rp(struct pim_writer *w, uint32_t rp_addr, unsigned grpcnt)
+int autorp_encode_rp(struct pim_writer *w, pim_addr_t rp_addr, unsigned grpcnt)
 {
     pim_put_bytes(w, &rp_addr, sizeof(rp_addr));
     pim_put_u8(w, PIM_VERSION & 0x03);
@@ -363,7 +374,7 @@ int autorp_encode_rp(struct pim_writer *w, uint32_t rp_addr, unsigned grpcnt)
 }
 
 /* And one encoded group prefix, with the N bit of sec. 4 in its first byte */
-int autorp_encode_grp(struct pim_writer *w, uint32_t group_addr, uint8_t masklen, int negative)
+int autorp_encode_grp(struct pim_writer *w, pim_addr_t group_addr, uint8_t masklen, int negative)
 {
     pim_put_u8(w, negative ? 0x01 : 0x00);
     pim_put_u8(w, masklen);

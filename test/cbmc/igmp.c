@@ -23,13 +23,14 @@
  *   proof_packet    the IP and IGMP headers accept_igmp() is handed, for
  *                   any packet
  *   proof_mtrace    an mtrace payload, for any length
+ *   proof_mld       an MLD message, for any length, where the family is IPv6
  *   proof_report    the report header, for any message
  *   proof_record    one group record, from any cursor on any message
  *   proof_source    the source accessor, for any source of any record
  *   proof_walk      a whole report, for messages up to MAXLEN, read back
  *                   the way accept_membership_report() reads it
  *
- * The first three have no loop and cover every length an IP datagram can
+ * All but the last have no loop and cover every length an IP datagram can
  * carry.  Beside memory safety, what they assert is the contract
  * accept_igmp() and accept_membership_report() rely on:
  *
@@ -42,7 +43,7 @@
  *   - a record is handed out only when all of it, sources and auxiliary
  *     data, is inside the message, and the next one begins behind it;
  *   - a refusal moves nothing, and every record handed out is counted;
- *   - a source is the four bytes at its index and nothing else.
+ *   - a source is the address at its index and nothing else.
  */
 
 #include <stddef.h>
@@ -51,6 +52,7 @@
 #include <string.h>
 
 #include SOURCE
+#include "addr.h"
 
 #ifndef MAXLEN
 #define MAXLEN 32
@@ -76,11 +78,13 @@ static uint8_t *message(size_t *len, size_t max)
 
 void proof_packet(void);
 void proof_mtrace(void);
+void proof_mld(void);
 void proof_report(void);
 void proof_record(void);
 void proof_source(void);
 void proof_walk(void);
 
+#if PIM_IPV == 4
 void proof_packet(void)
 {
     igmp_pkt_t pkt;
@@ -147,6 +151,45 @@ void proof_mtrace(void)
     free(buf);
 }
 
+#else
+void proof_mld(void)
+{
+    mld_pkt_t pkt;
+    uint8_t *buf;
+    size_t len;
+    unsigned code;
+    int rc;
+
+    buf = message(&len, DATAGRAM_MAX);
+    rc = mld_parse_packet(buf, len, &pkt);
+
+    if (len < 1) {
+	__CPROVER_assert(rc == MLD_PKT_SHORT, "a message without a type is refused");
+	free(buf);
+	return;
+    }
+    __CPROVER_assert(pkt.type == buf[0], "the type is byte 0");
+    if (buf[0] == 0) {
+	__CPROVER_assert(rc == MLD_PKT_UPCALL, "type zero is the kernel's");
+    } else if (buf[0] == 143) {
+	__CPROVER_assert(rc == MLD_PKT_OK, "a v2 report is igmpv3_parse_report()'s to bound");
+    } else if (len < 24) {
+	__CPROVER_assert(rc == MLD_PKT_SHORT, "a message without a group is refused");
+    } else {
+	__CPROVER_assert(rc == MLD_PKT_OK && memcmp(&pkt.group, buf + 8, 16) == 0, "the group is at 8");
+	__CPROVER_assert(pkt.query_version == (len == 24 ? 1 : len >= 28 ? 2 : 0),
+			 "a query's version is its length's, RFC 3810 sec. 8.1");
+	code = ((unsigned)buf[4] << 8) | buf[5];
+	if (len >= 28 && code >= 32768)
+	    __CPROVER_assert(pkt.max_delay == ((code % 4096) + 4096) * (8u << (code / 4096 % 8)),
+			     "a v2 delay from 32768 up is a mantissa and an exponent, sec. 5.1.3");
+	else
+	    __CPROVER_assert(pkt.max_delay == code, "any other delay is the two bytes at 4");
+    }
+    free(buf);
+}
+#endif
+
 void proof_report(void)
 {
     struct igmpv3_cursor c;
@@ -194,11 +237,11 @@ void proof_record(void)
     case IGMPV3_RECORD:
 	__CPROVER_assert(before.ngrec > 0 && c.ngrec == before.ngrec - 1, "a record handed out is counted");
 	__CPROVER_assert(rec.type == before.p[0] && rec.nsrcs == ((before.p[2] << 8) | before.p[3]) &&
-			 memcmp(&rec.group, before.p + 4, 4) == 0,
+			 memcmp(&rec.group, before.p + 4, A) == 0,
 			 "type, source count and group are the record header's");
-	__CPROVER_assert(rec.size == 8 + (size_t)rec.nsrcs * 4 + (size_t)before.p[1] * 4,
+	__CPROVER_assert(rec.size == 4 + A + (size_t)rec.nsrcs * A + (size_t)before.p[1] * 4,
 			 "a record is its header, its sources and its auxiliary words");
-	__CPROVER_assert(rec.srcs == before.p + 8 && c.p == before.p + rec.size &&
+	__CPROVER_assert(rec.srcs == before.p + 4 + A && c.p == before.p + rec.size &&
 			 c.left + rec.size == before.left,
 			 "all of it is inside the report, and the next one is behind it");
 	break;
@@ -211,7 +254,7 @@ void proof_record(void)
 	__CPROVER_assert(c.p == before.p && c.left == before.left && c.ngrec == before.ngrec,
 			 "a verdict moves nothing");
 	if (rc == IGMPV3_SHORT_HDR)
-	    __CPROVER_assert(before.left < 8, "only a header that does not fit is short");
+	    __CPROVER_assert(before.left < 4 + A, "only a header that does not fit is short");
 	if (rc == IGMPV3_SHORT_REC)
 	    __CPROVER_assert(before.left < rec.size, "only a record that does not fit is short");
 	break;
@@ -228,17 +271,17 @@ void proof_source(void)
     uint8_t *buf;
     size_t len, off;
     uint16_t i;
-    uint32_t addr;
+    pim_addr_t addr;
 
     buf = message(&len, DATAGRAM_MAX);
     off = nondet_size_t();
     rec.nsrcs = nondet_uint16_t();
     i = nondet_uint16_t();
-    __CPROVER_assume(off <= len && (size_t)rec.nsrcs * 4 <= len - off && i < rec.nsrcs);
+    __CPROVER_assume(off <= len && (size_t)rec.nsrcs * A <= len - off && i < rec.nsrcs);
     rec.srcs = buf + off;
 
     addr = igmpv3_source(&rec, i);
-    __CPROVER_assert(memcmp(&addr, rec.srcs + (size_t)i * 4, 4) == 0, "source i is the four bytes at i");
+    __CPROVER_assert(memcmp(&addr, rec.srcs + (size_t)i * A, A) == 0, "source i is the address at i");
     free(buf);
 }
 
@@ -258,7 +301,7 @@ void proof_walk(void)
     }
 
     while ((rc = igmpv3_parse_record(&c, &rec)) == IGMPV3_RECORD) {
-	__CPROVER_assert(rec.srcs + (size_t)rec.nsrcs * 4 <= buf + len,
+	__CPROVER_assert(rec.srcs + (size_t)rec.nsrcs * A <= buf + len,
 			 "every source of a record handed out is inside the report");
 	if (rec.nsrcs > 0) {
 	    i = nondet_uint16_t();

@@ -45,7 +45,7 @@
  * for a domain, type and protocol of its own choosing.
  */
 enum priv_sock {
-    PRIV_SOCK_IGMP = 1,		/* raw IGMP, and the mrouter socket    */
+    PRIV_SOCK_IGMP = 1,		/* raw IGMP or ICMPv6, and the mrouter's */
     PRIV_SOCK_PIM,		/* raw PIM			       */
     PRIV_SOCK_UDP,		/* UDP, for the interface ioctls       */
     PRIV_SOCK_ROUTE,		/* routing socket / netlink, RPF       */
@@ -69,9 +69,9 @@ struct priv_ifrec {
     uint32_t	ifindex;
     uint16_t	family;		/* of ifa_addr, AF_UNSPEC if there is none */
     uint16_t	have;		/* PRIV_IFREC_* below			   */
-    uint32_t	addr;
-    uint32_t	netmask;
-    uint32_t	dstaddr;
+    pim_addr_t	addr;
+    pim_addr_t	netmask;
+    pim_addr_t	dstaddr;
 };
 
 #define PRIV_IFREC_ADDR		0x01
@@ -106,12 +106,12 @@ int	priv_socket	(enum priv_sock kind);
 void	priv_socket_release(void);
 int	priv_mrt_init	(void);
 int	priv_mrt_done	(void);
-int	priv_add_vif	(struct vifctl *vc);
-int	priv_del_vif	(vifi_t vifi, struct vifctl *vc);
-int	priv_chg_mfc	(struct mfcctl *mc);
-int	priv_del_mfc	(struct mfcctl *mc);
-int	priv_vif_cnt	(struct sioc_vif_req *req);
-int	priv_sg_cnt	(struct sioc_sg_req *req);
+int	priv_add_vif	(kern_vif_t *vc);
+int	priv_del_vif	(vifi_t vifi, kern_vif_t *vc);
+int	priv_chg_mfc	(kern_mfc_t *mc);
+int	priv_del_mfc	(kern_mfc_t *mc);
+int	priv_vif_cnt	(kern_vifcnt_t *req);
+int	priv_sg_cnt	(kern_sgcnt_t *req);
 
 /* What the sandbox, rather than the kernel, keeps out of the child. */
 int	priv_getifaddrs	(struct ifaddrs **ifap);

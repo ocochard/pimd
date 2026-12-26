@@ -85,9 +85,8 @@ static rpentry_t  rpentry_save;
 /*
  * Forward declarations
  */
-static void   process_cache_miss  (struct igmpmsg *igmpctl);
-static void   process_wrong_iif   (struct igmpmsg *igmpctl);
-static void   process_whole_pkt   (char *buf, size_t len);
+static void   process_cache_miss  (pim_addr_t source, pim_addr_t group, vifi_t iif);
+static void   process_wrong_iif   (pim_addr_t source, pim_addr_t group, vifi_t iif);
 static void   check_spt_threshold (mrtentry_t *mrt);
 static void   check_keepalive     (mrtentry_t *mrt, const struct sg_count *count);
 static uint16_t sg_state_wants   (const mrtentry_t *mrt, uint64_t now);
@@ -105,7 +104,7 @@ void init_route(void)
      * routing change discovery process. */
     rpentry_save.prev       = NULL;
     rpentry_save.next       = NULL;
-    rpentry_save.address    = INADDR_ANY_N;
+    rpentry_save.address = ADDR_ANY;
     rpentry_save.mrtlink    = NULL;
     rpentry_save.incoming   = NO_VIF;
     rpentry_save.upstream   = NULL;
@@ -131,12 +130,12 @@ void init_route(void)
  * interface: the boundary drops the packets, it does not prune the tree.
  * man/pimd.conf.5 says the same.
  */
-int scoped_addr(vifi_t vifi, uint32_t addr)
+int scoped_addr(vifi_t vifi, pim_addr_t addr)
 {
     struct vif_acl *acl;
 
     for (acl = uvifs[vifi].uv_acl; acl; acl = acl->acl_next) {
-	if ((addr & acl->acl_mask) == acl->acl_addr)
+	if (addr_eq(addr_and(addr, acl->acl_mask), acl->acl_addr))
 	    return 1;
     }
 
@@ -173,7 +172,7 @@ static uint32_t rpf_mix(uint32_t x)
  * in the hash, so routers in a row do not all split alike.  Weights are not
  * looked at.
  */
-int rpf_lookup(uint32_t source, struct rpfctl *rpf)
+int rpf_lookup(pim_addr_t source, struct rpfctl *rpf)
 {
     struct rpf_nexthop nh[RPF_NEXTHOPS_MAX];
     struct rpf_nexthop *best = NULL;
@@ -181,11 +180,11 @@ int rpf_lookup(uint32_t source, struct rpfctl *rpf)
     int found, num, i;
 
     found = k_req_incoming(source, rpf);
-    if (!multipath_rpf || IN_LINK_LOCAL_RANGE(source))
+    if (!multipath_rpf || addr_is_linklocal(source))
 	return found;
 
     /* On a subnet of ours, or an address of ours: no gateway to choose */
-    if (rpf->iif != NO_VIF && rpf->rpfneighbor.s_addr == source)
+    if (rpf->iif != NO_VIF && addr_eq(rpf->rpfneighbor, source))
 	return found;
 
     num = k_req_nexthops(source, nh, RPF_NEXTHOPS_MAX);
@@ -208,9 +207,9 @@ int rpf_lookup(uint32_t source, struct rpfctl *rpf)
 	if (!find_pim_nbr_nexthop(nh[i].vifi, nh[i].addr))
 	    continue;
 
-	hash = rpf_mix(rpf_mix(ntohl(source)) ^ ntohl(nh[i].addr));
+	hash = rpf_mix(rpf_mix(addr_digest(source)) ^ addr_digest(nh[i].addr));
 	if (best && (hash < best_hash ||
-		     (hash == best_hash && ntohl(nh[i].addr) <= ntohl(best->addr))))
+		     (hash == best_hash && !addr_gt(nh[i].addr, best->addr))))
 	    continue;
 
 	best      = &nh[i];
@@ -221,7 +220,7 @@ int rpf_lookup(uint32_t source, struct rpfctl *rpf)
 	return found;
 
     rpf->iif                = best->vifi;
-    rpf->rpfneighbor.s_addr = best->addr;
+    rpf->rpfneighbor = best->addr;
     rpf->metric             = metric;
 
     IF_DEBUG(DEBUG_RPF)
@@ -236,7 +235,7 @@ int rpf_lookup(uint32_t source, struct rpfctl *rpf)
  * but is not PIM router, or if the first hop router is not a PIM router,
  * then return NULL.
  */
-pim_nbr_entry_t *find_pim_nbr(uint32_t source)
+pim_nbr_entry_t *find_pim_nbr(pim_addr_t source)
 {
     struct rpfctl rpfc;
 
@@ -244,11 +243,11 @@ pim_nbr_entry_t *find_pim_nbr(uint32_t source)
 	return NULL;
 
     rpf_lookup(source, &rpfc);
-    if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N)
+    if (rpfc.iif == NO_VIF || addr_is_any(rpfc.rpfneighbor))
 	return NULL;
 
     /* Figure out the nexthop neighbor by checking the reverse path */
-    return find_pim_nbr_nexthop(rpfc.iif, rpfc.rpfneighbor.s_addr);
+    return find_pim_nbr_nexthop(rpfc.iif, rpfc.rpfneighbor);
 }
 
 /*
@@ -259,7 +258,7 @@ pim_nbr_entry_t *find_pim_nbr(uint32_t source)
  * any address its upstream has on the link, and a Join still goes to the
  * primary one, which is the address the upstream sources its PIM from.
  */
-pim_nbr_entry_t *find_pim_nbr_nexthop(vifi_t vifi, uint32_t addr)
+pim_nbr_entry_t *find_pim_nbr_nexthop(vifi_t vifi, pim_addr_t addr)
 {
     pim_nbr_entry_t *nbr;
     uint16_t i;
@@ -273,7 +272,7 @@ pim_nbr_entry_t *find_pim_nbr_nexthop(vifi_t vifi, uint32_t addr)
 
     for (nbr = uvifs[vifi].uv_pim_neighbors; nbr; nbr = nbr->next) {
 	for (i = 0; i < nbr->nsecaddrs; i++) {
-	    if (nbr->secaddrs[i] == addr)
+	    if (addr_eq(nbr->secaddrs[i], addr))
 		return nbr;
 	}
     }
@@ -299,7 +298,7 @@ pim_nbr_entry_t *find_pim_nbr_nexthop(vifi_t vifi, uint32_t addr)
  * The checks in those parsers are what sec. 6.2 names, and they are what
  * keeps the answer right if that ever stops being true.
  */
-int pim_nbr_accepted(vifi_t vifi, uint32_t addr)
+int pim_nbr_accepted(vifi_t vifi, pim_addr_t addr)
 {
     struct phaddr *pa;
 
@@ -310,14 +309,14 @@ int pim_nbr_accepted(vifi_t vifi, uint32_t addr)
 	return TRUE;
 
     for (pa = uvifs[vifi].uv_nbr_acl; pa; pa = pa->pa_next) {
-	if ((addr & pa->pa_subnetmask) == pa->pa_subnet)
+	if (addr_eq(addr_and(addr, pa->pa_subnetmask), pa->pa_subnet))
 	    return TRUE;
     }
 
     return FALSE;
 }
 
-pim_nbr_entry_t *find_pim_nbr_on_vif(vifi_t vifi, uint32_t addr)
+pim_nbr_entry_t *find_pim_nbr_on_vif(vifi_t vifi, pim_addr_t addr)
 {
     pim_nbr_entry_t *nbr;
 
@@ -325,7 +324,7 @@ pim_nbr_entry_t *find_pim_nbr_on_vif(vifi_t vifi, uint32_t addr)
 	return NULL;
 
     for (nbr = uvifs[vifi].uv_pim_neighbors; nbr; nbr = nbr->next)
-	if (nbr->address == addr)
+	if (addr_eq(nbr->address, addr))
 	    return nbr;
 
     return NULL;
@@ -347,8 +346,8 @@ pim_nbr_entry_t *find_pim_nbr_on_vif(vifi_t vifi, uint32_t addr)
 int set_incoming(srcentry_t *src, int type)
 {
     struct rpfctl rpfc;
-    uint32_t src_addr = src->address;
-    uint32_t nbr_addr;
+    pim_addr_t src_addr = src->address;
+    pim_addr_t nbr_addr;
     struct uvif *vif;
     pim_nbr_entry_t *nbr;
 
@@ -383,9 +382,9 @@ int set_incoming(srcentry_t *src, int type)
 	/* TODO: probably need to check the case if the iif is disabled */
 	/* Use the lastest resource: the kernel unicast routing table */
 	rpf_lookup(src_addr, &rpfc);
-	if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N) {
+	if (rpfc.iif == NO_VIF || addr_is_any(rpfc.rpfneighbor)) {
 	    /* couldn't find a route */
-	    if (!IN_LINK_LOCAL_RANGE(src_addr)) {
+	    if (!addr_is_linklocal(src_addr)) {
 		IF_DEBUG(DEBUG_RPF)
 		    logit(LOG_DEBUG, 0, "NO ROUTE found for %s", INET_FMT(src_addr));
 	    }
@@ -408,7 +407,7 @@ int set_incoming(srcentry_t *src, int type)
 	}
 
 	src->incoming = rpfc.iif;
-	nbr_addr      = rpfc.rpfneighbor.s_addr;
+	nbr_addr      = rpfc.rpfneighbor;
 
 	/* The metric preference and the metric of RFC 7761 sec. 4.6.3, for a
 	 * source that is not directly connected.  The metric is the routing
@@ -470,7 +469,7 @@ int set_incoming(srcentry_t *src, int type)
  * inherits, and a real address for a group in the SSM range, where it names
  * the one (S,G) the membership is for and no other.
  */
-void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
+void add_leaf(vifi_t vifi, pim_addr_t source, pim_addr_t group)
 {
     mrtentry_t *mrt;
     mrtentry_t *srcs;
@@ -480,7 +479,7 @@ void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
     uint16_t flags;
 
     /* Don't create routing entries for the LAN scoped addresses */
-    if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP) { /* group <= 224.0.0.255? */
+    if (addr_is_local_group(group)) { /* group <= 224.0.0.255? */
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_DEBUG, 0, "Not creating routing entry for LAN scoped group %s",
 		  INET_FMT(group));
@@ -511,9 +510,9 @@ void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
 	flags = MRTF_SG;
     }
     else if (uvifs[vifi].uv_flags & VIFF_DR)
-	mrt = find_route(INADDR_ANY_N, group, MRTF_WC, CREATE);
+	mrt = find_route(ADDR_ANY, group, MRTF_WC, CREATE);
     else
-	mrt = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+	mrt = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
 
     if (!mrt)
 	return;
@@ -593,7 +592,7 @@ void add_leaf(vifi_t vifi, uint32_t source, uint32_t group)
 /*
  * The membership above going away, `source' meaning what it means there.
  */
-void delete_leaf(vifi_t vifi, uint32_t source, uint32_t group)
+void delete_leaf(vifi_t vifi, pim_addr_t source, pim_addr_t group)
 {
     mrtentry_t *mrt;
     mrtentry_t *srcs;
@@ -604,7 +603,7 @@ void delete_leaf(vifi_t vifi, uint32_t source, uint32_t group)
     if (IN_PIM_SSM_RANGE(group))
 	mrt = find_route(source, group, MRTF_SG, DONT_CREATE);
     else
-	mrt = find_route(INADDR_ANY_N, group, MRTF_WC, DONT_CREATE);
+	mrt = find_route(ADDR_ANY, group, MRTF_WC, DONT_CREATE);
 
     if (!mrt)
 	return;
@@ -618,7 +617,7 @@ void delete_leaf(vifi_t vifi, uint32_t source, uint32_t group)
     calc_oifs(mrt, old_oifs);
 
     /* For SSM, source must match */
-    if (!IN_PIM_SSM_RANGE(group) || (mrt->source->address==source)) {
+    if (!IN_PIM_SSM_RANGE(group) || addr_eq(mrt->source->address, source)) {
 	PIMD_VIFM_COPY(mrt->leaves, new_leaves);
 	PIMD_VIFM_CLR(vifi, new_leaves);
 	change_interfaces(mrt,
@@ -1483,12 +1482,12 @@ static void calc_rpt_oifs(mrtentry_t *mrt, uint8_t *oifs)
  * copy drew an Assert.  A source with no (S,G) entry has no (S,G,rpt) state
  * and takes the (*,G)'s list.
  */
-static void wc_mfc_oifs(mrtentry_t *wc, uint32_t source, uint8_t *wc_oifs, uint8_t *oifs)
+static void wc_mfc_oifs(mrtentry_t *wc, pim_addr_t source, uint8_t *wc_oifs, uint8_t *oifs)
 {
     mrtentry_t *srcs;
 
     for (srcs = wc->group->mrtlink; srcs; srcs = srcs->grpnext) {
-	if (srcs->source && srcs->source->address == source) {
+	if (srcs->source && addr_eq(srcs->source->address, source)) {
 	    calc_rpt_oifs(srcs, oifs);
 	    return;
 	}
@@ -1565,7 +1564,7 @@ int change_interfaces(mrtentry_t *mrt,
 	return 0;
 
     /* When iif changes, discover new upstream pim nbr */
-    if (new_iif != mrt->incoming && mrt->source && mrt->source->address) {
+    if (new_iif != mrt->incoming && mrt->source && !addr_is_any(mrt->source->address)) {
 	pim_nbr_entry_t *old_upstream = mrt->upstream;
 
 	mrt->upstream = find_pim_nbr(mrt->source->address);
@@ -1727,7 +1726,7 @@ int change_interfaces(mrtentry_t *mrt,
 	    for (kc = mwc->kernel_cache; kc; kc = kc->next) {
 		uint8_t kc_oifs[MAXVIFS];
 
-		if (kc->source != mrt->source->address)
+		if (!addr_eq(kc->source, mrt->source->address))
 		    continue;
 
 		wc_mfc_oifs(mwc, kc->source, mwc->oifs, kc_oifs);
@@ -1877,6 +1876,42 @@ int delete_vif_from_mrt(vifi_t vifi)
 }
 
 
+#if PIM_IPV == 6
+/* A message src/mld.c has seen to be the kernel's */
+void process_kernel_call(ssize_t recvlen)
+{
+    struct mrt6msg msg;
+    pim_addr_t source, group;
+
+    if (recvlen < (ssize_t)sizeof(msg)) {
+	logit(LOG_WARNING, 0, "Kernel upcall too short (%zd bytes) for its header", recvlen);
+	return;
+    }
+
+    memcpy(&msg, igmp_recv_buf, sizeof(msg));
+    source = msg.im6_src;
+    group  = msg.im6_dst;
+
+    switch (msg.im6_msgtype) {
+	case MRT6MSG_NOCACHE:
+	    process_cache_miss(source, group, (vifi_t)msg.im6_mif);
+	    break;
+
+	case MRT6MSG_WRONGMIF:
+	    process_wrong_iif(source, group, (vifi_t)msg.im6_mif);
+	    break;
+
+	case MRT6MSG_WHOLEPKT:
+	    send_pim_register(igmp_recv_buf + sizeof(msg), (size_t)recvlen - sizeof(msg));
+	    break;
+
+	default:
+	    IF_DEBUG(DEBUG_KERN)
+		logit(LOG_DEBUG, 0, "Unknown message type from kernel: %d", msg.im6_msgtype);
+	    break;
+    }
+}
+#else
 void process_kernel_call(ssize_t recvlen)
 {
     struct igmpmsg *igmpctl = (struct igmpmsg *)igmp_recv_buf;
@@ -1895,15 +1930,17 @@ void process_kernel_call(ssize_t recvlen)
 
     switch (igmpctl->im_msgtype) {
 	case IGMPMSG_NOCACHE:
-	    process_cache_miss(igmpctl);
+	    process_cache_miss(igmpctl->im_src.s_addr, igmpctl->im_dst.s_addr, igmpctl->im_vif);
 	    break;
 
 	case IGMPMSG_WRONGVIF:
-	    process_wrong_iif(igmpctl);
+	    process_wrong_iif(igmpctl->im_src.s_addr, igmpctl->im_dst.s_addr, igmpctl->im_vif);
 	    break;
 
 	case IGMPMSG_WHOLEPKT:
-	    process_whole_pkt(igmp_recv_buf, (size_t)recvlen - sizeof(struct igmpmsg));
+	    /* A packet for the register vif, for the RP */
+	    send_pim_register(igmp_recv_buf + sizeof(struct igmpmsg),
+			      (size_t)recvlen - sizeof(struct igmpmsg));
 	    break;
 
 	default:
@@ -1912,6 +1949,7 @@ void process_kernel_call(ssize_t recvlen)
 	    break;
     }
 }
+#endif /* PIM_IPV */
 
 
 /*
@@ -1936,7 +1974,7 @@ uint32_t local_sg_entries = 0;
  * loses is the Register: it is not forwarded beyond its LAN, and each of its
  * packets stays a cache miss.
  */
-static mrtentry_t *local_sg_entry(uint32_t source, uint32_t group)
+static mrtentry_t *local_sg_entry(pim_addr_t source, pim_addr_t group)
 {
     static int warned = FALSE;
     mrtentry_t *mrt;
@@ -1989,7 +2027,7 @@ static mrtentry_t *local_sg_entry(uint32_t source, uint32_t group)
  * stands in for CouldAssert, as it did before: calc_oifs() never has the
  * incoming interface in it.
  */
-static void assert_on_data(mrtentry_t *mrt, uint32_t source, uint32_t group, vifi_t iif)
+static void assert_on_data(mrtentry_t *mrt, pim_addr_t source, pim_addr_t group, vifi_t iif)
 {
     mrtentry_t *machine = mrt;
 
@@ -2009,12 +2047,12 @@ static void assert_on_data(mrtentry_t *mrt, uint32_t source, uint32_t group, vif
  * router of the link, not the DR alone, and sec. 4.2.2 has it forwarded on
  * the source tree from there on.  An RP that went on waiting for the DR's
  * Registers instead decapsulated them onto the link they came from, for the
- * DR to register again, until the TTL ran out.
+ * DR to register again, until the hop limit ran out.
  *
  * `mrt` is what find_route() has, returned as it is where the shared tree
  * already takes the packet from this interface.
  */
-static mrtentry_t *direct_source_entry(mrtentry_t *mrt, uint32_t source, uint32_t group, vifi_t iif)
+static mrtentry_t *direct_source_entry(mrtentry_t *mrt, pim_addr_t source, pim_addr_t group, vifi_t iif)
 {
     mrtentry_t *sg;
 
@@ -2035,22 +2073,16 @@ static mrtentry_t *direct_source_entry(mrtentry_t *mrt, uint32_t source, uint32_
     return sg;
 }
 
-static void process_cache_miss(struct igmpmsg *igmpctl)
+static void process_cache_miss(pim_addr_t source, pim_addr_t group, vifi_t iif)
 {
-    uint32_t source, mfc_source;
-    uint32_t group;
-    vifi_t iif;
+    pim_addr_t mfc_source = source;
     mrtentry_t *mrt;
     mrtentry_t *mrp;
 
     /* When there is a cache miss, we check only the header of the packet
      * (and only it should be sent up by the kernel. */
 
-    group  = igmpctl->im_dst.s_addr;
-    source = mfc_source = igmpctl->im_src.s_addr;
-    iif    = igmpctl->im_vif;
-
-    /* im_vif is one byte of the message the kernel wrote; uvifs[] is
+    /* The interface is out of the message the kernel wrote; uvifs[] is
      * MAXVIFS entries and only numvifs of them are in service, so anything
      * outside that is a read past what we know rather than an interface we
      * could act on.  The very next line indexes with it.
@@ -2066,7 +2098,7 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
 	      INET_FMT(source), INET_FMT(group), uvifs[iif].uv_name);
 
     /* TODO: XXX: check whether the kernel generates cache miss for the LAN scoped addresses */
-    if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP)
+    if (addr_is_local_group(group))
 	return; /* Don't create routing entries for the LAN scoped addresses */
 
     /* TODO: check if correct in case the source is one of my addresses */
@@ -2142,7 +2174,7 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
 	    SET_TIMER(mrt->entry_timer, PIM_DATA_TIMEOUT);
 
 	if (!PIMD_VIFM_ISEMPTY(mrt->oifs)) {
-	    uint32_t rp_addr;
+	    pim_addr_t rp_addr;
 
 	    update_sptbit(mrt, iif);
 
@@ -2210,17 +2242,10 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
  * Otherwise, if the packet's iif is in the oiflist of the routing entry,
  * trigger an Assert.
  */
-static void process_wrong_iif(struct igmpmsg *igmpctl)
+static void process_wrong_iif(pim_addr_t source, pim_addr_t group, vifi_t iif)
 {
-    uint32_t source;
-    uint32_t group;
-    vifi_t  iif;
     mrtentry_t *mrt;
     mrtentry_t *sg;
-
-    group  = igmpctl->im_dst.s_addr;
-    source = igmpctl->im_src.s_addr;
-    iif    = igmpctl->im_vif;
 
     /* Same as in process_cache_miss() above: the index comes out of the
      * upcall and uvifs[] only has numvifs interfaces in it.
@@ -2236,7 +2261,7 @@ static void process_wrong_iif(struct igmpmsg *igmpctl)
 	      INET_FMT(source), INET_FMT(group), uvifs[iif].uv_name);
 
     /* Don't create routing entries for the LAN scoped addresses */
-    if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP)
+    if (addr_is_local_group(group))
 	return;
 
     /* Ignore if it comes on register vif. register vif is neither SPT iif,
@@ -2321,17 +2346,7 @@ static void process_wrong_iif(struct igmpmsg *igmpctl)
     assert_on_data(mrt, source, group, iif);
 }
 
-/*
- * Receives whole packets from the register vif entries
- * in the kernel, and calls the send_pim_register procedure to
- * encapsulate the packets and unicasts them to the RP.
- */
-static void process_whole_pkt(char *buf, size_t len)
-{
-    send_pim_register((char *)(buf + sizeof(struct igmpmsg)), len);
-}
-
-mrtentry_t *switch_shortest_path(uint32_t source, uint32_t group)
+mrtentry_t *switch_shortest_path(pim_addr_t source, pim_addr_t group)
 {
     mrtentry_t *mrt;
 
@@ -2846,7 +2861,7 @@ static void route_timers_expire_oifs(mrtentry_t *mrt, uint64_t now, uint64_t *ne
 	for (vifi = 0; vifi < numvifs; vifi++) {
 	    uint64_t expires = mrt->asserts[vifi].expires;
 
-	    if (mrt->asserts[vifi].winner != INADDR_ANY_N && expires &&
+	    if (!addr_is_any(mrt->asserts[vifi].winner) && expires &&
 		(!*next || expires < *next))
 		*next = expires;
 	}

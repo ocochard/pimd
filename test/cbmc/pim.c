@@ -54,11 +54,11 @@
  *     and the fields of a known option are the bytes sec. 4.9.2 puts them
  *     at, a known option of another length refusing the message;
  *   - an Address List the decoder keeps lies inside the message, is a
- *     whole number of entries, and every entry is IPv4;
+ *     whole number of entries, and every entry is of the family;
  *   - pim_hello_addr() reads entry i and nothing else;
  *   - a Join/Prune is refused unless every group set the header counts and
  *     every source each set counts lies inside the message, with every
- *     address IPv4 and every mask length one MASKLEN_TO_MASK() can take,
+ *     address of the family and every mask length one addr_mask() can take,
  *     so that the accessors, walked the way receive_pim_join_prune()
  *     walks them, never leave the message;
  *   - the same of a Bootstrap's group sets and RP records, the next set
@@ -79,6 +79,7 @@
 #include <string.h>
 
 #include SOURCE
+#include "addr.h"
 
 #ifndef MAXLEN
 #define MAXLEN 32
@@ -112,6 +113,18 @@ static uint16_t be16(const uint8_t *p)
 static uint32_t be32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Is addr the bytes at p?  Asked of any one of them, which is asking it of
+ * all: where p is at a multiple of a free index, comparing them all runs for
+ * more than ten minutes with an IPv6 address */
+static int same_addr(const pim_addr_t *addr, const uint8_t *p)
+{
+    size_t k = nondet_size_t();
+
+    __CPROVER_assume(k < A);
+
+    return ((const uint8_t *)addr)[k] == p[k];
 }
 
 void proof_hello_opt(void);
@@ -215,7 +228,7 @@ void proof_hello_addr(void)
     uint8_t *buf;
     size_t len, off;
     uint16_t n, i;
-    uint32_t addr;
+    pim_addr_t addr;
 
     buf = message(&len, DATAGRAM_MAX);
     off = nondet_size_t();
@@ -229,8 +242,8 @@ void proof_hello_addr(void)
     opts.addr_list_len = (uint16_t)(n * PIM_ENCODE_UNI_ADDR_LEN);
 
     addr = pim_hello_addr(&opts, i);
-    __CPROVER_assert(memcmp(&addr, opts.addr_list + (size_t)i * PIM_ENCODE_UNI_ADDR_LEN + 2, 4) == 0,
-		     "entry i is the four bytes after its family and type, network order");
+    __CPROVER_assert(same_addr(&addr, opts.addr_list + (size_t)i * PIM_ENCODE_UNI_ADDR_LEN + 2),
+		     "entry i is the address after its family and type, network order");
     free(buf);
 }
 
@@ -252,8 +265,8 @@ void proof_hello_addrs(void)
 			 len % PIM_ENCODE_UNI_ADDR_LEN == 0, "a list kept is the whole option");
 	k = nondet_size_t();
 	__CPROVER_assume(k < len / PIM_ENCODE_UNI_ADDR_LEN);
-	__CPROVER_assert(buf[k * 6] == ADDRF_IPv4 && buf[k * 6 + 1] == ADDRT_IPv4,
-			 "and every entry of it is IPv4");
+	__CPROVER_assert(buf[k * (2 + A)] == PIM_ADDRF && buf[k * (2 + A) + 1] == ADDRT_NATIVE,
+			 "and every entry of it is of the family");
     } else {
 	__CPROVER_assert(opts.addr_list_len == 0 && opts.addr_list_refused, "a list refused says why");
     }
@@ -302,10 +315,10 @@ void proof_jp_hdr(void)
     if (len < PIM_JOIN_PRUNE_MINLEN) {
 	__CPROVER_assert(rc == PIM_JP_SHORT, "a message without a header is refused");
     } else if (rc == PIM_JP_OK) {
-	__CPROVER_assert(buf[4] == ADDRF_IPv4 && buf[5] == ADDRT_IPv4, "the upstream is IPv4");
-	__CPROVER_assert(memcmp(&jp.upstream, buf + 6, 4) == 0, "the upstream is bytes 6 to 9");
-	__CPROVER_assert(jp.num_groups == buf[11] && jp.num_groups > 0, "the group count is byte 11");
-	__CPROVER_assert(jp.holdtime == be16(buf + 12), "the holdtime is bytes 12 and 13");
+	__CPROVER_assert(buf[4] == PIM_ADDRF && buf[5] == ADDRT_NATIVE, "the upstream is of the family");
+	__CPROVER_assert(memcmp(&jp.upstream, buf + 6, A) == 0, "the upstream is at 6");
+	__CPROVER_assert(jp.num_groups == buf[7 + A] && jp.num_groups > 0, "the group count follows a reserved byte");
+	__CPROVER_assert(jp.holdtime == be16(buf + 8 + A), "and the holdtime the count");
 	__CPROVER_assert(c.p == buf + PIM_JOIN_PRUNE_MINLEN && c.p + c.left == buf + len &&
 			 jp.groups == c.p, "the cursor covers the rest of the message");
     } else {
@@ -338,15 +351,15 @@ void proof_jp_set(void)
 			 rc == PIM_JP_GRP_FAMILY, "a set ends in a verdict");
 	if (before.left >= PIM_JP_GRP_SET_LEN && rc == PIM_JP_TRUNCATED)
 	    __CPROVER_assert(before.left - PIM_JP_GRP_SET_LEN <
-			     ((size_t)be16(before.p + 8) + be16(before.p + 10)) * 8,
+			     ((size_t)be16(before.p + 4 + A) + be16(before.p + 6 + A)) * (4 + A),
 			     "only a set whose sources do not fit is truncated");
 	free(buf);
 	return;
     }
 
-    srclen = ((size_t)be16(before.p + 8) + be16(before.p + 10)) * PIM_ENCODE_SRC_ADDR_LEN;
+    srclen = ((size_t)be16(before.p + 4 + A) + be16(before.p + 6 + A)) * PIM_ENCODE_SRC_ADDR_LEN;
     __CPROVER_assert(before.p[3] <= PIM_MAX_MSKLEN, "the group mask is one an address can have");
-    __CPROVER_assert(before.p[0] == ADDRF_IPv4 && before.p[1] == ADDRT_IPv4, "the group is IPv4");
+    __CPROVER_assert(before.p[0] == PIM_ADDRF && before.p[1] == ADDRT_NATIVE, "the group is of the family");
     __CPROVER_assert(srcs.p == before.p + PIM_JP_GRP_SET_LEN && srcs.left == srclen,
 		     "the sources are what the counts say, right behind the counts");
     __CPROVER_assert(c.p == srcs.p + srclen, "and the next set is right behind them");
@@ -371,9 +384,9 @@ void proof_jp_srcs(void)
     k = nondet_size_t();
     __CPROVER_assume(k < len / PIM_ENCODE_SRC_ADDR_LEN);
     if (rc == PIM_JP_OK)
-	__CPROVER_assert(buf[k * 8] == ADDRF_IPv4 && buf[k * 8 + 1] == ADDRT_IPv4 &&
-			 buf[k * 8 + 3] == SINGLE_SRC_MSKLEN,
-			 "every source taken is an IPv4 host");
+	__CPROVER_assert(buf[k * (4 + A)] == PIM_ADDRF && buf[k * (4 + A) + 1] == ADDRT_NATIVE &&
+			 buf[k * (4 + A) + 3] == SINGLE_SRC_MSKLEN,
+			 "every source taken is a host of the family");
     else
 	__CPROVER_assert(rc == PIM_JP_SRC_FAMILY || rc == PIM_JP_SRC_MASKLEN,
 			 "a source list ends in a verdict");
@@ -390,16 +403,16 @@ void proof_jp_group(void)
     buf = message(&len, DATAGRAM_MAX);
     off = nondet_size_t();
     __CPROVER_assume(off <= len && len - off >= PIM_JP_GRP_SET_LEN);
-    __CPROVER_assume(((size_t)be16(buf + off + 8) + be16(buf + off + 10)) * 8 <=
+    __CPROVER_assume(((size_t)be16(buf + off + 4 + A) + be16(buf + off + 6 + A)) * (4 + A) <=
 		     len - off - PIM_JP_GRP_SET_LEN);
 
     next = pim_jp_group(buf + off, &g);
-    __CPROVER_assert(memcmp(&g.group, buf + off + 4, 4) == 0 && g.masklen == buf[off + 3],
+    __CPROVER_assert(memcmp(&g.group, buf + off + 4, A) == 0 && g.masklen == buf[off + 3],
 		     "the group and its mask are the Encoded-Group's");
-    __CPROVER_assert(g.num_j == be16(buf + off + 8) && g.num_p == be16(buf + off + 10),
+    __CPROVER_assert(g.num_j == be16(buf + off + 4 + A) && g.num_p == be16(buf + off + 6 + A),
 		     "the counts follow it");
     __CPROVER_assert(g.srcs == buf + off + PIM_JP_GRP_SET_LEN &&
-		     next == g.srcs + ((size_t)g.num_j + g.num_p) * 8 && next <= buf + len,
+		     next == g.srcs + ((size_t)g.num_j + g.num_p) * (4 + A) && next <= buf + len,
 		     "and the next set is behind the sources, inside the message");
     free(buf);
 }
@@ -417,14 +430,15 @@ void proof_jp_source(void)
     g.num_j = nondet_uint16_t();
     g.num_p = nondet_uint16_t();
     i = nondet_uint32_t();
-    __CPROVER_assume(off <= len && ((size_t)g.num_j + g.num_p) * 8 <= len - off);
+    __CPROVER_assume(off <= len && ((size_t)g.num_j + g.num_p) * (4 + A) <= len - off);
     __CPROVER_assume(i < (uint32_t)g.num_j + g.num_p);
     g.srcs = buf + off;
 
     pim_jp_source(&g, i, &e);
-    __CPROVER_assert(e.flags == g.srcs[(size_t)i * 8 + 2] && e.masklen == g.srcs[(size_t)i * 8 + 3] &&
-		     memcmp(&e.addr, g.srcs + (size_t)i * 8 + 4, 4) == 0,
-		     "entry i is the eight bytes at i, flags, mask and address");
+    __CPROVER_assert(e.flags == g.srcs[(size_t)i * (4 + A) + 2] &&
+		     e.masklen == g.srcs[(size_t)i * (4 + A) + 3] &&
+		     same_addr(&e.addr, g.srcs + (size_t)i * (4 + A) + 4),
+		     "entry i is the Encoded-Source at i, flags, mask and address");
     free(buf);
 }
 
@@ -480,8 +494,8 @@ void proof_bsr_hdr(void)
 	__CPROVER_assert(bsr.frag_tag == be16(buf + 4) && bsr.hash_masklen == buf[6] &&
 			 bsr.priority == buf[7], "tag, hash mask and priority are bytes 4 to 7");
 	__CPROVER_assert(bsr.hash_masklen <= PIM_MAX_MSKLEN, "and the hash mask can be converted");
-	__CPROVER_assert(buf[8] == ADDRF_IPv4 && buf[9] == ADDRT_IPv4 &&
-			 memcmp(&bsr.bsr, buf + 10, 4) == 0, "the BSR is an IPv4 address at 8");
+	__CPROVER_assert(buf[8] == PIM_ADDRF && buf[9] == ADDRT_NATIVE &&
+			 memcmp(&bsr.bsr, buf + 10, A) == 0, "the BSR is an address of the family at 8");
 	__CPROVER_assert(bsr.no_forward == (buf[1] & PIM_BOOTSTRAP_NO_FORWARD),
 			 "No-Forward is the top bit of the reserved byte");
 	__CPROVER_assert(c.p == buf + PIM_BOOTSTRAP_MINLEN && bsr.sets == c.p &&
@@ -513,8 +527,8 @@ void proof_bsr_set(void)
     __CPROVER_assert(c.p + c.left == buf + len, "the cursor stays on the message");
     if (rc == PIM_BSR_OK) {
 	__CPROVER_assert(before.p[3] <= PIM_MAX_MSKLEN, "the group mask can be converted");
-	__CPROVER_assert(before.p[0] == ADDRF_IPv4 && before.p[1] == ADDRT_IPv4, "the group is IPv4");
-	__CPROVER_assert(c.p == before.p + PIM_BSR_GRP_SET_LEN + (size_t)before.p[9] * PIM_BSR_RP_LEN,
+	__CPROVER_assert(before.p[0] == PIM_ADDRF && before.p[1] == ADDRT_NATIVE, "the group is of the family");
+	__CPROVER_assert(c.p == before.p + PIM_BSR_GRP_SET_LEN + (size_t)before.p[5 + A] * PIM_BSR_RP_LEN,
 			 "the next set is behind the fragment's RP records");
     } else {
 	__CPROVER_assert(rc == PIM_BSR_GRP_MASKLEN || rc == PIM_BSR_GRP_FAMILY ||
@@ -534,13 +548,13 @@ void proof_bsr_group(void)
     buf = message(&len, DATAGRAM_MAX);
     off = nondet_size_t();
     __CPROVER_assume(off <= len && len - off >= PIM_BSR_GRP_SET_LEN);
-    __CPROVER_assume((size_t)buf[off + 9] * PIM_BSR_RP_LEN <= len - off - PIM_BSR_GRP_SET_LEN);
+    __CPROVER_assume((size_t)buf[off + 5 + A] * PIM_BSR_RP_LEN <= len - off - PIM_BSR_GRP_SET_LEN);
 
     next = pim_bsr_group(buf + off, &g);
     __CPROVER_assert(g.grp.addr_family == buf[off] && g.grp.masklen == buf[off + 3] &&
-		     memcmp(&g.grp.mcast_addr, buf + off + 4, 4) == 0,
-		     "the Encoded-Group is the first eight bytes");
-    __CPROVER_assert(g.rp_count == buf[off + 8] && g.frag_rp_count == buf[off + 9],
+		     memcmp(&g.grp.mcast_addr, buf + off + 4, A) == 0,
+		     "the Encoded-Group comes first");
+    __CPROVER_assert(g.rp_count == buf[off + 4 + A] && g.frag_rp_count == buf[off + 5 + A],
 		     "the counts follow it");
     __CPROVER_assert(g.rps == buf + off + PIM_BSR_GRP_SET_LEN &&
 		     next == g.rps + (size_t)g.frag_rp_count * PIM_BSR_RP_LEN && next <= buf + len,
@@ -565,10 +579,10 @@ void proof_bsr_rp(void)
     g.rps = buf + off;
 
     pim_bsr_rp(&g, i, &r);
-    __CPROVER_assert(memcmp(&r.addr, g.rps + (size_t)i * 10 + 2, 4) == 0 &&
-		     r.holdtime == be16(g.rps + (size_t)i * 10 + 6) &&
-		     r.priority == g.rps[(size_t)i * 10 + 8],
-		     "record i is the ten bytes at i: address, holdtime, priority");
+    __CPROVER_assert(same_addr(&r.addr, g.rps + (size_t)i * (6 + A) + 2) &&
+		     r.holdtime == be16(g.rps + (size_t)i * (6 + A) + 2 + A) &&
+		     r.priority == g.rps[(size_t)i * (6 + A) + 4 + A],
+		     "record i is what is at i: address, holdtime, priority");
     free(buf);
 }
 
@@ -593,8 +607,8 @@ void proof_bsr(void)
     for (n = 0; n < bsr.num_sets; n++) {
 	set = pim_bsr_group(set, &g);
 	__CPROVER_assert(set <= buf + len, "every set walked is inside the message");
-	__CPROVER_assert(g.grp.masklen <= PIM_MAX_MSKLEN && g.grp.addr_family == ADDRF_IPv4 &&
-			 g.grp.encod_type == ADDRT_IPv4, "and was checked");
+	__CPROVER_assert(g.grp.masklen <= PIM_MAX_MSKLEN && g.grp.addr_family == PIM_ADDRF &&
+			 g.grp.encod_type == ADDRT_NATIVE, "and was checked");
 	if (g.frag_rp_count > 0) {
 	    i = nondet_uint8_t();
 	    __CPROVER_assume(i < g.frag_rp_count);
@@ -622,8 +636,8 @@ void proof_crp(void)
     } else if (rc == PIM_CRP_OK) {
 	__CPROVER_assert(crp.prefix_cnt == buf[4] && crp.priority == buf[5] &&
 			 crp.holdtime == be16(buf + 6), "count, priority and holdtime are bytes 4 to 7");
-	__CPROVER_assert(buf[8] == ADDRF_IPv4 && buf[9] == ADDRT_IPv4 &&
-			 memcmp(&crp.rp, buf + 10, 4) == 0, "the RP is an IPv4 address at 8");
+	__CPROVER_assert(buf[8] == PIM_ADDRF && buf[9] == ADDRT_NATIVE &&
+			 memcmp(&crp.rp, buf + 10, A) == 0, "the RP is an address of the family at 8");
 	__CPROVER_assert(crp.prefixes == buf + PIM_CAND_RP_ADV_MINLEN && crp.num_prefixes <= crp.prefix_cnt &&
 			 (size_t)crp.num_prefixes * PIM_ENCODE_GRP_ADDR_LEN <= len - PIM_CAND_RP_ADV_MINLEN,
 			 "no more prefixes than the count claims and the message holds");
@@ -634,15 +648,20 @@ void proof_crp(void)
 	    i = nondet_uint8_t();
 	    __CPROVER_assume(i < crp.num_prefixes);
 	    pim_crp_prefix(&crp, i, &grp);
-	    __CPROVER_assert(grp.masklen == crp.prefixes[(size_t)i * 8 + 3] &&
-			     memcmp(&grp.mcast_addr, crp.prefixes + (size_t)i * 8 + 4, 4) == 0,
-			     "prefix i is the eight bytes at i");
+	    __CPROVER_assert(grp.masklen == crp.prefixes[(size_t)i * (4 + A) + 3] &&
+			     same_addr(&grp.mcast_addr, crp.prefixes + (size_t)i * (4 + A) + 4),
+			     "prefix i is the Encoded-Group at i");
 	}
     } else {
 	__CPROVER_assert(rc == PIM_CRP_FAMILY, "a header ends in a verdict");
     }
     free(buf);
 }
+
+/* The inner header: its length, and where its source is, the destination
+ * behind it, RFC 791 sec. 3.1 and RFC 8200 sec. 3 */
+#define INNER_LEN	((size_t)(PIM_IPV == 4 ? 20 : 40))
+#define INNER_SRC	((size_t)(PIM_IPV == 4 ? 12 : 8))
 
 void proof_register(void)
 {
@@ -663,27 +682,34 @@ void proof_register(void)
     __CPROVER_assert(reg.body == buf + 4 && reg.inner == buf + 8 && reg.avail == len - 8,
 		     "the flags at 4, the inner header at 8, the rest behind it");
     __CPROVER_assert(reg.is_null == ((buf[4] & 0x40) ? 1 : 0), "Null is the second bit of the flags");
-    __CPROVER_assert(memcmp(&reg.inner_src, buf + 20, 4) == 0 && memcmp(&reg.inner_grp, buf + 24, 4) == 0,
+    __CPROVER_assert(memcmp(&reg.inner_src, buf + 8 + INNER_SRC, A) == 0 &&
+		     memcmp(&reg.inner_grp, buf + 8 + INNER_SRC + A, A) == 0,
 		     "source and group are the inner header's");
 
     switch (rc) {
     case PIM_REG_OK:
-	__CPROVER_assert(reg.is_null || reg.inner_version == 4, "a data Register carries IPv4");
+	__CPROVER_assert(reg.is_null || reg.inner_version == PIM_IPV, "a data Register carries the family");
 	if (reg.whole)
-	    __CPROVER_assert(reg.inner_len >= 20 && (size_t)reg.inner_len <= reg.avail &&
+	    __CPROVER_assert(reg.inner_len >= INNER_LEN && (size_t)reg.inner_len <= reg.avail &&
 			     sizeof(pim_register_t) + (size_t)reg.inner_len <= len - 4,
 			     "a whole packet, and the copy of the Register, are inside the message");
+#if PIM_IPV == 4
 	if (reg.null_hlen)
 	    __CPROVER_assert(reg.is_null && reg.null_hlen >= 20 && reg.null_hlen <= reg.avail,
 			     "a dummy header is checksummed over what arrived and no more");
+#else
+	__CPROVER_assert(reg.inner_len == INNER_LEN + be16(buf + 12), "a length is of what is behind the header");
+	__CPROVER_assert(reg.null_hlen == (reg.is_null && buf[14] == IPPROTO_PIM && reg.avail >= 44 ? 4 : 0),
+			 "a dummy PIM header is checksummed where one arrived");
+#endif
 	break;
 
     case PIM_REG_VERSION:
-	__CPROVER_assert(!reg.is_null && reg.inner_version != 4, "only a data Register is held to IPv4");
+	__CPROVER_assert(!reg.is_null && reg.inner_version != PIM_IPV, "only a data Register is held to it");
 	break;
 
     case PIM_REG_NULL_HLEN:
-	__CPROVER_assert(reg.is_null && (reg.bad_hlen < 20 || reg.bad_hlen > reg.avail),
+	__CPROVER_assert(PIM_IPV == 4 && reg.is_null && (reg.bad_hlen < 20 || reg.bad_hlen > reg.avail),
 			     "only a dummy header that does not fit is refused");
 	break;
 
@@ -706,10 +732,10 @@ void proof_register_stop(void)
     if (len < PIM_REGISTER_STOP_MINLEN) {
 	__CPROVER_assert(rc == PIM_SG_SHORT, "a short Register-Stop is refused");
     } else if (rc == PIM_SG_OK) {
-	__CPROVER_assert(buf[4] == ADDRF_IPv4 && buf[5] == ADDRT_IPv4 &&
-			 buf[12] == ADDRF_IPv4 && buf[13] == ADDRT_IPv4, "both addresses are IPv4");
-	__CPROVER_assert(memcmp(&rs.group, buf + 8, 4) == 0 && memcmp(&rs.source, buf + 14, 4) == 0,
-			 "the group at 8 and the source at 14");
+	__CPROVER_assert(buf[4] == PIM_ADDRF && buf[5] == ADDRT_NATIVE &&
+			 buf[8 + A] == PIM_ADDRF && buf[9 + A] == ADDRT_NATIVE, "both addresses are of the family");
+	__CPROVER_assert(memcmp(&rs.group, buf + 8, A) == 0 && memcmp(&rs.source, buf + 10 + A, A) == 0,
+			 "the group at 8 and the source behind its own two bytes");
     } else {
 	__CPROVER_assert(rc == PIM_SG_FAMILY, "a Register-Stop ends in a verdict");
     }
@@ -729,9 +755,9 @@ void proof_assert(void)
     if (len < PIM_ASSERT_MINLEN) {
 	__CPROVER_assert(rc == PIM_SG_SHORT, "a short Assert is refused");
     } else if (rc == PIM_SG_OK) {
-	__CPROVER_assert(memcmp(&as.group, buf + 8, 4) == 0 && memcmp(&as.source, buf + 14, 4) == 0,
-			 "the group at 8 and the source at 14");
-	__CPROVER_assert(as.preference == be32(buf + 18) && as.metric == be32(buf + 22),
+	__CPROVER_assert(memcmp(&as.group, buf + 8, A) == 0 && memcmp(&as.source, buf + 10 + A, A) == 0,
+			 "the group at 8 and the source behind its own two bytes");
+	__CPROVER_assert(as.preference == be32(buf + 10 + 2 * A) && as.metric == be32(buf + 14 + 2 * A),
 			 "and the preference and metric behind them");
     } else {
 	__CPROVER_assert(rc == PIM_SG_FAMILY, "an Assert ends in a verdict");

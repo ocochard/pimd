@@ -117,20 +117,21 @@ struct uvif {
     uint8_t	     uv_threshold;  /* min ttl required to forward on vif   */
     u_int	     uv_rate_limit; /* rate limit on this vif               */
     int              uv_mtu;        /* Initially interface MTU, then PMTU   */
-    uint32_t	     uv_lcl_addr;   /* local address of this vif            */
-    uint32_t	     uv_rmt_addr;   /* remote end-point addr (tunnels only) */
-    uint32_t	     uv_subnet;     /* subnet number         (phyints only) */
-    uint32_t	     uv_subnetmask; /* subnet mask           (phyints only) */
-    uint32_t	     uv_subnetbcast;/* subnet broadcast addr (phyints only) */
+    pim_addr_t	     uv_lcl_addr;   /* local address of this vif            */
+    pim_addr_t	     uv_rmt_addr;   /* remote end-point addr (tunnels only) */
+    pim_addr_t	     uv_subnet;     /* subnet number         (phyints only) */
+    pim_addr_t	     uv_subnetmask; /* subnet mask           (phyints only) */
+    pim_addr_t	     uv_subnetbcast;/* subnet broadcast addr (phyints only) */
     char	     uv_name[IFNAMSIZ]; /* interface name                   */
     struct listaddr *uv_groups;     /* list of local groups  (phyints only) */
     struct listaddr *uv_querier;    /* IGMP querier on vif                  */
     int		     uv_igmp_warn;  /* Rate-limits the version warnings */
     struct vif_acl  *uv_acl;	    /* access control list of groups        */
     struct phaddr   *uv_addrs;	    /* Additional subnets on this vif       */
-    uint32_t	     uv_secaddrs[MAX_SECADDRS]; /* Our other addresses on the
+    pim_addr_t	     uv_secaddrs[MAX_SECADDRS]; /* Our other addresses on the
 				     * interface, for the Hello Address List
 				     * option of RFC 7761 sec. 4.3.4        */
+    uint8_t	     uv_secplens[MAX_SECADDRS]; /* and their prefix lengths */
     u_int	     uv_nsecaddrs;
     struct phaddr   *uv_nbr_acl;    /* Routers we accept PIM from here, RFC
 				     * 7761 sec. 6.2; empty means all of
@@ -180,27 +181,27 @@ struct uvif {
 
 struct phaddr {
     struct phaddr   *pa_next;
-    uint32_t	     pa_subnet;		/* extra subnet			*/
-    uint32_t	     pa_subnetmask;	/* netmask of extra subnet	*/
-    uint32_t	     pa_subnetbcast;	/* broadcast of extra subnet	*/
+    pim_addr_t	     pa_subnet;		/* extra subnet			*/
+    pim_addr_t	     pa_subnetmask;	/* netmask of extra subnet	*/
+    pim_addr_t	     pa_subnetbcast;	/* broadcast of extra subnet	*/
 };
 
 /* The Access Control List (list with scoped addresses) member */
 struct vif_acl {
     struct vif_acl  *acl_next;	    /* next acl member         */
-    uint32_t	     acl_addr;	    /* Group address           */
-    uint32_t	     acl_mask;	    /* Group addr. mask        */
+    pim_addr_t	     acl_addr;	    /* Group address           */
+    pim_addr_t	     acl_mask;	    /* Group addr. mask        */
 };
 
 struct listaddr {
     struct listaddr *al_next;		/* link to next addr, MUST BE FIRST */
-    uint32_t	     al_addr;		/* local group or neighbor address  */
+    pim_addr_t	     al_addr;		/* local group or neighbor address  */
     struct listaddr *al_sources;	/* link to sources                  */
     uint32_t	     al_timer;		/* for timing out group or neighbor */
     time_t	     al_ctime;		/* entry creation time		    */
     union {
 	uint32_t     alu_genid;		/* generation id for neighbor       */
-	uint32_t     alu_reporter;	/* a host which reported membership */
+	pim_addr_t     alu_reporter;	/* a host which reported membership */
     } al_alu;
     uint8_t	     al_pv;		/* router protocol version	    */
     int		     al_timerid;        /* timer for group membership	    */
@@ -237,8 +238,8 @@ struct listaddr {
  * for a given source from the unicast routing table. 
  */
 struct rpfctl {
-    struct in_addr source; /* the source for which we want iif and rpfnbr */
-    struct in_addr rpfneighbor;/* next hop towards the source */
+    pim_addr_t source; /* the source for which we want iif and rpfnbr */
+    pim_addr_t rpfneighbor;/* next hop towards the source */
     vifi_t iif; /* the incoming interface to reach the next hop */
     uint32_t metric; /* MRIB.metric of that route, RPF_METRIC_UNKNOWN if none */
     uint32_t pref; /* MRIB.pref of it, RPF_PREF_UNKNOWN if the kernel has none */
@@ -249,7 +250,7 @@ struct rpfctl {
  * rpf_lookup() (src/route.c) to choose from.
  */
 struct rpf_nexthop {
-    uint32_t addr;	/* the gateway */
+    pim_addr_t addr;	/* the gateway */
     vifi_t   vifi;	/* the interface it is reached by */
     uint32_t metric;	/* its metric, RPF_METRIC_UNKNOWN where it has none of its own */
 };

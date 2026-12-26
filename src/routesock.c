@@ -50,10 +50,9 @@
 
 static union sockunion {
     struct  sockaddr sa;
-    struct  sockaddr_in sin;
+    struct  sockaddr_storage ss;
     struct  sockaddr_dl sdl;
 } so_dst, so_gate, so_ifp;
-typedef union sockunion *sup;
 const char *rpf_backend = "routing socket";
 int routing_socket = -1;
 int ifevent_socket = -1;
@@ -71,7 +70,7 @@ static struct {
  * Local functions definitions.
  */
 static int getmsg(struct rt_msghdr *, int, struct rpfctl *rpfinfo);
-static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf);
+static int route_get(pim_addr_t source, pim_addr_t gate, int ifindex, struct rpfctl *rpf);
 static int init_ifevent(void);
 static void ifevent_read(int fd);
 
@@ -110,9 +109,9 @@ struct ifevent_hdr {
  */
 int kern_routesock(int ifevent)
 {
-	/* AF_INET on the event socket narrows it to the messages that carry
-	 * an IPv4 address; see init_ifevent() below. */
-    return socket(PF_ROUTE, SOCK_RAW, ifevent ? AF_INET : 0);
+	/* The family on the event socket narrows it to the messages that
+	 * carry an address of it; see init_ifevent() below. */
+    return socket(PF_ROUTE, SOCK_RAW, ifevent ? PIM_AF : 0);
 }
 
 /* Open and initialize the routing socket */
@@ -146,9 +145,9 @@ int init_routesock(void)
  * asynchronous messages), as does the netlink side of this in
  * src/netlink.c.
  *
- * AF_INET narrows it to the messages that carry an IPv4 address, which the
+ * PIM_AF narrows it to the messages that carry an address of ours, which the
  * address ones do; RTM_IFINFO and RTM_IFANNOUNCE carry none and reach
- * every routing socket whatever its protocol.  The IPv6 and link layer
+ * every routing socket whatever its protocol.  The other family's and link layer
  * churn that says nothing about our vifs is left in the kernel.
  *
  * Failing to open it is not fatal: RPF lookups, which pimd cannot run
@@ -285,11 +284,11 @@ void routesock_clean(void)
 }
 
 /* get the rpf neighbor info */
-int k_req_incoming(uint32_t source, struct rpfctl *rpf)
+int k_req_incoming(pim_addr_t source, struct rpfctl *rpf)
 {
     /* initialize */
-    rpf->source.s_addr      = source;
-    rpf->rpfneighbor.s_addr = INADDR_ANY_N;
+    rpf->source      = source;
+    rpf->rpfneighbor = ADDR_ANY;
     rpf->metric             = RPF_METRIC_UNKNOWN;
     rpf->pref               = RPF_PREF_UNKNOWN;
     /*
@@ -298,7 +297,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
      */
     rpf->iif = find_vif_direct_local(source, FALSE);
     if (rpf->iif != NO_VIF) {
-	rpf->rpfneighbor.s_addr = source;
+	rpf->rpfneighbor = source;
 	return TRUE;
     }
 
@@ -309,7 +308,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
      * SSM range a static RP of 169.254.0.1 for exactly that reason; an
      * SSM group has no RP now, and the test stays for any other.
      */
-    if (IN_LINK_LOCAL_RANGE(source)) {
+    if (addr_is_linklocal(source)) {
 	IF_DEBUG(DEBUG_RPF) {
 	    logit(LOG_DEBUG, 0, "k_req_incoming: link-local source %s is not routable",
 		  INET_FMT(source));
@@ -318,7 +317,7 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
 	return FALSE;
     }
 
-    return route_get(source, INADDR_ANY_N, rpf);
+    return route_get(source, ADDR_ANY, 0, rpf);
 }
 
 /*
@@ -328,16 +327,16 @@ int k_req_incoming(uint32_t source, struct rpfctl *rpf)
  * answers with that one, and only looks for the gateway it was given in a
  * route that has several.
  */
-static int nexthop_probe(uint32_t source, uint32_t addr, struct rpf_nexthop *nh, int *single)
+static int nexthop_probe(pim_addr_t source, pim_addr_t addr, int ifindex, struct rpf_nexthop *nh, int *single)
 {
     struct rpfctl rpf;
 
     memset(&rpf, 0, sizeof(rpf));
     rpf.iif = NO_VIF;
-    if (!route_get(source, addr, &rpf) || rpf.iif == NO_VIF)
+    if (!route_get(source, addr, ifindex, &rpf) || rpf.iif == NO_VIF)
 	return FALSE;
 
-    if (rpf.rpfneighbor.s_addr != addr) {
+    if (!addr_eq(rpf.rpfneighbor, addr)) {
 	*single = TRUE;
 	return FALSE;
     }
@@ -356,7 +355,7 @@ static int nexthop_probe(uint32_t source, uint32_t addr, struct rpf_nexthop *nh,
  * primary address and by the secondary ones of its Hellos, a route being free
  * to name any of them.
  */
-int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
+int k_req_nexthops(pim_addr_t source, struct rpf_nexthop *nh, int max)
 {
     const pim_nbr_entry_t *nbr;
     int num = 0, single = FALSE;
@@ -365,11 +364,12 @@ int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
 
     for (vifi = 0; vifi < numvifs; vifi++) {
 	for (nbr = uvifs[vifi].uv_pim_neighbors; nbr; nbr = nbr->next) {
-	    if (num < max && nexthop_probe(source, nbr->address, &nh[num], &single))
+	    if (num < max && nexthop_probe(source, nbr->address, uvifs[vifi].uv_ifindex, &nh[num], &single))
 		num++;
 
 	    for (i = 0; !single && num < max && i < nbr->nsecaddrs; i++) {
-		if (nexthop_probe(source, nbr->secaddrs[i], &nh[num], &single))
+		if (nexthop_probe(source, nbr->secaddrs[i], uvifs[vifi].uv_ifindex,
+				  &nh[num], &single))
 		    num++;
 	    }
 
@@ -381,14 +381,25 @@ int k_req_nexthops(uint32_t source, struct rpf_nexthop *nh, int max)
     return num;
 }
 
+/* The kernel has no route to look up for the network itself */
+static int is_host_address(pim_addr_t addr)
+{
+#if PIM_IPV == 4
+    struct in_addr in = { .s_addr = addr };
+
+    return inet_lnaof(in) != INADDR_ANY;
+#else
+    return !addr_is_any(addr);
+#endif
+}
+
 /*
- * One RTM_GET for @source, through the gateway @gate unless it is
- * INADDR_ANY_N, and its answer into @rpf.  FALSE where the kernel gave none.
+ * One RTM_GET for @source, through the gateway @gate, on the interface of
+ * index @ifindex, unless it is ADDR_ANY, and its answer into @rpf.  FALSE where the kernel gave none.
  */
-static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf)
+static int route_get(pim_addr_t source, pim_addr_t gate, int ifindex, struct rpfctl *rpf)
 {
     int rlen, l, flags = RTF_STATIC;
-    sup su;
     static int seq;
     char *cp = m_rtmsg.m_space;
     struct rpfctl rpfinfo;
@@ -414,22 +425,13 @@ static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf)
 
     /* prepare the routing socket params */
     rtm_addrs = RTA_DST | RTA_IFP;
-    if (gate != INADDR_ANY_N) {
+    if (!addr_is_any(gate)) {
 	rtm_addrs |= RTA_GATEWAY;
-	so_gate.sin.sin_family = AF_INET;
-#ifdef HAVE_SA_LEN
-	so_gate.sin.sin_len = sizeof(struct sockaddr_in);
-#endif
-	so_gate.sin.sin_addr.s_addr = gate;
+	addr_to_sa(&so_gate.ss, gate, 0, ifindex);
     }
-    su = &so_dst;
-    su->sin.sin_family = AF_INET;
-#ifdef HAVE_SA_LEN
-    su->sin.sin_len = sizeof(struct sockaddr_in);
-#endif
-    su->sin.sin_addr.s_addr = source;
+    addr_to_sa(&so_dst.ss, source, 0, 0);
 
-    if (inet_lnaof(su->sin.sin_addr) == INADDR_ANY) {
+    if (!is_host_address(source)) {
 	IF_DEBUG(DEBUG_RPF) {
 	    logit(LOG_DEBUG, 0, "k_req_incoming: Invalid source %s",
 		  INET_FMT(source));
@@ -545,7 +547,7 @@ static int route_get(uint32_t source, uint32_t gate, struct rpfctl *rpf)
 
     memset(&rpfinfo, 0, sizeof(rpfinfo));
     if (getmsg(&rtm, l, &rpfinfo)) {
-	rpf->rpfneighbor.s_addr = rpfinfo.rpfneighbor.s_addr;
+	rpf->rpfneighbor = rpfinfo.rpfneighbor;
 	rpf->iif = rpfinfo.iif;
 	rpf->metric = rpfinfo.metric;
     }
@@ -599,7 +601,7 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
 {
     struct sockaddr *dst = NULL, *gate = NULL, *mask = NULL;
     struct sockaddr_dl *ifp = NULL;
-    struct in_addr in;
+    pim_addr_t in;
     struct uvif *v;
     vifi_t vifi;
 
@@ -609,7 +611,7 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
     }
 
     rpf->iif = NO_VIF;
-    rpf->rpfneighbor.s_addr = INADDR_ANY;
+    rpf->rpfneighbor = ADDR_ANY;
     rpf->metric = RPF_METRIC_UNKNOWN;
 
     /* MRIB.pref of sec. 4.6.3 is never anything else here: a PF_ROUTE
@@ -631,15 +633,15 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
 	rpf->metric = (uint32_t)rtm->rtm_rmx.rmx_metric;
 #endif
 
-    in = ((struct sockaddr_in *)&so_dst)->sin_addr;
+    in = addr_from_sa(&so_dst.sa);
     IF_DEBUG(DEBUG_RPF)
-	logit(LOG_DEBUG, 0, "route to: %s", INET_FMT(in.s_addr));
+	logit(LOG_DEBUG, 0, "route to: %s", INET_FMT(in));
 
     find_sockaddrs(rtm, &dst, &gate, &mask, &ifp);
 
     if (!ifp) {			/* No incoming interface */
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, "No incoming interface for destination %s", INET_FMT(in.s_addr));
+	    logit(LOG_DEBUG, 0, "No incoming interface for destination %s", INET_FMT(in));
 
 	return FALSE;
     }
@@ -648,15 +650,15 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
 	mask->sa_family = dst->sa_family;
 
     if (dst) {
-	in = ((struct sockaddr_in *)dst)->sin_addr;
+	in = addr_from_sa(dst);
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, " destination is: %s", INET_FMT(in.s_addr));
+	    logit(LOG_DEBUG, 0, " destination is: %s", INET_FMT(in));
     }
 
     if (gate && (rtm->rtm_flags & RTF_GATEWAY)) {
-	in = ((struct sockaddr_in *)gate)->sin_addr;
+	in = addr_from_sa(gate);
 	IF_DEBUG(DEBUG_RPF)
-	    logit(LOG_DEBUG, 0, " gateway is: %s", INET_FMT(in.s_addr));
+	    logit(LOG_DEBUG, 0, " gateway is: %s", INET_FMT(in));
 
 	rpf->rpfneighbor = in;
     }
@@ -677,7 +679,7 @@ static int getmsg(struct rt_msghdr *rtm, int msglen __attribute__((unused)), str
     if (vifi >= numvifs) {
 	IF_DEBUG(DEBUG_RPF)
 	    logit(LOG_DEBUG, 0, "Invalid incoming interface for destination %s, because of invalid virtual interface",
-		  INET_FMT(in.s_addr));
+		  INET_FMT(in));
 
 	return FALSE;		/* invalid iif */
     }

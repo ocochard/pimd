@@ -40,6 +40,7 @@
 
 #define IGMPV3_REPORT_HDRLEN	8	/* type, reserved, checksum, reserved, count */
 
+#if PIM_IPV == 4
 /* The IPv4 header and IGMP header fields read here, at their offsets */
 #define IP_HDR_MINLEN		20
 #define IP_OFF_VHL		0
@@ -92,7 +93,50 @@ int igmp_parse_packet(const void *buf, size_t len, igmp_pkt_t *pkt)
 
     return IGMP_PKT_OK;
 }
-#define IGMPV3_REC_HDRLEN	8	/* type, aux len, source count, group */
+
+#else
+/*
+ * A message off the ICMPv6 socket, which hands over no IP header.  RFC 3810
+ * sec. 8.1 tells a query's version by its length: 24 bytes is v1, 28 or more
+ * v2, and anything in between is no query.  The delay of a v2 query is in a
+ * floating point form from 32768 up, sec. 5.1.3.
+ */
+int mld_parse_packet(const void *buf, size_t len, mld_pkt_t *pkt)
+{
+    const uint8_t *p = buf;
+
+    memset(pkt, 0, sizeof(*pkt));
+
+    if (len < 1)
+	return MLD_PKT_SHORT;
+
+    pkt->type = p[0];
+    if (pkt->type == 0)
+	return MLD_PKT_UPCALL;
+
+    /* igmpv3_parse_report() below bounds a v2 report */
+    if (pkt->type == MLD_REPORT_V2)
+	return MLD_PKT_OK;
+
+    if (len < MLD_HDRLEN)
+	return MLD_PKT_SHORT;
+
+    pkt->max_delay = ((uint32_t)p[4] << 8) | p[5];
+    memcpy(&pkt->group, p + 8, sizeof(pkt->group));
+
+    if (len == MLD_HDRLEN) {
+	pkt->query_version = 1;
+    } else if (len >= MLD_QUERY_V2_LEN) {
+	pkt->query_version = 2;
+	if (pkt->max_delay & 0x8000)
+	    pkt->max_delay = ((pkt->max_delay & 0x0fff) | 0x1000) << (((pkt->max_delay >> 12) & 7) + 3);
+    }
+
+    return MLD_PKT_OK;
+}
+#endif /* PIM_IPV */
+
+#define IGMPV3_REC_HDRLEN	(4 + sizeof(pim_addr_t))	/* type, aux len, source count, group */
 
 /* The report header: its type, which accept_group_report() is told, and
  * the record count, and a cursor over the records behind it. */
@@ -134,7 +178,7 @@ int igmpv3_parse_record(struct igmpv3_cursor *c, igmpv3_rec_t *rec)
     rec->nsrcs = (uint16_t)((p[2] << 8) | p[3]);
     memcpy(&rec->group, p + 4, sizeof(rec->group));
     rec->srcs  = p + IGMPV3_REC_HDRLEN;
-    rec->size  = IGMPV3_REC_HDRLEN + (size_t)rec->nsrcs * sizeof(uint32_t) + (size_t)p[1] * 4;
+    rec->size  = IGMPV3_REC_HDRLEN + (size_t)rec->nsrcs * sizeof(pim_addr_t) + (size_t)p[1] * 4;
 
     if (c->left < rec->size)
 	return IGMPV3_SHORT_REC;
@@ -147,15 +191,16 @@ int igmpv3_parse_record(struct igmpv3_cursor *c, igmpv3_rec_t *rec)
 }
 
 /* Source i of a record, i < nsrcs, in network order */
-uint32_t igmpv3_source(const igmpv3_rec_t *rec, uint16_t i)
+pim_addr_t igmpv3_source(const igmpv3_rec_t *rec, uint16_t i)
 {
-    uint32_t addr;
+    pim_addr_t addr;
 
-    memcpy(&addr, rec->srcs + (size_t)i * sizeof(uint32_t), sizeof(addr));
+    memcpy(&addr, rec->srcs + (size_t)i * sizeof(pim_addr_t), sizeof(addr));
 
     return addr;
 }
 
+#if PIM_IPV == 4
 /*
  * An mtrace packet's payload, behind the IGMP header: a query block of
  * QLEN bytes alone is a query, and one followed by any whole number of
@@ -183,6 +228,7 @@ int mtrace_parse(const void *data, size_t len, mtrace_msg_t *m)
 
     return 0;
 }
+#endif
 
 /**
  * Local Variables:

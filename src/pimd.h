@@ -37,6 +37,8 @@
 #include <netdb.h>
 #include <netinet/pim.h>
 
+#include "pim_addr.h"
+
 #define PIM_PROTOCOL_VERSION	2
 #define PIMD_VERSION		PIM_PROTOCOL_VERSION
 #define PIMD_SUBVERSION         1
@@ -167,14 +169,14 @@
 #define PIM_DEFAULT_BSR_PRIORITY          0 /* 0 is the lowest               */
 #define PIM_MAX_CAND_BSR_PRIORITY         PIM_MAX_CAND_RP_PRIORITY
 
-#define RP_DEFAULT_IPV4_HASHMASKLEN      30 /* the default group msklen used
+#define RP_DEFAULT_HASHMASKLEN  (PIM_ADDR_BITS - 2) /* the default group msklen used
 					     * by the hash function to 
 					     * calculate the group-to-RP
 					     * mapping
 					     */
-#define SINGLE_SRC_MSKLEN	         32 /* the single source mask length */
-#define SINGLE_GRP_MSKLEN	         32 /* the single group mask length  */
-#define PIM_MAX_MSKLEN		         32 /* the widest an IPv4 mask length
+#define SINGLE_SRC_MSKLEN	PIM_ADDR_BITS /* the single source mask length */
+#define SINGLE_GRP_MSKLEN	PIM_ADDR_BITS /* the single group mask length  */
+#define PIM_MAX_MSKLEN		PIM_ADDR_BITS /* the widest a mask length
 					     * may be, RFC 7761 sec. 4.9.1;
 					     * anything above it off the wire
 					     * is refused by the parsers
@@ -186,7 +188,7 @@
 					     * may concentrate all multicast
 					     * traffic in a single RP
 					     */
-#define PIM_GROUP_PREFIX_MIN_MASKLEN	  4 /* group prefix minimum length */
+#define PIM_GROUP_PREFIX_MIN_MASKLEN ADDR_GROUPS_LEN /* group prefix minimum length */
 
 /* Datarate related definitions */
 
@@ -242,21 +244,28 @@
 #define ADDRF_BANYAN    14
 #define ADDRF_E164_NSAP 15
 
-/* Addresses Encoding Type (specific for each Address Family */
-#define ADDRT_IPv4      0
+/* Addresses Encoding Type, the native one of either family */
+#define ADDRT_NATIVE    0
+
+/* The family every encoded address of this daemon is of */
+#if PIM_IPV == 4
+#define PIM_ADDRF	ADDRF_IPv4
+#else
+#define PIM_ADDRF	ADDRF_IPv6
+#endif
 
 
-/* Encoded-Unicast: 6 bytes long */
+/* Encoded-Unicast: 6 bytes long, 18 with IPv6 */
 typedef struct pim_encod_uni_addr_ {
     uint8_t      addr_family;
     uint8_t      encod_type;
-    uint32_t     unicast_addr;        /* XXX: Note the 32-bit boundary
+    pim_addr_t   unicast_addr;        /* XXX: Note the 32-bit boundary
 				      * misalignment for  the unicast
 				      * address when placed in the
 				      * memory. Must read it byte-by-byte!
 				      */
 } pim_encod_uni_addr_t;
-#define PIM_ENCODE_UNI_ADDR_LEN 6
+#define PIM_ENCODE_UNI_ADDR_LEN (2 + sizeof(pim_addr_t))
 
 /* Encoded-Group */
 typedef struct pim_encod_grp_addr_ {
@@ -264,9 +273,9 @@ typedef struct pim_encod_grp_addr_ {
     uint8_t      encod_type;
     uint8_t      reserved;
     uint8_t      masklen;
-    uint32_t     mcast_addr;
+    pim_addr_t   mcast_addr;
 } pim_encod_grp_addr_t;
-#define PIM_ENCODE_GRP_ADDR_LEN 8
+#define PIM_ENCODE_GRP_ADDR_LEN (4 + sizeof(pim_addr_t))
 
 /* Encoded-Source */
 typedef struct pim_encod_src_addr_ {
@@ -274,9 +283,9 @@ typedef struct pim_encod_src_addr_ {
     uint8_t      encod_type;
     uint8_t      flags;
     uint8_t      masklen;
-    uint32_t     src_addr;
+    pim_addr_t   src_addr;
 } pim_encod_src_addr_t;
-#define PIM_ENCODE_SRC_ADDR_LEN 8
+#define PIM_ENCODE_SRC_ADDR_LEN (4 + sizeof(pim_addr_t))
 /* Byte offset of the Mask Len inside an Encoded-Group or Encoded-Source
  * address, both of which carry it fourth: family, type, flags, mask len.
  * See GET_EGADDR() and GET_ESADDR() below, which read them in that order.
@@ -480,7 +489,7 @@ typedef struct {
 #define PIM_HELLO_ADDRS_FAMILY  2	/* an entry that is not IPv4		   */
 
 int      pim_parse_hello(const void *msg, size_t len, pim_hello_opts_t *opts);
-uint32_t pim_hello_addr (const pim_hello_opts_t *opts, uint16_t i);
+pim_addr_t pim_hello_addr (const pim_hello_opts_t *opts, uint16_t i);
 
 /*
  * A Join/Prune, RFC 7761 sec. 4.9.5, as src/pim_parse.c decodes it.
@@ -494,7 +503,7 @@ uint32_t pim_hello_addr (const pim_hello_opts_t *opts, uint16_t i);
 #define PIM_JP_GRP_SET_LEN	(PIM_ENCODE_GRP_ADDR_LEN + 4)	/* group, #joins, #prunes */
 
 typedef struct {
-    uint32_t upstream;		/* network order */
+    pim_addr_t upstream;		/* network order */
     uint16_t holdtime;
     uint8_t  num_groups;
     const uint8_t *groups;	/* the first group set, in the message */
@@ -506,7 +515,7 @@ typedef struct {
 } pim_jp_t;
 
 typedef struct {
-    uint32_t group;		/* network order */
+    pim_addr_t group;		/* network order */
     uint8_t  masklen;
     uint16_t num_j;
     uint16_t num_p;
@@ -514,7 +523,7 @@ typedef struct {
 } pim_jp_grp_t;
 
 typedef struct {
-    uint32_t addr;		/* network order */
+    pim_addr_t addr;		/* network order */
     uint8_t  flags;
     uint8_t  masklen;
 } pim_jp_src_t;
@@ -555,7 +564,7 @@ typedef struct {
     uint16_t frag_tag;
     uint8_t  hash_masklen;
     uint8_t  priority;
-    uint32_t bsr;		/* network order */
+    pim_addr_t bsr;		/* network order */
     int      no_forward;
     const uint8_t *sets;	/* the first group set, in the message */
     unsigned num_sets;
@@ -575,7 +584,7 @@ typedef struct {
 } pim_bsr_grp_t;
 
 typedef struct {
-    uint32_t addr;		/* network order */
+    pim_addr_t addr;		/* network order */
     uint16_t holdtime;
     uint8_t  priority;
 } pim_bsr_rp_t;
@@ -609,7 +618,7 @@ typedef struct {
     uint8_t  prefix_cnt;	/* as sent */
     uint8_t  priority;
     uint16_t holdtime;
-    uint32_t rp;		/* network order */
+    pim_addr_t rp;		/* network order */
     const uint8_t *prefixes;
     uint8_t  num_prefixes;	/* how many of them the message holds */
 
@@ -633,10 +642,11 @@ void pim_crp_prefix(const pim_crp_t *crp, uint8_t i, pim_encod_grp_addr_t *grp);
  * of a Null-Register's dummy header to checksum, bounded by what arrived,
  * and zero where its checksum is zero and sec. 4.9.3 says not to look.
  */
-#define PIM_REGISTER_MINLEN	(sizeof(pim_header_t) + sizeof(pim_register_t) + 20)
+#define PIM_REGISTER_MINLEN	(sizeof(pim_header_t) + sizeof(pim_register_t) + IP_HDR_MINLEN)
 
-/* Offsets of the IPv4 header fields of a Register's inner header, which
+/* Offsets of the IP header fields of a Register's inner header, which
  * src/pim_parse.c reads and src/pim_encode.c writes for a Null-Register */
+#if PIM_IPV == 4
 #define IP_OFF_VHL	0	/* version and header length, a nibble each */
 #define IP_OFF_TOS	1
 #define IP_OFF_LEN	2
@@ -646,7 +656,18 @@ void pim_crp_prefix(const pim_crp_t *crp, uint8_t i, pim_encod_grp_addr_t *grp);
 #define IP_OFF_SRC	12
 #define IP_OFF_DST	16
 #define IP_HDR_MINLEN	20
-#define IP_HDR_V4	4
+#define IP_HDR_VERSION	4
+#else
+#define IP_OFF_VTF	0	/* version, traffic class and flow label */
+#define IP_OFF_LEN	4	/* of what is behind this header */
+#define IP_OFF_PROTO	6
+#define IP_OFF_TTL	7
+#define IP_OFF_SRC	8
+#define IP_OFF_DST	24
+#define IP_HDR_MINLEN	40
+#define IP_HDR_VERSION	6
+#define IP_NULL_PIMLEN	4	/* the dummy PIM header behind it, sec. 4.9.3 */
+#endif
 
 typedef struct {
     int      is_null;
@@ -654,21 +675,23 @@ typedef struct {
     const uint8_t *inner;	/* the inner IP header */
     size_t   avail;		/* bytes from inner to the end of the message */
     uint8_t  inner_version;
-    uint8_t  inner_tos;
-    uint16_t inner_len;		/* ip_len, host order */
-    uint32_t inner_src;		/* network order */
-    uint32_t inner_grp;		/* network order */
+    uint8_t  inner_tos;		/* or traffic class */
+    uint32_t inner_len;		/* the whole packet by its header, host order */
+    pim_addr_t inner_src;		/* network order */
+    pim_addr_t inner_grp;		/* network order */
     int      whole;		/* inner_len bytes of packet are in the message */
-    size_t   null_hlen;		/* dummy header bytes to checksum, or 0 */
+    size_t   null_hlen;		/* dummy header bytes to checksum, or 0: the IPv4
+				 * header, or the PIM one behind an IPv6 one */
     size_t   bad_hlen;
 } pim_reg_t;
 
 #define PIM_REG_OK		0
 #define PIM_REG_SHORT		1	/* no room for one inner IP header	*/
-#define PIM_REG_VERSION		2	/* a data Register that is not IPv4	*/
+#define PIM_REG_VERSION		2	/* a data Register of the other family	*/
 #define PIM_REG_NULL_HLEN	3	/* a dummy header longer than arrived	*/
 
-int pim_parse_register(const void *msg, size_t len, pim_reg_t *reg);
+int  pim_parse_register(const void *msg, size_t len, pim_reg_t *reg);
+void pim_parse_inner   (const uint8_t *hdr, pim_reg_t *reg);
 
 /*
  * A Register-Stop, sec. 4.9.4, and an Assert, sec. 4.9.6.  The lengths are
@@ -684,8 +707,8 @@ int pim_parse_register(const void *msg, size_t len, pim_reg_t *reg);
 				 + PIM_ENCODE_UNI_ADDR_LEN + 2 * sizeof(uint32_t))
 
 typedef struct {
-    uint32_t group;		/* network order */
-    uint32_t source;		/* network order */
+    pim_addr_t group;		/* network order */
+    pim_addr_t source;		/* network order */
     uint32_t preference;	/* Assert only, host order, RPT bit included */
     uint32_t metric;		/* Assert only, host order */
 } pim_sg_msg_t;
@@ -724,41 +747,41 @@ size_t pim_writer_used  (const struct pim_writer *w, const void *buf);
 int    pim_put_u8       (struct pim_writer *w, uint8_t val);
 int    pim_put_u16      (struct pim_writer *w, uint16_t val);
 int    pim_put_u32      (struct pim_writer *w, uint32_t val);
-int    pim_put_euaddr   (struct pim_writer *w, uint32_t addr);
-int    pim_put_egaddr   (struct pim_writer *w, uint32_t addr, uint8_t masklen, uint8_t reserved);
-int    pim_put_esaddr   (struct pim_writer *w, uint32_t addr, uint8_t masklen, uint8_t flags);
+int    pim_put_euaddr   (struct pim_writer *w, pim_addr_t addr);
+int    pim_put_egaddr   (struct pim_writer *w, pim_addr_t addr, uint8_t masklen, uint8_t reserved);
+int    pim_put_esaddr   (struct pim_writer *w, pim_addr_t addr, uint8_t masklen, uint8_t flags);
 int    pim_put_bytes    (struct pim_writer *w, const void *src, size_t n);
-int    pim_encode_register_stop(struct pim_writer *w, uint32_t group, uint32_t source);
-int    pim_encode_assert(struct pim_writer *w, uint32_t group, uint32_t source,
+int    pim_encode_register_stop(struct pim_writer *w, pim_addr_t group, pim_addr_t source);
+int    pim_encode_assert(struct pim_writer *w, pim_addr_t group, pim_addr_t source,
 			 uint32_t preference, uint32_t metric);
-int    pim_encode_null_register(struct pim_writer *w, uint32_t source, uint32_t group,
+int    pim_encode_null_register(struct pim_writer *w, pim_addr_t source, pim_addr_t group,
 				uint8_t ttl, uint8_t **hdr);
 int    pim_encode_bsr_hdr(struct pim_writer *w, uint16_t frag_tag, uint8_t hash_masklen,
-			  uint8_t priority, uint32_t bsr);
-int    pim_encode_bsr_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
+			  uint8_t priority, pim_addr_t bsr);
+int    pim_encode_bsr_group(struct pim_writer *w, pim_addr_t group, uint8_t masklen,
 			    uint8_t rp_count, uint8_t frag_rp_count);
-int    pim_encode_bsr_rp(struct pim_writer *w, uint32_t rp, uint16_t holdtime, uint8_t priority);
-int    pim_encode_jp_hdr(struct pim_writer *w, uint32_t upstream, uint16_t holdtime,
+int    pim_encode_bsr_rp(struct pim_writer *w, pim_addr_t rp, uint16_t holdtime, uint8_t priority);
+int    pim_encode_jp_hdr(struct pim_writer *w, pim_addr_t upstream, uint16_t holdtime,
 			 uint8_t **num_groups);
-int    pim_encode_jp_group(struct pim_writer *w, uint32_t group, uint8_t masklen,
+int    pim_encode_jp_group(struct pim_writer *w, pim_addr_t group, uint8_t masklen,
 			   uint16_t num_joins, uint16_t num_prunes,
 			   const void *joins, size_t joins_len,
 			   const void *prunes, size_t prunes_len);
-int    pim_encode_jp_source(struct pim_writer *w, uint32_t source, uint8_t masklen, uint8_t flags);
+int    pim_encode_jp_source(struct pim_writer *w, pim_addr_t source, uint8_t masklen, uint8_t flags);
 int    pim_encode_hello (struct pim_writer *w, uint16_t holdtime, uint16_t propagation_delay,
 			 uint16_t override_interval, uint32_t dr_prio, uint32_t genid,
-			 const uint32_t *secaddrs, size_t nsec);
+			 const pim_addr_t *secaddrs, size_t nsec);
 int    pim_encode_crp_hdr(struct pim_writer *w, uint8_t priority, uint16_t holdtime,
-			  uint32_t rp, uint8_t **cnt);
-int    pim_encode_crp_prefix(struct pim_writer *w, uint32_t group, uint8_t masklen);
+			  pim_addr_t rp, uint8_t **cnt);
+int    pim_encode_crp_prefix(struct pim_writer *w, pim_addr_t group, uint8_t masklen);
 int    autorp_encode_hdr(struct pim_writer *w, unsigned type, unsigned rpcnt, uint16_t holdtime);
-int    autorp_encode_rp (struct pim_writer *w, uint32_t rp_addr, unsigned grpcnt);
-int    autorp_encode_grp(struct pim_writer *w, uint32_t group_addr, uint8_t masklen, int negative);
+int    autorp_encode_rp (struct pim_writer *w, pim_addr_t rp_addr, unsigned grpcnt);
+int    autorp_encode_grp(struct pim_writer *w, pim_addr_t group_addr, uint8_t masklen, int negative);
 
 /* The Assert decisions that read no state, src/pim_assert.c */
 int    compare_metrics  (uint32_t local_preference, uint32_t local_metric,
-			 uint32_t local_address, uint32_t remote_preference,
-			 uint32_t remote_metric, uint32_t remote_address);
+			 pim_addr_t local_address, uint32_t remote_preference,
+			 uint32_t remote_metric, pim_addr_t remote_address);
 
 /*
  * Where on an entry an Assert arrived: an interface the entry forwards
@@ -782,14 +805,14 @@ struct assert_view {
     int      has_state;		/* the entry has a slot for the interface */
     int      spt;		/* SPTbit(S,G) */
     int      has_upstream;	/* the entry has an RPF neighbor */
-    uint32_t winner;		/* AssertWinner, 0 in NoInfo */
+    pim_addr_t winner;		/* AssertWinner, 0 in NoInfo */
     int      is_winner;		/* ... and it is this router */
     uint32_t win_pref;		/* AssertWinnerMetric */
     uint32_t win_metric;
     uint32_t my_pref;		/* my_assert_metric() */
     uint32_t my_metric;
-    uint32_t my_addr;		/* this router's address on the interface */
-    uint32_t src;		/* the Assert's sender */
+    pim_addr_t my_addr;		/* this router's address on the interface */
+    pim_addr_t src;		/* the Assert's sender */
     uint32_t pref;		/* and its metric */
     uint32_t metric;
 };
@@ -892,36 +915,6 @@ struct rpt_ds_bits rpt_ds_write(int state);
 #define PIM_REGISTER_NULL_REGISTER_BIT  0x40000000
 
 
-#define MASK_TO_MASKLEN(mask, masklen)                           \
-    do {                                                         \
-        uint32_t tmp_mask = ntohl((mask));                        \
-        uint8_t  tmp_masklen = sizeof((mask)) << 3;               \
-        for ( ; tmp_masklen > 0; tmp_masklen--, tmp_mask >>= 1)  \
-            if (tmp_mask & 0x1)                                  \
-                break;                                           \
-        (masklen) = tmp_masklen;                                 \
-    } while (0)
-
-/* A mask length wider than the address shifts by a negative amount, which
- * is undefined behavior rather than a wrong answer (C11 6.5.7p3, SEI CERT
- * INT34-C).  Every mask length that reaches this from a received message is
- * a byte the sender chose, so the parsers in pim_parse.c refuse one above
- * PIM_MAX_MSKLEN before converting it; the clamp here is what keeps a call
- * site that forgets defined, and it converts to the all-ones mask such a
- * length asks for rather than to the count modulo 32 the hardware would
- * have used.
- */
-#define MASKLEN_TO_MASK(masklen, mask)					    \
-  do {									    \
-    unsigned int tmp_bits = (unsigned int)(sizeof(mask) << 3);		    \
-    unsigned int tmp_len  = (unsigned int)(masklen);			    \
-									    \
-    if (tmp_len > tmp_bits)						    \
-	tmp_len = tmp_bits;						    \
-    (mask) = tmp_len ? htonl(~0U << (tmp_bits - tmp_len)) : 0;		    \
-} while (0)
-
-
 /*
  * A bunch of macros because of the lack of 32-bit boundary alignment.
  * All because of one misalligned address format. Hopefully this will be
@@ -1000,8 +993,14 @@ struct rpt_ds_bits rpt_ds_write(int state);
             (esa)->encod_type  = *(cp)++;       \
             (esa)->flags       = *(cp)++;       \
             (esa)->masklen     = *(cp)++;       \
-            GET_NETLONG((esa)->src_addr, (cp)); \
+            GET_ADDR((esa)->src_addr, (cp));  \
         } while(0)
+
+#define GET_ADDR(addr, cp)                      \
+        do {                                    \
+            memcpy(&(addr), (cp), sizeof(addr)); \
+            (cp) += sizeof(addr);               \
+        } while (0)
 
 #define GET_EGADDR(ega, cp)                     \
         do {                                    \
@@ -1009,25 +1008,26 @@ struct rpt_ds_bits rpt_ds_write(int state);
             (ega)->encod_type  = *(cp)++;       \
             (ega)->reserved    = *(cp)++;       \
             (ega)->masklen     = *(cp)++;       \
-            GET_NETLONG((ega)->mcast_addr, (cp)); \
+            GET_ADDR((ega)->mcast_addr, (cp));  \
         } while(0)
 
 #define GET_EUADDR(eua, cp)                     \
         do {                                    \
             (eua)->addr_family = *(cp)++;       \
             (eua)->encod_type  = *(cp)++;       \
-            GET_NETLONG((eua)->unicast_addr, (cp)); \
+            GET_ADDR((eua)->unicast_addr, (cp));  \
         } while(0)
 
 /* The PIM-SSM range pimd uses until pimd.conf configures one, RFC 4607 */
-#define PIM_SSM_RANGE_DEFAULT_GROUP   0xe8000000 /* 232.0.0.0, host byte order */
-#define PIM_SSM_RANGE_DEFAULT_MASKLEN 8
+#if PIM_IPV == 4
+#define PIM_SSM_RANGE_DEFAULT_GROUP   htonl(0xe8000000) /* 232.0.0.0 */
+#else
+#define PIM_SSM_RANGE_DEFAULT_GROUP   ((pim_addr_t){ .s6_addr = { 0xff, 0x30 } }) /* ff3x:: */
+#endif
+#define PIM_SSM_RANGE_DEFAULT_MASKLEN (PIM_IPV == 4 ? 8 : 32)
 
 /* Check if group is in a PIM-SSM range, x must be in network byte order */
 #define IN_PIM_SSM_RANGE(x) is_ssm_group(x)
-
-/* Check if address is in link-local range, x must be in network byte order */
-#define IN_LINK_LOCAL_RANGE(x) ((ntohl((unsigned)(x)) & 0xffff0000) == 0xa9fe0000)
  
 /* TODO: Currently not used. Probably not need at all. Delete! */
 #endif /* PIMD_PIMD_H_ */

@@ -37,7 +37,7 @@
  */
 #define SEED1   1103515245
 #define SEED2   12345
-#define RP_HASH_VALUE(G, M, C) (((SEED1) * (((SEED1) * ((G) & (M)) + (SEED2)) ^ (C)) + (SEED2)) % 0x80000000)
+#define RP_HASH_VALUE(GM, C) (((SEED1) * (((SEED1) * (GM) + (SEED2)) ^ (C)) + (SEED2)) % 0x80000000)
 
 cand_rp_t               *cand_rp_list;
 grp_mask_t              *grp_mask_list;
@@ -45,16 +45,16 @@ cand_rp_t               *segmented_cand_rp_list;
 grp_mask_t              *segmented_grp_mask_list;
 uint16_t                 curr_bsr_fragment_tag;
 uint8_t                  curr_bsr_priority;
-uint32_t                 curr_bsr_address;
-uint32_t                 curr_bsr_hash_mask;
+pim_addr_t                 curr_bsr_address;
+pim_addr_t                 curr_bsr_hash_mask;
 uint16_t                 pim_bootstrap_timer;   /* For electing the BSR and
 						 * sending Cand-RP-set msgs */
 uint8_t                  my_bsr_priority;
 uint16_t                 my_bsr_adv_period;
 uint16_t                 my_bsr_timeout;
 uint16_t                 recommended_rp_holdtime;
-uint32_t                 my_bsr_address;
-uint32_t                 my_bsr_hash_mask;
+pim_addr_t                 my_bsr_address;
+pim_addr_t                 my_bsr_hash_mask;
 uint32_t                 rp_set_limit = PIM_RP_SET_LIMIT;
 uint32_t                 rp_set_entries;	/* Group ranges held now */
 static int               rp_set_limit_said = FALSE;
@@ -64,7 +64,7 @@ static int               bootstrap_truncated_said = FALSE;
 uint8_t                  cand_bsr_flag = FALSE; /* Set to TRUE if I am
 						 * a candidate BSR */
 uint8_t                  cand_bsr_configured = FALSE;
-uint32_t                 my_cand_rp_address;
+pim_addr_t                 my_cand_rp_address;
 uint8_t                  my_cand_rp_priority;
 uint16_t                 my_cand_rp_holdtime;
 uint16_t                 my_cand_rp_adv_period; /* The locally configured
@@ -77,11 +77,11 @@ uint8_t                  cand_rp_configured = FALSE;
 /*
  * Local functions definition.
  */
-static cand_rp_t  *add_cand_rp          (cand_rp_t **used_cand_rp_list, uint32_t address);
+static cand_rp_t  *add_cand_rp          (cand_rp_t **used_cand_rp_list, pim_addr_t address);
 static grp_mask_t *add_grp_mask         (grp_mask_t **used_grp_mask_list,
-					 uint32_t group_addr,
-					 uint32_t group_mask,
-					 uint32_t hash_mask);
+					 pim_addr_t group_addr,
+					 pim_addr_t group_mask,
+					 pim_addr_t hash_mask);
 static void       delete_grp_mask_entry (cand_rp_t **used_cand_rp_list,
 					 grp_mask_t **used_grp_mask_list,
 					 grp_mask_t *grp_mask_delete);
@@ -119,19 +119,19 @@ static void cand_bsr_start(void)
  */
 static void cand_bsr_stop(void)
 {
-    if (curr_bsr_address != my_bsr_address)
+    if (!addr_eq(curr_bsr_address, my_bsr_address))
 	return;
 
     curr_bsr_fragment_tag = 0;
     curr_bsr_priority     = 0;		  /* Lowest priority */
-    curr_bsr_address      = INADDR_ANY_N; /* Lowest priority */
-    MASKLEN_TO_MASK(RP_DEFAULT_IPV4_HASHMASKLEN, curr_bsr_hash_mask);
+    curr_bsr_address = ADDR_ANY; /* Lowest priority */
+    curr_bsr_hash_mask = addr_mask(RP_DEFAULT_HASHMASKLEN);
     SET_TIMER(pim_bootstrap_timer, my_bsr_timeout);
 }
 
 /*
  * The Candidate-BSR address, once pimd is running: @addr is what the
- * `bsr-candidate' line resolves to now, and INADDR_ANY_N that it resolves to
+ * `bsr-candidate' line resolves to now, and ADDR_ANY that it resolves to
  * nothing -- the interface it names has not appeared yet, or has gone.
  *
  * config_resolve_addrs() (src/config.c) calls this from the interface rescan,
@@ -139,12 +139,12 @@ static void cand_bsr_stop(void)
  * configured -- PPP, L2TP, a tunnel -- is taken up when the address arrives
  * instead of being resolved once and wrongly at startup.
  */
-void cand_bsr_address_set(uint32_t addr)
+void cand_bsr_address_set(pim_addr_t addr)
 {
-    if (!rp_and_bsr_inited || addr == my_bsr_address)
+    if (!rp_and_bsr_inited || addr_eq(addr, my_bsr_address))
 	return;
 
-    if (addr == INADDR_ANY_N) {
+    if (addr_is_any(addr)) {
 	if (!cand_bsr_flag)
 	    return;
 
@@ -152,7 +152,7 @@ void cand_bsr_address_set(uint32_t addr)
 	      INET_FMT(my_bsr_address));
 	cand_bsr_flag = FALSE;
 	cand_bsr_stop();
-	my_bsr_address = INADDR_ANY_N;
+	my_bsr_address = ADDR_ANY;
 
 	return;
     }
@@ -175,10 +175,10 @@ void cand_bsr_address_set(uint32_t addr)
      * higher address where the priorities are equal (RFC 5059 sec. 3.1).
      * Where a better BSR holds it there is nothing to do; the Bootstrap
      * Timer is its timeout, and this router is a candidate from now on. */
-    if (curr_bsr_address == INADDR_ANY_N ||
+    if (addr_is_any(curr_bsr_address) ||
 	my_bsr_priority > curr_bsr_priority ||
 	(my_bsr_priority == curr_bsr_priority &&
-	 ntohl(my_bsr_address) > ntohl(curr_bsr_address)))
+	 addr_gt(my_bsr_address, curr_bsr_address)))
 	cand_bsr_start();
 }
 
@@ -188,19 +188,19 @@ void cand_bsr_address_set(uint32_t addr)
  * ages the address we stop advertising out at its own holdtime, which is what
  * RFC 5059 sec. 4.1 leaves it to do.
  */
-void cand_rp_address_set(uint32_t addr)
+void cand_rp_address_set(pim_addr_t addr)
 {
-    if (!rp_and_bsr_inited || addr == my_cand_rp_address)
+    if (!rp_and_bsr_inited || addr_eq(addr, my_cand_rp_address))
 	return;
 
-    if (addr == INADDR_ANY_N) {
+    if (addr_is_any(addr)) {
 	if (!cand_rp_flag)
 	    return;
 
 	logit(LOG_NOTICE, 0, "Cand-RP address %s is gone, standing down",
 	      INET_FMT(my_cand_rp_address));
 	cand_rp_flag = FALSE;
-	my_cand_rp_address = INADDR_ANY_N;
+	my_cand_rp_address = ADDR_ANY;
 
 	return;
     }
@@ -237,8 +237,8 @@ void init_rp_and_bsr(void)
 	 */
 	curr_bsr_fragment_tag = 0;
 	curr_bsr_priority = 0;             /* Lowest priority */
-	curr_bsr_address  = INADDR_ANY_N;  /* Lowest priority */
-	MASKLEN_TO_MASK(RP_DEFAULT_IPV4_HASHMASKLEN, curr_bsr_hash_mask);
+	curr_bsr_address = ADDR_ANY;  /* Lowest priority */
+	curr_bsr_hash_mask = addr_mask(RP_DEFAULT_HASHMASKLEN);
 	SET_TIMER(pim_bootstrap_timer, my_bsr_timeout);
     } else {
 	cand_bsr_start();
@@ -270,29 +270,16 @@ uint16_t bootstrap_initial_delay(void)
      *
      *    best_priority = Max(storedPriority, myPriority);
      *    if (best_priority == myPriority)
-     *        addr_delay = log_2(bestAddr - myAddr)/16;
+     *        addr_delay = log_2(bestAddr - myAddr)/16, or /64 with IPv6;
      *    else
-     *        addr_delay = 2 - (myAddr/2^31);
+     *        addr_delay = 2 - (myAddr/2^31), or /2^127: its first bit;
      */
 
     best_priority = MAX(curr_bsr_priority, my_bsr_priority);
     if (best_priority == my_bsr_priority) {
-	addr_delay = ntohl(curr_bsr_address) - ntohl(my_bsr_address);
-	/* Calculate the integer part of log_2 of (bestAddr - myAddr) */
-	/* To do so, have to find the position number of the first bit
-	 * from left which is `1`
-	 */
-	log_mask = sizeof(addr_delay) << 3;
-	log_mask = (1U << (log_mask - 1));  /* Set the leftmost bit to `1` */
-	for (log_of_2 = (sizeof(addr_delay) << 3) - 1 ; log_of_2; log_of_2--) {
-	    if (addr_delay & log_mask)
-		break;
-
-	    log_mask >>= 1;  /* Start shifting `1` on right */
-	}
-	addr_delay = log_of_2 / 16;
+	addr_delay = addr_distance_log2(curr_bsr_address, my_bsr_address) / (PIM_ADDR_BITS / 2);
     } else {
-	addr_delay = 2 - (ntohl(my_bsr_address) / ( 1U << 31));
+	addr_delay = 2 - (*(const uint8_t *)&my_bsr_address >> 7);
     }
 
     delay = 1 + best_priority - my_bsr_priority;
@@ -312,20 +299,19 @@ uint16_t bootstrap_initial_delay(void)
 }
 
 
-static cand_rp_t *add_cand_rp(cand_rp_t **used_cand_rp_list, uint32_t address)
+static cand_rp_t *add_cand_rp(cand_rp_t **used_cand_rp_list, pim_addr_t address)
 {
     cand_rp_t *prev = NULL;
     cand_rp_t *next;
     cand_rp_t *ptr;
     rpentry_t *entry;
-    uint32_t addr_h = ntohl(address);
 
     /* The ordering is the bigger first */
     for (next = *used_cand_rp_list; next; prev = next, next = next->next) {
-	if (ntohl(next->rpentry->address) > addr_h)
+	if (addr_gt(next->rpentry->address, address))
 	    continue;
 
-	if (next->rpentry->address == address)
+	if (addr_eq(next->rpentry->address, address))
 	    return next;
 	else
 	    break;
@@ -382,23 +368,23 @@ static cand_rp_t *add_cand_rp(cand_rp_t **used_cand_rp_list, uint32_t address)
 }
 
 
-static grp_mask_t *add_grp_mask(grp_mask_t **used_grp_mask_list, uint32_t group_addr, uint32_t group_mask, uint32_t hash_mask)
+static grp_mask_t *add_grp_mask(grp_mask_t **used_grp_mask_list, pim_addr_t group_addr, pim_addr_t group_mask, pim_addr_t hash_mask)
 {
     grp_mask_t *prev = NULL;
     grp_mask_t *next;
     grp_mask_t *ptr;
-    uint32_t prefix_h = ntohl(group_addr & group_mask);
+    pim_addr_t prefix = addr_and(group_addr, group_mask);
 
     /* The ordering of group_addr is: bigger first */
     for (next = *used_grp_mask_list; next; prev = next, next = next->next) {
-	if (ntohl(next->group_addr & next->group_mask) > prefix_h)
+	if (addr_gt(addr_and(next->group_addr, next->group_mask), prefix))
 	    continue;
 
 	/* The ordering of group_mask is: bigger (longer) first */
-	if ((next->group_addr & next->group_mask) == (group_addr & group_mask)) {
-	    if (ntohl(next->group_mask) > ntohl(group_mask))
+	if (addr_eq(addr_and(next->group_addr, next->group_mask), (addr_and(group_addr, group_mask)))) {
+	    if (addr_gt(next->group_mask, group_mask))
 		continue;
-	    else if (next->group_mask == group_mask)
+	    else if (addr_eq(next->group_mask, group_mask))
 		return next;
 	    else
 		break;
@@ -462,7 +448,7 @@ static grp_mask_t *add_grp_mask(grp_mask_t **used_grp_mask_list, uint32_t group_
  */
 static void update_bootstrap_timer(void)
 {
-    if (cand_bsr_flag == TRUE && curr_bsr_address == my_bsr_address) {
+    if (cand_bsr_flag == TRUE && addr_eq(curr_bsr_address, my_bsr_address)) {
 	if (pim_bootstrap_timer > PIM_MIN_BOOTSTRAP_PERIOD) {
 	    logit(LOG_DEBUG, 0, "RP-set changed; Reducing bootstrap timer.");
 	    SET_TIMER(pim_bootstrap_timer, PIM_MIN_BOOTSTRAP_PERIOD);
@@ -476,12 +462,12 @@ static void update_bootstrap_timer(void)
  */
 rp_grp_entry_t *add_rp_grp_entry(cand_rp_t  **used_cand_rp_list,
 				 grp_mask_t **used_grp_mask_list,
-				 uint32_t rp_addr,
+				 pim_addr_t rp_addr,
 				 uint8_t  rp_priority,
 				 uint16_t rp_holdtime,
-				 uint32_t group_addr,
-				 uint32_t group_mask,
-				 uint32_t bsr_hash_mask,
+				 pim_addr_t group_addr,
+				 pim_addr_t group_mask,
+				 pim_addr_t bsr_hash_mask,
 				 uint16_t fragment_tag)
 {
     return add_rp_grp_entry_from(used_cand_rp_list, used_grp_mask_list,
@@ -527,12 +513,12 @@ uint16_t rp_grp_holdtime(const rp_grp_entry_t *entry)
  */
 rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 				      grp_mask_t **used_grp_mask_list,
-				      uint32_t rp_addr,
+				      pim_addr_t rp_addr,
 				      uint8_t  rp_priority,
 				      uint16_t rp_holdtime,
-				      uint32_t group_addr,
-				      uint32_t group_mask,
-				      uint32_t bsr_hash_mask,
+				      pim_addr_t group_addr,
+				      pim_addr_t group_mask,
+				      pim_addr_t bsr_hash_mask,
 				      uint16_t fragment_tag,
 				      uint8_t  origin)
 {
@@ -543,20 +529,18 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
     rp_grp_entry_t *entry_prev = NULL;
     grpentry_t *grpentry_ptr_prev;
     grpentry_t *grpentry_ptr_next;
-    uint32_t rp_addr_h;
     uint8_t old_highest_priority = ~0;  /* Smaller value means "higher" */
 
     /* Input data verification */
     if (!inet_valid_host(rp_addr))
 	return NULL;
-    if (!IN_CLASSD(ntohl(group_addr)))
+    if (!addr_is_mcast(group_addr))
 	return NULL;
 
     mask_ptr = add_grp_mask(used_grp_mask_list, group_addr, group_mask, bsr_hash_mask);
     if (mask_ptr == NULL)
 	return NULL;
 
-    rp_addr_h = ntohl(rp_addr);
     /* For the Bootstrap's garbage collection, and only the Bootstrap's to
      * stamp: another source's refresh must not make a prefix the BSR has
      * stopped advertising look current. */
@@ -585,9 +569,9 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 	 * so it will be easier to find an existing entry and update the
 	 * holdtime.
 	 */
-	if (ntohl(entry_next->rp->rpentry->address) > rp_addr_h)
+	if (addr_gt(entry_next->rp->rpentry->address, rp_addr))
 	    continue;
-	if (ntohl(entry_next->rp->rpentry->address) < rp_addr_h)
+	if (addr_gt(rp_addr, entry_next->rp->rpentry->address))
 	    break;
 	/* We already have this entry. Update the holdtime.
 	 *
@@ -688,10 +672,10 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 
     /* If I am BSR candidate, log it */
     if (cand_bsr_flag) {
-	uint32_t mask;
-	MASK_TO_MASKLEN(group_mask, mask);
+	int masklen = addr_masklen(group_mask);
+
 	logit(LOG_INFO, 0, "New RP candidate %s for group %s/%d, priority %d",
-	      INET_FMT(rp_addr), INET_FMT(group_addr), mask, rp_priority);
+	      INET_FMT(rp_addr), INET_FMT(group_addr), masklen, rp_priority);
     }
 
     mask_ptr->group_rp_number++;
@@ -709,8 +693,7 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 	 * RP is the one way one of them gains an RP */
 	for (grp_ptr = grp_norp_list; grp_ptr; grp_ptr = grp_ptr_next) {
 	    grp_ptr_next = grp_ptr->rpnext;
-	    if ((grp_ptr->group & mask_ptr->group_mask) ==
-		(mask_ptr->group_addr & mask_ptr->group_mask))
+	    if (addr_match(grp_ptr->group, mask_ptr->group_addr, mask_ptr->group_mask))
 		remap_grpentry(grp_ptr);
 	}
 	/* And the local members that had no RP to be joined towards */
@@ -747,22 +730,22 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
  */
 static void remap_covered_groups(grp_mask_t *mask_ptr)
 {
-    uint32_t prefix = mask_ptr->group_addr & mask_ptr->group_mask;
+    pim_addr_t prefix = addr_and(mask_ptr->group_addr, mask_ptr->group_mask);
     rp_grp_entry_t *entry_ptr;
     grpentry_t *grp_ptr, *grp_ptr_next;
     grp_mask_t *ptr;
 
     for (ptr = grp_mask_list; ptr; ptr = ptr->next) {
-	if (ntohl(ptr->group_mask) >= ntohl(mask_ptr->group_mask))
+	if (!addr_gt(mask_ptr->group_mask, ptr->group_mask))
 	    continue;
-	if ((prefix & ptr->group_mask) != (ptr->group_addr & ptr->group_mask))
+	if (!addr_match(prefix, ptr->group_addr, ptr->group_mask))
 	    continue;
 
 	for (entry_ptr = ptr->grp_rp_next; entry_ptr; entry_ptr = entry_ptr->grp_rp_next) {
 	    for (grp_ptr = entry_ptr->grplink; grp_ptr; grp_ptr = grp_ptr_next) {
 		grp_ptr_next = grp_ptr->rpnext;
 
-		if ((grp_ptr->group & mask_ptr->group_mask) == prefix)
+		if (addr_eq(addr_and(grp_ptr->group, mask_ptr->group_mask), prefix))
 		    remap_grpentry(grp_ptr);
 	    }
 	}
@@ -838,7 +821,7 @@ void delete_rp_list(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_l
 		gentry_ptr->rpnext = NULL;
 		gentry_ptr->rpprev = NULL;
 		gentry_ptr->active_rp_grp = NULL;
-		gentry_ptr->rpaddr = INADDR_ANY_N;
+		gentry_ptr->rpaddr = ADDR_ANY;
 	    }
 
 	    free(entry_ptr);
@@ -857,21 +840,21 @@ void delete_rp_list(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_l
 }
 
 
-void delete_grp_mask(cand_rp_t **used_cand_rp_list, grp_mask_t **used_grp_mask_list, uint32_t group_addr, uint32_t group_mask)
+void delete_grp_mask(cand_rp_t **used_cand_rp_list, grp_mask_t **used_grp_mask_list, pim_addr_t group_addr, pim_addr_t group_mask)
 {
     rp_grp_entry_t *entry, *entry_next;
-    uint32_t prefix_h = ntohl(group_addr & group_mask);
+    pim_addr_t prefix = addr_and(group_addr, group_mask);
     int keep = FALSE;
     grp_mask_t *ptr;
 
     for (ptr = *used_grp_mask_list; ptr; ptr = ptr->next) {
-	if (ntohl(ptr->group_addr & ptr->group_mask) > prefix_h)
+	if (addr_gt(addr_and(ptr->group_addr, ptr->group_mask), prefix))
 	    continue;
 
-	if (ptr->group_addr == group_addr) {
-	    if (ntohl(ptr->group_mask) > ntohl(group_mask))
+	if (addr_eq(ptr->group_addr, group_addr)) {
+	    if (addr_gt(ptr->group_mask, group_mask))
 		continue;
-	    else if (ptr->group_mask == group_mask)
+	    else if (addr_eq(ptr->group_mask, group_mask))
 		break;
 	    else
 		return;   /* Not found */
@@ -961,16 +944,15 @@ static void delete_grp_mask_entry(cand_rp_t **used_cand_rp_list, grp_mask_t **us
     free(grp_mask_delete);
 }
 
-void delete_rp(cand_rp_t **used_cand_rp_list, grp_mask_t **used_grp_mask_list, uint32_t rp_addr)
+void delete_rp(cand_rp_t **used_cand_rp_list, grp_mask_t **used_grp_mask_list, pim_addr_t rp_addr)
 {
     cand_rp_t *ptr;
-    uint32_t rp_addr_h = ntohl(rp_addr);
 
     for (ptr = *used_cand_rp_list; ptr; ptr = ptr->next) {
-	if (ntohl(ptr->rpentry->address) > rp_addr_h)
+	if (addr_gt(ptr->rpentry->address, rp_addr))
 	    continue;
 
-	if (ptr->rpentry->address == rp_addr)
+	if (addr_eq(ptr->rpentry->address, rp_addr))
 	    break;
 	else
 	    return;   /* Not found */
@@ -1155,16 +1137,16 @@ int remap_grpentry(grpentry_t *grpentry_ptr)
  * in one scalar.  Keep my_cand_rp_address for what it actually means:
  * the address this router advertises in its own Cand-RP-Adv.
  */
-int i_am_rp(uint32_t rp_addr)
+int i_am_rp(pim_addr_t rp_addr)
 {
-    if (rp_addr == INADDR_ANY_N)
+    if (addr_is_any(rp_addr))
 	return FALSE;
 
     return local_address(rp_addr) != NO_VIF;
 }
 
 
-rpentry_t *rp_match(uint32_t group)
+rpentry_t *rp_match(pim_addr_t group)
 {
     rp_grp_entry_t *ptr;
 
@@ -1187,19 +1169,18 @@ rpentry_t *rp_match(uint32_t group)
  * 4. If multiple RPs are in the list, use the PIM hash function to
  *    choose one.
  */
-rp_grp_entry_t *rp_grp_match(uint32_t group)
+rp_grp_entry_t *rp_grp_match(pim_addr_t group)
 {
     grp_mask_t *mask_ptr;
     rp_grp_entry_t *entry_ptr;
     rp_grp_entry_t *best_entry = NULL;
     uint8_t best_priority       = ~0; /* Smaller is better */
     uint32_t best_hash_value    = 0;  /* Bigger is better */
-    uint32_t best_address_h     = 0;  /* Bigger is better */
+    pim_addr_t best_address     = ADDR_ANY;  /* Bigger is better */
     uint32_t curr_hash_value    = 0;
-    uint32_t curr_address_h     = 0;
-    uint32_t group_h            = ntohl(group);
-    uint32_t curr_hash_mask_h   = 0;
-    uint32_t curr_group_mask    = 0; /* longest match */
+    pim_addr_t curr_address;
+    uint32_t group_hash;
+    pim_addr_t curr_group_mask = ADDR_ANY; /* longest match */
 
     /* RFC 7761 sec. 4.8: a group in the SSM range has no RP, whatever a
      * Bootstrap, an Auto-RP mapping or an rp-address says of its range */
@@ -1211,28 +1192,27 @@ rp_grp_entry_t *rp_grp_match(uint32_t group)
 
     for (mask_ptr = grp_mask_list; mask_ptr; mask_ptr = mask_ptr->next) {
 	/* Search the grp_mask (group-prefix) list */
-	if ((group_h & ntohl(mask_ptr->group_mask))
-	    != ntohl(mask_ptr->group_mask & mask_ptr->group_addr))
+	if (!addr_match(group, mask_ptr->group_addr, mask_ptr->group_mask))
 	    continue;
 
-	if (curr_group_mask > mask_ptr->group_mask)
+	if (addr_gt(curr_group_mask, mask_ptr->group_mask))
 	    continue;
 
 	/* reset best priority/address/hash value while mask get longer */
-	if (curr_group_mask < mask_ptr->group_mask)
+	if (addr_gt(mask_ptr->group_mask, curr_group_mask))
 	{
 	    best_priority = ~0;
-	    best_address_h = 0;
+	    best_address = ADDR_ANY;
 	    best_hash_value = 0;
 	}
 
-	curr_hash_mask_h = ntohl(mask_ptr->hash_mask);
+	group_hash = addr_digest(addr_and(group, mask_ptr->hash_mask));
 	for (entry_ptr = mask_ptr->grp_rp_next; entry_ptr; entry_ptr = entry_ptr->grp_rp_next) {
 	    if (best_priority < entry_ptr->priority)
 		break;
 
-	    curr_address_h = ntohl(entry_ptr->rp->rpentry->address);
-	    curr_hash_value = RP_HASH_VALUE(group_h, curr_hash_mask_h, curr_address_h);
+	    curr_address = entry_ptr->rp->rpentry->address;
+	    curr_hash_value = RP_HASH_VALUE(group_hash, addr_digest(curr_address));
 
 	    if (best_priority == entry_ptr->priority) {
 		/* Compare the hash_value and then the addresses */
@@ -1240,7 +1220,7 @@ rp_grp_entry_t *rp_grp_match(uint32_t group)
 		    continue;
 
 		if (curr_hash_value == best_hash_value) {
-		    if (curr_address_h < best_address_h)
+		    if (addr_gt(best_address, curr_address))
 			continue;
 		}
 	    }
@@ -1248,7 +1228,7 @@ rp_grp_entry_t *rp_grp_match(uint32_t group)
 	    /* The current entry in the loop is preferred */
 	    best_entry = entry_ptr;
 	    best_priority = best_entry->priority;
-	    best_address_h = curr_address_h;
+	    best_address = curr_address;
 	    best_hash_value = curr_hash_value;
 	    curr_group_mask = mask_ptr->group_mask;
 	}
@@ -1270,16 +1250,15 @@ rp_grp_entry_t *rp_grp_match(uint32_t group)
 }
 
 
-rpentry_t *rp_find(uint32_t rp_address)
+rpentry_t *rp_find(pim_addr_t rp_address)
 {
     cand_rp_t *cand_rp_ptr;
-    uint32_t address_h = ntohl(rp_address);
 
     for(cand_rp_ptr = cand_rp_list; cand_rp_ptr != NULL; cand_rp_ptr = cand_rp_ptr->next) {
-	if (ntohl(cand_rp_ptr->rpentry->address) > address_h)
+	if (addr_gt(cand_rp_ptr->rpentry->address, rp_address))
 	    continue;
 
-	if (cand_rp_ptr->rpentry->address == rp_address)
+	if (addr_eq(cand_rp_ptr->rpentry->address, rp_address))
 	    return cand_rp_ptr->rpentry;
 
 	return NULL;
@@ -1297,7 +1276,7 @@ rpentry_t *rp_find(uint32_t rp_address)
  */
 int create_pim_bootstrap_message(char *send_buff, size_t buflen)
 {
-    const size_t hdrs = sizeof(struct ip) + sizeof(pim_header_t);
+    const size_t hdrs = PIM_IP_HDRLEN + sizeof(pim_header_t);
     struct pim_writer w;
     uint8_t *start;
     grp_mask_t *mask_ptr;
@@ -1306,7 +1285,7 @@ int create_pim_bootstrap_message(char *send_buff, size_t buflen)
     unsigned rps, written;
     uint16_t holdtime;
 
-    if (curr_bsr_address == INADDR_ANY_N)
+    if (addr_is_any(curr_bsr_address))
 	return 0;
 
     /* Everything below is written through w, which has the end of the
@@ -1323,10 +1302,10 @@ int create_pim_bootstrap_message(char *send_buff, size_t buflen)
 	      buflen);
 	return 0;
     }
-    if (curr_bsr_address == my_bsr_address)
+    if (addr_eq(curr_bsr_address, my_bsr_address))
 	curr_bsr_fragment_tag++;
 
-    MASK_TO_MASKLEN(curr_bsr_hash_mask, masklen);
+    masklen = addr_masklen(curr_bsr_hash_mask);
     pim_encode_bsr_hdr(&w, curr_bsr_fragment_tag, masklen, curr_bsr_priority, curr_bsr_address);
 
     /* TODO: XXX: No fragmentation support (yet), so an RP set larger than
@@ -1369,7 +1348,7 @@ int create_pim_bootstrap_message(char *send_buff, size_t buflen)
 	    break;
 	}
 
-	MASK_TO_MASKLEN(mask_ptr->group_mask, masklen);
+	masklen = addr_masklen(mask_ptr->group_mask);
 	/* TODO: if frag. */
 	pim_encode_bsr_group(&w, mask_ptr->group_addr, masklen, (uint8_t)rps, (uint8_t)rps);
 
@@ -1401,21 +1380,21 @@ int create_pim_bootstrap_message(char *send_buff, size_t buflen)
  * Check if the addr is the RP for the group corresponding to mrt.
  * Return TRUE or FALSE.
  */
-int check_mrtentry_rp(mrtentry_t *mrt, uint32_t addr)
+int check_mrtentry_rp(mrtentry_t *mrt, pim_addr_t addr)
 {
     rp_grp_entry_t *ptr;
 
     if (!mrt)
 	return FALSE;
 
-    if (addr == INADDR_ANY_N)
+    if (addr_is_any(addr))
 	return FALSE;
 
     ptr = mrt->group->active_rp_grp;
     if (!ptr)
 	return FALSE;
 
-    if (mrt->group->rpaddr == addr)
+    if (addr_eq(mrt->group->rpaddr, addr))
 	return TRUE;
 
     return FALSE;
@@ -1478,11 +1457,11 @@ void age_misc(void)
 	    SET_TIMER(pim_bootstrap_timer, my_bsr_timeout);
 	    curr_bsr_fragment_tag = 0;
 	    curr_bsr_priority     = 0;		  /* Lowest priority */
-	    curr_bsr_address      = INADDR_ANY_N; /* Lowest priority */
-	    MASKLEN_TO_MASK(RP_DEFAULT_IPV4_HASHMASKLEN, curr_bsr_hash_mask);
+	    curr_bsr_address      = ADDR_ANY; /* Lowest priority */
+	    curr_bsr_hash_mask = addr_mask(RP_DEFAULT_HASHMASKLEN);
 	} else {
 	    /* I am Cand-BSR, so set the current BSR to me */
-	    if (curr_bsr_address == my_bsr_address) {
+	    if (addr_eq(curr_bsr_address, my_bsr_address)) {
 		SET_TIMER(pim_bootstrap_timer, my_bsr_adv_period);
 		send_pim_bootstrap();
 	    } else {

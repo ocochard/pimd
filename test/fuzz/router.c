@@ -219,16 +219,16 @@ static uint8_t *put_addr(uint8_t *p, uint32_t addr)
 
 static uint8_t *put_euaddr(uint8_t *p, uint32_t addr)
 {
-	p = put_byte(p, ADDRF_IPv4);
-	p = put_byte(p, ADDRT_IPv4);
+	p = put_byte(p, PIM_ADDRF);
+	p = put_byte(p, ADDRT_NATIVE);
 
 	return put_addr(p, addr);
 }
 
 static uint8_t *put_egaddr(uint8_t *p, uint32_t group)
 {
-	p = put_byte(p, ADDRF_IPv4);
-	p = put_byte(p, ADDRT_IPv4);
+	p = put_byte(p, PIM_ADDRF);
+	p = put_byte(p, ADDRT_NATIVE);
 	p = put_byte(p, 0);			/* No Bidir, no scope zone */
 	p = put_byte(p, PIM_MAX_MSKLEN);
 
@@ -237,8 +237,8 @@ static uint8_t *put_egaddr(uint8_t *p, uint32_t group)
 
 static uint8_t *put_esaddr(uint8_t *p, uint32_t source, unsigned flags)
 {
-	p = put_byte(p, ADDRF_IPv4);
-	p = put_byte(p, ADDRT_IPv4);
+	p = put_byte(p, PIM_ADDRF);
+	p = put_byte(p, ADDRT_NATIVE);
 	p = put_byte(p, flags);
 	p = put_byte(p, PIM_MAX_MSKLEN);
 

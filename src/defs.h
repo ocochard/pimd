@@ -78,6 +78,36 @@
 #include <netinet/ip_mroute.h>
 #endif /* __linux__ */
 
+#include "pim_addr.h"
+
+/*
+ * What the kernel is handed about a VIF and an MFC entry, and what it
+ * counts.  The IPv6 multicast routing API is the IPv4 one with names of its
+ * own; vifi_t and MAXVIFS stay the IPv4 header's, which both systems give no
+ * more interfaces than MAXMIFS.
+ */
+#if PIM_IPV == 4
+typedef struct vifctl		kern_vif_t;
+typedef struct mfcctl		kern_mfc_t;
+typedef struct sioc_vif_req	kern_vifcnt_t;
+typedef struct sioc_sg_req	kern_sgcnt_t;
+#define KERN_VIF_INDEX(vc)	((vc)->vifc_vifi)
+#define KERN_MFC_PARENT(mc)	((mc)->mfcc_parent)
+#else
+#ifdef __linux__
+#include <linux/mroute6.h>
+#else
+#include <netinet/ip6.h>
+#include <netinet6/ip6_mroute.h>
+#endif
+typedef struct mif6ctl		kern_vif_t;
+typedef struct mf6cctl		kern_mfc_t;
+typedef struct sioc_mif_req6	kern_vifcnt_t;
+typedef struct sioc_sg_req6	kern_sgcnt_t;
+#define KERN_VIF_INDEX(vc)	((vc)->mif6c_mifi)
+#define KERN_MFC_PARENT(mc)	((mc)->mf6cc_parent)
+#endif
+
 #include <strings.h>
 
 typedef void (*cfunc_t)  (void *);
@@ -162,13 +192,6 @@ typedef void (*ihfunc_t) (int);
 #endif
 
 #define INADDR_ANY_N            (in_addr_t)0x00000000	/* INADDR_ANY in network order */
-#define CLASSD_PREFIX           (in_addr_t)0xe0000000	/* 224.0.0.0 */
-#define STAR_STAR_RP_MSKLEN     4                       /* Masklen for
-							 * 224.0.0.0 :
-							 * to encode (*,*,RP)
-							 */
-#define ALL_MCAST_GROUPS_ADDR   (in_addr_t)0xe0000000     /* 224.0.0.0 */
-#define ALL_MCAST_GROUPS_LEN    4
 
 /* Used by DVMRP */
 #define DEFAULT_METRIC		1	/* default subnet/tunnel metric     */
@@ -180,12 +203,22 @@ typedef void (*ihfunc_t) (int);
 
 #define TIMER_INTERVAL		5	/* 5 sec virtual timer granularity  */
 
+/* The IP header in front of a PIM message, which send_pim() leaves room for,
+ * and the packet every link carries whole: RFC 791, RFC 8200 sec. 5 */
+#if PIM_IPV == 4
+#define PIM_IP_HDRLEN		sizeof(struct ip)
+#define PIM_IP_MINMTU		576
+#else
+#define PIM_IP_HDRLEN		((size_t)40)
+#define PIM_IP_MINMTU		1280
+#endif
+
 /*
  * TODO: recalculate the messages sizes, probably with regard to the MTU
  */
 /* We must assume "safe" maximum atleast until we handle MTU correctly. */
-#define MAX_JP_MESSAGE_SIZE     (576 \
-				- sizeof(struct ip) \
+#define MAX_JP_MESSAGE_SIZE     (PIM_IP_MINMTU \
+				- PIM_IP_HDRLEN \
 				- sizeof(pim_header_t) \
 				- sizeof(pim_jp_header_t))
 #define MAX_JP_MESSAGE_POOL_NUMBER 8
@@ -233,10 +266,10 @@ extern char		*pim_recv_buf;
 extern char		*pim_send_buf;
 extern int		igmp_socket;
 extern int		pim_socket;
-extern uint32_t		allhosts_group;
-extern uint32_t		allrouters_group;
-extern uint32_t		allreports_group;
-extern uint32_t		allpimrouters_group;
+extern pim_addr_t		allhosts_group;
+extern pim_addr_t		allrouters_group;
+extern pim_addr_t		allreports_group;
+extern pim_addr_t		allpimrouters_group;
 extern build_jp_message_t *build_jp_message_pool;
 extern int		build_jp_message_pool_counter;
 
@@ -274,8 +307,8 @@ extern grp_mask_t       *segmented_grp_mask_list;
 
 extern uint16_t          curr_bsr_fragment_tag;
 extern uint8_t           curr_bsr_priority;
-extern uint32_t          curr_bsr_address;
-extern uint32_t          curr_bsr_hash_mask;
+extern pim_addr_t          curr_bsr_address;
+extern pim_addr_t          curr_bsr_hash_mask;
 extern uint8_t		 cand_bsr_flag;		   /* candidate BSR flag */
 extern uint8_t		 cand_bsr_configured;	   /* ... and whether pimd.conf
 						    * asked for one at all,
@@ -286,11 +319,11 @@ extern uint8_t           my_bsr_priority;
 extern uint16_t          my_bsr_adv_period;        /* RFC5059: BS_Period */
 extern uint16_t          my_bsr_timeout;           /* RFC5059: BS_Timeout */
 extern uint16_t          recommended_rp_holdtime;  /* RFC5059: RP_Holdtime */
-extern uint32_t          my_bsr_address;
-extern uint32_t          my_bsr_hash_mask;
+extern pim_addr_t          my_bsr_address;
+extern pim_addr_t          my_bsr_hash_mask;
 extern uint8_t           cand_rp_flag;              /* Candidate RP flag */
 extern uint8_t           cand_rp_configured;        /* as cand_bsr_configured */
-extern uint32_t          my_cand_rp_address;
+extern pim_addr_t          my_cand_rp_address;
 extern uint8_t           my_cand_rp_priority;
 extern uint16_t          my_cand_rp_holdtime;
 extern uint16_t          my_cand_rp_adv_period;     /* The locally configured
@@ -323,8 +356,31 @@ extern int		udp_socket;
 
 extern int		vifs_down;
 
+#if PIM_IPV == 4
 #define MAX_INET_BUF_LEN	sizeof("255.255.255.255/32")
 #define NETNAME_BUF_LEN		sizeof("255.255.255.255&0xffffffff")
+#else
+#define MAX_INET_BUF_LEN	(INET6_ADDRSTRLEN + 4)
+#define NETNAME_BUF_LEN		MAX_INET_BUF_LEN
+#endif
+
+/* The name of the daemon, that of the group membership protocol, in a log line and in a keyword,
+ * and what it calls the version that src/igmp_proto.c, IGMP's, calls @v */
+#if PIM_IPV == 4
+#define PIM_DAEMON_NAME		"pimd"
+#define GMP_NAME		"IGMP"
+#define GMP_KEYWORD		"igmp"
+#define GMP_VERSION(v)		(v)
+#else
+#define PIM_DAEMON_NAME		"pim6d"
+#define GMP_NAME		"MLD"
+#define GMP_KEYWORD		"mld"
+#define GMP_VERSION(v)		((v) - 1)
+#endif
+
+/* An address column of pimctl: IPv6's are as long as the usual ones, a
+ * longer one being printed whole and out of line */
+#define ADDR_COL		(PIM_IPV == 4 ? -15 : -25)
 
 /*
  * An address, or a network and its mask, as text.  Each use formats into a
@@ -387,15 +443,6 @@ extern int		vifs_down;
 	    (i)++;			   \
     };
 
-/* 1U rather than 1: for a mask length of 1 the shift is by 31, which
- * overflows a signed int (C11 6.5.7p4) on the way to the right answer.
- * A length of 0 shifts by 32 and is undefined whatever the sign, so every
- * caller bounds it first -- see accept-nbr-from and altnet in config.c.
- */
-#define VAL_TO_MASK(x, i) {			\
-	x = htonl(~((1U << (32 - (i))) - 1));	\
-    };
-
 /*
  * External function definitions
  */
@@ -418,9 +465,9 @@ extern void	config_resolve_addrs	(void);
 extern vifi_t	config_vifs_rescan	(void);
 extern void	config_vifs_from_file	(void);
 extern void	config_phyints_from_file (vifi_t first);
-extern int	is_ssm_group		(uint32_t group);
+extern int	is_ssm_group		(pim_addr_t group);
 extern void	dump_ssm_ranges		(FILE *fp);
-extern int	register_accepted_from	(uint32_t addr);
+extern int	register_accepted_from	(pim_addr_t addr);
 extern void	dump_reg_acl		(FILE *fp);
 extern void	dump_anycast_rp		(FILE *fp);
 /* The Candidate-RP group prefixes of pimd.conf, which src/pim_bsr.c
@@ -431,18 +478,18 @@ extern void	dump_cand_rp_prefixes	(FILE *fp);
 /* What a bootstrap router will act on, RFC 5059 sec. 4.1: whose
  * Candidate-RP Advertisements, and which group ranges out of them.  An
  * empty list accepts everything, as register-accept-from does. */
-extern int	cand_rp_accepted_from	(uint32_t addr);
-extern int	cand_rp_group_accepted	(uint32_t src, uint32_t group, uint32_t masklen);
+extern int	cand_rp_accepted_from	(pim_addr_t addr);
+extern int	cand_rp_group_accepted	(pim_addr_t src, pim_addr_t group, uint32_t masklen);
 extern void	dump_crp_acl		(FILE *fp);
 extern size_t	cand_rp_prefix_count	(uint8_t priority);
 extern int	cand_rp_prefix_at	(uint8_t priority, size_t index,
-					 uint32_t *group, uint32_t *masklen);
-extern int	anycast_rp_configured	(uint32_t anycast);
-extern int	anycast_rp_member	(uint32_t anycast, uint32_t addr);
-extern uint32_t	anycast_rp_member_at	(uint32_t anycast, size_t index);
-extern uint32_t	anycast_rp_local	(uint32_t anycast);
-extern int	anycast_rp_peers	(uint32_t anycast);
-extern void	anycast_rp_copied	(uint32_t anycast, uint32_t member);
+					 pim_addr_t *group, uint32_t *masklen);
+extern int	anycast_rp_configured	(pim_addr_t anycast);
+extern int	anycast_rp_member	(pim_addr_t anycast, pim_addr_t addr);
+extern pim_addr_t	anycast_rp_member_at	(pim_addr_t anycast, size_t index);
+extern pim_addr_t	anycast_rp_local	(pim_addr_t anycast);
+extern int	anycast_rp_peers	(pim_addr_t anycast);
+extern void	anycast_rp_copied	(pim_addr_t anycast, pim_addr_t member);
 
 /* igmp.c */
 extern void	init_igmp		(void);
@@ -453,35 +500,43 @@ extern void	init_igmp		(void);
  * test/fuzz/fuzz_igmp.c would be a copy to keep in step with this one.
  */
 extern void	accept_igmp		(int ifi, ssize_t recvlen);
-extern void	send_igmp		(char *buf, uint32_t src, uint32_t dst, int type, int code, uint32_t group, int datalen);
-extern void	send_igmp_ttl		(char *buf, uint32_t src, uint32_t dst, int type, int code, uint32_t group,
+extern void	send_igmp		(char *buf, pim_addr_t src, pim_addr_t dst, int type, int code, pim_addr_t group, int datalen);
+
+/* mld.c, pim6d's igmp.c */
+extern int	mld_socket		(void);
+extern void	accept_mld		(int ifi, pim_addr_t src, pim_addr_t dst, int hops, ssize_t recvlen);
+extern void	send_mld_query		(struct uvif *v, pim_addr_t dst, pim_addr_t group, int code, int version);
+
+extern void	send_igmp_ttl		(char *buf, pim_addr_t src, pim_addr_t dst, int type, int code, pim_addr_t group,
 					 int datalen, uint8_t ttl);
 
 /* igmp_proto.c */
 extern void	query_groups		(struct uvif *v);
 extern void	igmp_resync_leaves	(void);
-extern void	accept_membership_query	(int ifi, uint32_t src, uint32_t dst, uint32_t group, int tmo, int igmp_version);
-extern void	accept_group_report	(int ifi, uint32_t src, uint32_t dst, uint32_t group, int r_type);
-extern void	accept_leave_message	(int ifi, uint32_t src, uint32_t dst, uint32_t group);
-extern void	accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3_report *report, ssize_t reportlen);
+extern void	accept_membership_query	(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group, int tmo, int igmp_version);
+extern void	accept_group_report	(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group, int r_type);
+extern void	accept_leave_message	(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group);
+extern void	accept_membership_report(int ifi, pim_addr_t src, pim_addr_t dst, struct igmpv3_report *report, ssize_t reportlen);
 
 /* inet.c */
 extern int	inet_cksum		(uint16_t *addr, u_int len);
-extern int	inet_valid_host		(uint32_t naddr);
+extern int	inet_valid_host		(pim_addr_t naddr);
 extern int	inet_valid_mask		(uint32_t mask);
-extern int	inet_valid_subnet	(uint32_t nsubnet, uint32_t nmask);
-extern char	*inet_fmt		(uint32_t addr, char *s, size_t len);
-extern char	*netname		(uint32_t addr, uint32_t mask, char *s, size_t len);
-extern uint32_t	inet_parse		(char *s, int n);
+extern int	inet_valid_subnet	(pim_addr_t nsubnet, pim_addr_t nmask);
+extern char	*inet_fmt		(pim_addr_t addr, char *s, size_t len);
+extern uint16_t	pim_cksum		(pim_addr_t src, pim_addr_t dst, const void *msg, size_t cover);
+extern char	*netname		(pim_addr_t addr, pim_addr_t mask, char *s, size_t len);
+extern pim_addr_t	inet_parse		(char *s, int n);
 
 /* bfd.c */
 extern int	bfd_socket		(int tx);
-extern void	bfd_session_add		(vifi_t vifi, uint32_t addr);
-extern void	bfd_session_del		(vifi_t vifi, uint32_t addr);
+extern void	bfd_session_add		(vifi_t vifi, pim_addr_t addr);
+extern void	bfd_session_del		(vifi_t vifi, pim_addr_t addr);
 extern void	stop_bfd		(void);
 extern int	dump_bfd		(FILE *fp);
 
-/* autorp.c */
+/* autorp.c, which IPv6 has none of: Auto-RP's messages carry IPv4 addresses */
+#if PIM_IPV == 4
 extern int	autorp_socket;
 extern int	autorp_enabled;
 extern uint32_t	autorp_entries;
@@ -492,17 +547,23 @@ extern void	stop_autorp		(void);
  * a mapping is believed is behind it, and a harness reproducing any of
  * that would keep a copy to fall out of step with this one.
  */
-extern void	accept_autorp		(uint32_t from, char *buf, size_t len);
+extern void	accept_autorp		(pim_addr_t from, char *buf, size_t len);
 extern void	age_autorp		(void);
-extern int	autorp_denied		(uint32_t group);
+extern int	autorp_denied		(pim_addr_t group);
 extern int	dump_autorp		(FILE *fp, int detail);
 extern void	autorp_config_reset	(void);
 extern void	autorp_listener_set	(int on);
-extern void	autorp_announce_set	(uint32_t addr, int interval, int holdtime, int ttl);
-extern void	autorp_agent_set	(uint32_t addr, int interval, int holdtime, int ttl);
-extern int	autorp_prefix_add	(uint32_t group_addr, uint8_t masklen, int negative);
-extern int	autorp_accept_add	(uint32_t addr, uint32_t masklen);
+extern void	autorp_announce_set	(pim_addr_t addr, int interval, int holdtime, int ttl);
+extern void	autorp_agent_set	(pim_addr_t addr, int interval, int holdtime, int ttl);
+extern int	autorp_prefix_add	(pim_addr_t group_addr, uint8_t masklen, int negative);
+extern int	autorp_accept_add	(pim_addr_t addr, uint32_t masklen);
 extern void	dump_autorp_acl		(FILE *fp);
+#else
+static inline void init_autorp		(void) { }
+static inline void stop_autorp		(void) { }
+static inline void age_autorp		(void) { }
+static inline int  autorp_denied	(pim_addr_t group) { (void)group; return FALSE; }
+#endif
 
 /* ipc.c */
 /* Connections the pimctl socket queues before pimd accepts them.  pimctl
@@ -586,16 +647,22 @@ extern void	k_set_rcvbuf		(int socket, int bufsize, int minsize);
 extern void	k_hdr_include		(int socket, int val);
 extern void	k_set_recvif		(int socket, int val);
 extern void	k_set_recvttl		(int socket, int val);
-extern ssize_t	k_recv			(int socket, void *buf, size_t len, uint32_t *from, vifi_t *vifi, int *ttl);
+extern ssize_t	k_recv			(int socket, void *buf, size_t len, pim_addr_t *from, vifi_t *vifi, int *ttl);
 extern void	k_set_pktinfo		(int socket, int val);
+#if PIM_IPV == 6
+extern ssize_t	k_recv6			(int socket, void *buf, size_t len, pim_addr_t *from, pim_addr_t *to,
+					 int *ifindex, int *hops);
+extern ssize_t	k_send6			(int socket, const void *buf, size_t len, pim_addr_t src, pim_addr_t dst,
+					 uint16_t port, int ifindex, int hops, int tclass);
+#endif
 extern void	k_set_ttl		(int socket, int t);
 #ifdef RAW_OUTPUT_IS_RAW
 extern int	curttl;
 #endif
 extern void	k_set_loop		(int socket, int l);
-extern void	k_set_if		(int socket, uint32_t ifa);
-extern void	k_join			(int socket, uint32_t grp, struct uvif *v);
-extern void	k_leave			(int socket, uint32_t grp, struct uvif *v);
+extern void	k_set_if		(int socket, pim_addr_t ifa);
+extern void	k_join			(int socket, pim_addr_t grp, struct uvif *v);
+extern void	k_leave			(int socket, pim_addr_t grp, struct uvif *v);
 /*
  * Which step of a multi-step kernel call failed, so that the caller can
  * keep the message it has always printed for each.  See kern_mrt_init().
@@ -607,21 +674,21 @@ extern void	k_leave			(int socket, uint32_t grp, struct uvif *v);
 extern int	kern_routesock		(int ifevent);
 extern int	kern_mrt_init		(int sd);
 extern int	kern_mrt_done		(int sd);
-extern int	kern_add_vif		(int sd, struct vifctl *vc);
-extern int	kern_del_vif		(int sd, vifi_t vifi, struct vifctl *vc);
-extern int	kern_chg_mfc		(int sd, struct mfcctl *mc);
-extern int	kern_del_mfc		(int sd, struct mfcctl *mc);
-extern int	kern_vif_cnt		(int sd, struct sioc_vif_req *vreq);
-extern int	kern_sg_cnt		(int sd, struct sioc_sg_req *sgreq);
+extern int	kern_add_vif		(int sd, kern_vif_t *vc);
+extern int	kern_del_vif		(int sd, vifi_t vifi, kern_vif_t *vc);
+extern int	kern_chg_mfc		(int sd, kern_mfc_t *mc);
+extern int	kern_del_mfc		(int sd, kern_mfc_t *mc);
+extern int	kern_vif_cnt		(int sd, kern_vifcnt_t *vreq);
+extern int	kern_sg_cnt		(int sd, kern_sgcnt_t *sgreq);
 
 extern void	k_init_pim		(int socket);
 extern void	k_stop_pim		(int socket);
-extern int	k_del_mfc		(int socket, uint32_t source, uint32_t group);
-extern int	k_chg_mfc		(int socket, uint32_t source, uint32_t group, vifi_t iif, uint8_t *oifs,
-                                         uint32_t rp_addr);
+extern int	k_del_mfc		(int socket, pim_addr_t source, pim_addr_t group);
+extern int	k_chg_mfc		(int socket, pim_addr_t source, pim_addr_t group, vifi_t iif, uint8_t *oifs,
+                                         pim_addr_t rp_addr);
 extern void	k_add_vif		(int socket, vifi_t vifi, struct uvif *v);
 extern void	k_del_vif		(int socket, vifi_t vifi, struct uvif *v);
-extern int	k_get_sg_cnt		(int socket, uint32_t source, uint32_t group, struct sg_count *retval);
+extern int	k_get_sg_cnt		(int socket, pim_addr_t source, pim_addr_t group, struct sg_count *retval);
 
 /* main.c */
 extern int	register_input_handler	(int fd, ihfunc_t func);
@@ -630,8 +697,8 @@ extern int      daemon_kill             (char *buf, size_t len);
 
 /* mrt.c */
 extern void	init_pim_mrt		(void);
-extern mrtentry_t *find_route		(uint32_t source, uint32_t group, uint16_t flags, char create);
-extern grpentry_t *find_group		(uint32_t group);
+extern mrtentry_t *find_route		(pim_addr_t source, pim_addr_t group, uint16_t flags, char create);
+extern grpentry_t *find_group		(pim_addr_t group);
 extern void	delete_mrtentry		(mrtentry_t *mrtentry_ptr);
 extern void	delete_srcentry		(srcentry_t *srcentry_ptr);
 extern void	delete_grpentry		(grpentry_t *grpentry_ptr);
@@ -640,8 +707,8 @@ extern int	grp_keep_without_rp	(grpentry_t *grp);
 extern void	delete_mrtentry_all_kernel_cache (mrtentry_t *mrtentry_ptr);
 extern void	move_kernel_cache	(mrtentry_t *mrt, uint16_t flags);
 extern void	delete_single_kernel_cache (mrtentry_t *mrtentry_ptr, kernel_cache_t *kernel_cache_ptr);
-extern void	delete_single_kernel_cache_addr (mrtentry_t *mrtentry_ptr, uint32_t source, uint32_t group);
-extern void	add_kernel_cache	(mrtentry_t *mrtentry_ptr, uint32_t source, uint32_t group, uint16_t flags);
+extern void	delete_single_kernel_cache_addr (mrtentry_t *mrtentry_ptr, pim_addr_t source, pim_addr_t group);
+extern void	add_kernel_cache	(mrtentry_t *mrtentry_ptr, pim_addr_t source, pim_addr_t group, uint16_t flags);
 /* pim.c */
 extern void	init_pim		(void);
 /* The dispatcher, and the one entry point of the daemon a fuzz harness can
@@ -651,11 +718,12 @@ extern void	init_pim		(void);
  * would be a copy to keep in step with this one.  Nothing else calls it.
  */
 extern void	accept_pim		(ssize_t recvlen);
-extern void	send_pim		(char *buf, uint32_t src, uint32_t dst, int type, size_t len);
-extern void	send_pim_unicast	(char *buf, uint8_t tos, uint8_t ttl, int mtu, uint32_t src, uint32_t dst, int type, size_t len);
+extern void	pim_dispatch		(pim_addr_t src, pim_addr_t dst, uint8_t ttl, char *msg, size_t len);
+extern void	send_pim		(char *buf, struct uvif *v, pim_addr_t dst, int type, size_t len);
+extern void	send_pim_unicast	(char *buf, uint8_t tos, uint8_t ttl, const struct uvif *v, pim_addr_t src, pim_addr_t dst, int type, size_t len);
 
 /* pim_proto.c */
-extern int	receive_pim_hello	(uint32_t src, uint32_t dst, char *msg, size_t len);
+extern int	receive_pim_hello	(pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
 extern int	send_pim_hello		(struct uvif *v, uint16_t holdtime);
 extern void	delete_pim_nbr		(pim_nbr_entry_t *nbr_delete);
 extern uint32_t	jp_override_timeout	(vifi_t vifi);
@@ -666,26 +734,26 @@ extern int	pim_body_overrun	(const char *what);
 
 /* pim_register.c */
 extern uint32_t	register_sg_entries;
-extern int	receive_pim_register	(uint32_t src, uint32_t dst, uint8_t ttl, char *msg, size_t len);
+extern int	receive_pim_register	(pim_addr_t src, pim_addr_t dst, uint8_t ttl, char *msg, size_t len);
 extern int	send_pim_null_register	(mrtentry_t *r);
-extern int	receive_pim_register_stop (uint32_t src, uint32_t dst, char *msg, size_t len);
+extern int	receive_pim_register_stop (pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
 extern int	send_pim_register	(char *pkt, size_t len);
 
 /* pim_jp_proto.c */
 extern uint32_t	rpt_prune_entries;
-extern int	receive_pim_join_prune	(uint32_t src, uint32_t dst, char *msg, size_t len);
+extern int	receive_pim_join_prune	(pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
 extern int	join_or_prune		(mrtentry_t *mrtentry_ptr, pim_nbr_entry_t *upstream_router);
 extern void	send_prune_echo		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern void     send_pim_join           (pim_nbr_entry_t *pim_nbr, mrtentry_t *mrt, uint16_t flags, uint16_t holdtime);
 extern void     send_pim_prune          (pim_nbr_entry_t *pim_nbr, mrtentry_t *mrt, uint16_t flags, uint16_t holdtime);
-extern int	add_jp_entry		(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, uint32_t group, uint8_t grp_msklen,
-                                         uint32_t source, uint8_t src_msklen,  uint16_t addr_flags, uint8_t join_prune);
+extern int	add_jp_entry		(pim_nbr_entry_t *pim_nbr, uint16_t holdtime, pim_addr_t group, uint8_t grp_msklen,
+                                         pim_addr_t source, uint8_t src_msklen,  uint16_t addr_flags, uint8_t join_prune);
 extern void	pack_and_send_jp_message (pim_nbr_entry_t *pim_nbr);
 extern void	return_jp_working_buff	(pim_nbr_entry_t *pim_nbr);
 
 /* pim_assert_proto.c */
-extern int	receive_pim_assert	(uint32_t src, uint32_t dst, char *msg, size_t len);
-extern int	send_pim_assert		(uint32_t source, uint32_t group, vifi_t vifi, mrtentry_t *mrtentry_ptr);
+extern int	receive_pim_assert	(pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
+extern int	send_pim_assert		(pim_addr_t source, pim_addr_t group, vifi_t vifi, mrtentry_t *mrtentry_ptr);
 extern void	send_pim_assert_cancel	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern int	assert_winner_is_me	(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern int	assert_lost_on		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
@@ -693,31 +761,31 @@ extern int	lost_assert		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern int	lost_assert_rpt		(mrtentry_t *mrtentry_ptr, vifi_t vifi);
 extern int	age_asserts		(mrtentry_t *mrtentry_ptr, int timers_only);
 extern int	assert_clear		(mrtentry_t *mrt, vifi_t vifi);
-extern void	assert_neighbor_gone	(vifi_t vifi, uint32_t addr, const char *why);
+extern void	assert_neighbor_gone	(vifi_t vifi, pim_addr_t addr, const char *why);
 extern void	assert_vif_gone		(mrtentry_t *mrt, vifi_t vifi);
 extern int	assert_iif_moved	(mrtentry_t *mrt, vifi_t old_iif);
 extern pim_nbr_entry_t *assert_rpf_prime(mrtentry_t *mrt, pim_nbr_entry_t *mrib);
 
 /* pim_bsr.c */
-extern int	receive_pim_cand_rp_adv	(uint32_t src, uint32_t dst, char *msg, size_t len);
-extern int	receive_pim_bootstrap	(uint32_t src, uint32_t dst, char *msg, size_t len);
+extern int	receive_pim_cand_rp_adv	(pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
+extern int	receive_pim_bootstrap	(pim_addr_t src, pim_addr_t dst, char *msg, size_t len);
 extern int	send_pim_cand_rp_adv	(void);
 extern void	send_pim_bootstrap	(void);
 
 /* route.c */
 extern uint32_t	local_sg_entries;
 extern void	init_route		(void);
-extern int	rpf_lookup		(uint32_t source, struct rpfctl *rpf);
+extern int	rpf_lookup		(pim_addr_t source, struct rpfctl *rpf);
 extern int	set_incoming		(srcentry_t *srcentry_ptr, int srctype);
-extern pim_nbr_entry_t *find_pim_nbr	(uint32_t source);
-extern pim_nbr_entry_t *find_pim_nbr_on_vif (vifi_t vifi, uint32_t addr);
-extern pim_nbr_entry_t *find_pim_nbr_nexthop (vifi_t vifi, uint32_t addr);
-extern int	pim_nbr_accepted	(vifi_t vifi, uint32_t addr);
-extern int	scoped_addr		(vifi_t vifi, uint32_t addr);
+extern pim_nbr_entry_t *find_pim_nbr	(pim_addr_t source);
+extern pim_nbr_entry_t *find_pim_nbr_on_vif (vifi_t vifi, pim_addr_t addr);
+extern pim_nbr_entry_t *find_pim_nbr_nexthop (vifi_t vifi, pim_addr_t addr);
+extern int	pim_nbr_accepted	(vifi_t vifi, pim_addr_t addr);
+extern int	scoped_addr		(vifi_t vifi, pim_addr_t addr);
 extern void	recalc_local_members	(vifi_t vifi);
 extern int	add_sg_oif		(mrtentry_t *mrtentry_ptr, vifi_t vifi, uint16_t holdtime, int update_holdtime);
-extern void	add_leaf		(vifi_t vifi, uint32_t source, uint32_t group);
-extern void	delete_leaf		(vifi_t vifi, uint32_t source, uint32_t group);
+extern void	add_leaf		(vifi_t vifi, pim_addr_t source, pim_addr_t group);
+extern void	delete_leaf		(vifi_t vifi, pim_addr_t source, pim_addr_t group);
 extern int	change_interfaces	(mrtentry_t *mrtentry_ptr,  vifi_t new_iif,
                                          uint8_t *new_joined_oifs_, uint8_t *new_pruned_oifs,
                                          uint8_t *new_leaves_, uint8_t *new_asserted_oifs, uint16_t flags);
@@ -736,7 +804,7 @@ extern int	jp_ds_apply		(mrtentry_t *mrt, vifi_t vifi, struct jp_act act,
 extern int	rpt_ds_state		(const mrtentry_t *mrt, vifi_t vifi, int tmp);
 extern int	rpt_ds_apply		(mrtentry_t *mrt, vifi_t vifi, struct jp_act act,
 					 uint64_t et_want, uint64_t ppt_at);
-extern mrtentry_t *switch_shortest_path	(uint32_t source, uint32_t group);
+extern mrtentry_t *switch_shortest_path	(pim_addr_t source, pim_addr_t group);
 extern void	age_routes		(void);
 /* How long the last pass of it took, and the longest one so far, in
  * microseconds: doc/TODO.org's open question about the countdown timers,
@@ -752,8 +820,8 @@ extern uint32_t	jp_timer_left		(mrtentry_t *mrt);
 /* routesock.c and netlink.c, only one of which is built */
 extern int	init_routesock		(void);
 extern void     routesock_clean         (void);
-extern int	k_req_incoming		(uint32_t source, struct rpfctl *rpfp);
-extern int	k_req_nexthops		(uint32_t source, struct rpf_nexthop *nh, int max);
+extern int	k_req_incoming		(pim_addr_t source, struct rpfctl *rpfp);
+extern int	k_req_nexthops		(pim_addr_t source, struct rpf_nexthop *nh, int max);
 extern int	routing_socket;
 extern int	ifevent_socket;
 extern const char *rpf_backend;
@@ -761,50 +829,50 @@ extern const char *rpf_backend;
 /* rp.c */
 extern void	init_rp_and_bsr		(void);
 extern uint16_t	bootstrap_initial_delay (void);
-extern void	cand_bsr_address_set	(uint32_t addr);
-extern void	cand_rp_address_set	(uint32_t addr);
+extern void	cand_bsr_address_set	(pim_addr_t addr);
+extern void	cand_rp_address_set	(pim_addr_t addr);
 extern rp_grp_entry_t *add_rp_grp_entry (cand_rp_t  **used_cand_rp_list,
                                          grp_mask_t **used_grp_mask_list,
-                                         uint32_t rp_addr,
+                                         pim_addr_t rp_addr,
                                          uint8_t  rp_priority,
                                          uint16_t rp_holdtime,
-                                         uint32_t group_addr,
-                                         uint32_t group_mask,
-                                         uint32_t bsr_hash_mask,
+                                         pim_addr_t group_addr,
+                                         pim_addr_t group_mask,
+                                         pim_addr_t bsr_hash_mask,
                                          uint16_t fragment_tag);
 extern rp_grp_entry_t *add_rp_grp_entry_from (cand_rp_t  **used_cand_rp_list,
                                          grp_mask_t **used_grp_mask_list,
-                                         uint32_t rp_addr,
+                                         pim_addr_t rp_addr,
                                          uint8_t  rp_priority,
                                          uint16_t rp_holdtime,
-                                         uint32_t group_addr,
-                                         uint32_t group_mask,
-                                         uint32_t bsr_hash_mask,
+                                         pim_addr_t group_addr,
+                                         pim_addr_t group_mask,
+                                         pim_addr_t bsr_hash_mask,
                                          uint16_t fragment_tag,
                                          uint8_t  origin);
 extern uint16_t	rp_grp_holdtime		(const rp_grp_entry_t *entry);
 extern void	delete_rp_grp_entry	(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_list,
                                          rp_grp_entry_t *rp_grp_entry_delete);
 extern void	delete_grp_mask		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_list,
-                                         uint32_t group_addr, uint32_t group_mask);
+                                         pim_addr_t group_addr, pim_addr_t group_mask);
 extern void	delete_rp		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_list,
-                                         uint32_t rp_addr);
+                                         pim_addr_t rp_addr);
 extern void	delete_rp_list		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_list);
-extern int	i_am_rp			(uint32_t rp_addr);
-extern rpentry_t *rp_match		(uint32_t group);
-extern rp_grp_entry_t *rp_grp_match	(uint32_t group);
-extern rpentry_t *rp_find		(uint32_t rp_address);
+extern int	i_am_rp			(pim_addr_t rp_addr);
+extern rpentry_t *rp_match		(pim_addr_t group);
+extern rp_grp_entry_t *rp_grp_match	(pim_addr_t group);
+extern rpentry_t *rp_find		(pim_addr_t rp_address);
 extern int	remap_grpentry		(grpentry_t *grpentry_ptr);
 extern int	create_pim_bootstrap_message (char *send_buff, size_t buflen);
-extern int	check_mrtentry_rp	(mrtentry_t *mrtentry_ptr, uint32_t rp_addr);
+extern int	check_mrtentry_rp	(mrtentry_t *mrtentry_ptr, pim_addr_t rp_addr);
 extern void	age_misc		(void);
 
 
 /* trace.c */
 /* u_int is promoted uint8_t */
-extern void	accept_mtrace		(uint32_t src, uint32_t dst, uint32_t group, char *data, u_int no, int datalen);
-extern void	accept_neighbor_request	(uint32_t src, uint32_t dst);
-extern void	accept_neighbor_request2 (uint32_t src, uint32_t dst);
+extern void	accept_mtrace		(pim_addr_t src, pim_addr_t dst, pim_addr_t group, char *data, u_int no, int datalen);
+extern void	accept_neighbor_request	(pim_addr_t src, pim_addr_t dst);
+extern void	accept_neighbor_request2 (pim_addr_t src, pim_addr_t dst);
 
 /* vif.c */
 extern void	init_vifs		(void);
@@ -813,19 +881,24 @@ extern void	stop_all_vifs		(void);
 extern void	check_vif_state		(void);
 extern void	rescan_vifs		(void);
 extern void	rescan_vifs_request	(void);
-extern u_int	vif_secaddrs		(struct ifaddrs *ifap, const char *ifname, uint32_t primary, uint32_t *list);
-extern vifi_t	local_address		(uint32_t src);
+extern u_int	vif_secaddrs		(struct ifaddrs *ifap, const char *ifname, pim_addr_t primary,
+					 pim_addr_t *list, uint8_t *plens);
+extern struct ifaddrs *vif_primary_ifa	(struct ifaddrs *ifap, const char *ifname);
+extern pim_addr_t vif_global_addr	(const struct uvif *v);
+extern int	vif_has_addr		(const struct uvif *v, pim_addr_t addr);
+extern int	rx_ifindex;
+extern vifi_t	local_address		(pim_addr_t src);
 extern vifi_t	find_vif		(int ifi);
-extern vifi_t	find_vif_direct		(uint32_t src);
-extern vifi_t	find_vif_direct_local	(uint32_t src, int rib);
-extern uint32_t	max_local_address	(void);
+extern vifi_t	find_vif_direct		(pim_addr_t src);
+extern vifi_t	find_vif_direct_local	(pim_addr_t src, int rib);
+extern pim_addr_t	max_local_address	(void);
 extern void	age_vifs		(void);
 
 struct rp_hold {
 	struct rp_hold *next;
-	uint32_t	address;
-	uint32_t	group;
-	uint32_t	mask;
+	pim_addr_t	address;
+	pim_addr_t	group;
+	pim_addr_t	mask;
 	uint8_t		priority;
 };
 

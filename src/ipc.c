@@ -340,17 +340,19 @@ static struct ipcmd {
 	{ IPC_RESTART,    "restart", NULL, "Restart and reload .conf file, like SIGHUP"},
 	{ IPC_VERSION,    "version", NULL, "Show daemon version" },
 	{ IPC_STATUS,     "show status", NULL, "Show router status" },
-	{ IPC_SUMMARY,    "show summary", NULL, "Show interface summary, PIM and IGMP" },
-	{ IPC_IGMP_GRP,   "show igmp groups", NULL, "Show IGMP group memberships" },
-	{ IPC_IGMP_IFACE, "show igmp interface", NULL, "Show IGMP interface status" },
-	{ IPC_IGMP,       "show igmp", NULL, "Show interfaces and group memberships" },
+	{ IPC_SUMMARY,    "show summary", NULL, "Show interface summary, PIM and " GMP_NAME },
+	{ IPC_IGMP_GRP,   "show " GMP_KEYWORD " groups", NULL, "Show " GMP_NAME " group memberships" },
+	{ IPC_IGMP_IFACE, "show " GMP_KEYWORD " interface", NULL, "Show " GMP_NAME " interface status" },
+	{ IPC_IGMP,       "show " GMP_KEYWORD, NULL, "Show interfaces and group memberships" },
 	{ IPC_PIM_IFACE,  "show interface", NULL, "Show router interface table" },
 	{ IPC_PIM_ROUTE,  "show mrt", "[detail]", "Show multicast routing table" },
 	{ IPC_PIM_MFC,    "show mfc", NULL, "Show kernel multicast forwarding cache" },
 	{ IPC_PIM_NEIGH,  "show neighbor", "[detail]", "Show router neighbor table" },
 	{ IPC_PIM_RP,     "show rp", NULL, "Show Rendezvous-Point (RP) set" },
 	{ IPC_PIM_CRP,    "show crp", NULL, "Show candidate Rendezvous-Point (CRP) set" },
+#if PIM_IPV == 4
 	{ IPC_AUTORP,     "show autorp", NULL, "Show Auto-RP group-to-RP mappings" },
+#endif
 	{ IPC_BFD,        "show bfd", NULL, "Show BFD sessions with PIM neighbors" },
 	{ IPC_PIM,        "show pim", "[detail]", "Show interfaces, neighbors and routes (default)"},
 
@@ -642,7 +644,7 @@ static size_t group_count(struct uvif *uv)
 
 /* The DR on this interface, our own address when we are it, 0.0.0.0 when
  * there is no neighbor to elect one with yet. */
-static uint32_t dr_addr(struct uvif *uv)
+static pim_addr_t dr_addr(struct uvif *uv)
 {
 	if (uv->uv_flags & VIFF_DR)
 		return uv->uv_lcl_addr;
@@ -650,15 +652,15 @@ static uint32_t dr_addr(struct uvif *uv)
 	if (uv->uv_pim_neighbor_dr)
 		return uv->uv_pim_neighbor_dr->address;
 
-	return 0;
+	return ADDR_ANY;
 }
 
 static int igmp_version(struct uvif *uv)
 {
 	if (uv->uv_flags & VIFF_IGMPV2)
-		return 2;
+		return GMP_VERSION(2);
 
-	return 3;
+	return GMP_VERSION(3);
 }
 
 /* How many group ranges igmp-accept-groups allows here, zero for an
@@ -698,7 +700,7 @@ static int show_neighbor(FILE *fp, struct uvif *uv, pim_nbr_entry_t *n)
 
 	struct ipc_field row[] = {
 		IPC_STR("Interface",      -16, uv->uv_name),
-		IPC_STR("Address",        -15, INET_FMT(n->address)),
+		IPC_STR("Address",        ADDR_COL, INET_FMT(n->address)),
 		IPC_OPT("Priority",	   10, n->dr_prio_present, n->dr_prio),
 		IPC_STR("Mode",		   -9, !(uv->uv_flags & VIFF_DR) &&
 					       uv->uv_pim_neighbor_dr == n ? "DR" : ""),
@@ -714,7 +716,7 @@ static int show_neighbor(FILE *fp, struct uvif *uv, pim_nbr_entry_t *n)
 		for (uint16_t i = 0; i < n->nsecaddrs; i++) {
 			struct ipc_field sec[] = {
 				IPC_STR("Interface",	  -16, uv->uv_name),
-				IPC_STR("Address",	  -15, INET_FMT(n->secaddrs[i])),
+				IPC_STR("Address",	  ADDR_COL, INET_FMT(n->secaddrs[i])),
 				IPC_NA ("Priority",	   10),
 				IPC_STR("Mode",		   -9, "secondary"),
 				IPC_NA ("Uptime/Expires", -28),
@@ -771,11 +773,11 @@ static void show_interface(FILE *fp, struct uvif *uv)
 	struct ipc_field row[] = {
 		IPC_STR("Interface",   -16, uv->uv_name),
 		IPC_STR("State",	-8, ifstate(uv)),
-		IPC_STR("Address",     -15, INET_FMT(uv->uv_lcl_addr)),
+		IPC_STR("Address",     ADDR_COL, INET_FMT(uv->uv_lcl_addr)),
 		IPC_NUM("Priority",     10, uv->uv_dr_prio),
 		IPC_NUM("Hello",	 5, pim_timer_hello_interval),
 		IPC_NUM("Nbr",		 3, nbr_count(uv)),
-		IPC_STR("DR Address",  -15, INET_FMT(dr_addr(uv))),
+		IPC_STR("DR Address",  ADDR_COL, INET_FMT(dr_addr(uv))),
 		IPC_OPT("DR Priority",  11, known, prio),
 		IPC_END
 	};
@@ -797,7 +799,7 @@ static int show_summary(FILE *fp)
 	ipc_table(fp, "Interface Summary", "summary");
 
 	for (vifi = 0, uv = uvifs; vifi < numvifs; vifi++, uv++) {
-		char querier[20];
+		char querier[MAX_INET_BUF_LEN];
 
 		/* The register vif has neither neighbors nor memberships */
 		if (uv->uv_flags & VIFF_REGISTER)
@@ -806,11 +808,11 @@ static int show_summary(FILE *fp)
 		struct ipc_field row[] = {
 			IPC_STR("Interface",  -16, uv->uv_name),
 			IPC_STR("State",       -8, ifstate(uv)),
-			IPC_STR("Address",    -15, INET_FMT(uv->uv_lcl_addr)),
+			IPC_STR("Address",    ADDR_COL, INET_FMT(uv->uv_lcl_addr)),
 			IPC_NUM("Nbrs",		4, nbr_count(uv)),
-			IPC_STR("DR Address", -15, INET_FMT(dr_addr(uv))),
-			IPC_NUM("IGMP",		4, igmp_version(uv)),
-			IPC_STR("Querier",    -15, igmp_querier(uv, querier, sizeof(querier))),
+			IPC_STR("DR Address", ADDR_COL, INET_FMT(dr_addr(uv))),
+			IPC_NUM(GMP_NAME,		4, igmp_version(uv)),
+			IPC_STR("Querier",    ADDR_COL, igmp_querier(uv, querier, sizeof(querier))),
 			IPC_NUM("Groups",	6, group_count(uv)),
 			IPC_END
 		};
@@ -875,7 +877,7 @@ static int show_rp(FILE *fp)
 
 			struct ipc_field row[] = {
 				IPC_STR("Group Address", -16, NETNAME(grp->group_addr, grp->group_mask)),
-				IPC_STR("RP Address",	 -15, INET_FMT(rp_grp->rp->rpentry->address)),
+				IPC_STR("RP Address",	 ADDR_COL, INET_FMT(rp_grp->rp->rpentry->address)),
 				IPC_NUM("Prio",		   4, rp_grp->priority),
 				IPC_STR("Holdtime",	   8, htstr),
 				IPC_STR("Type",		  -7, type),
@@ -913,7 +915,7 @@ static int show_crp(FILE *fp)
 
 		struct ipc_field row[] = {
 			IPC_STR("Group Address", -16, NETNAME(grp->group_addr, grp->group_mask)),
-			IPC_STR("RP Address",	 -15, INET_FMT(entry->address)),
+			IPC_STR("RP Address",	 ADDR_COL, INET_FMT(entry->address)),
 			IPC_NUM("Prio",		   4, rp_grp->priority),
 			IPC_STR("Holdtime",	   8, buf),
 			IPC_STR("Expires",	  -8, PIM_HELLO_HOLDTIME_FOREVER == rp_grp_holdtime(rp_grp)
@@ -1069,9 +1071,9 @@ static int show_pim_mrt(FILE *fp)
 			}
 
 			struct ipc_field row[] = {
-				IPC_STR("Source",     -15, "ANY"),
-				IPC_STR("Group",      -15, INET_FMT(g->group)),
-				IPC_STR("RP Address", -15, IN_PIM_SSM_RANGE(g->group)
+				IPC_STR("Source",     ADDR_COL, "ANY"),
+				IPC_STR("Group",      ADDR_COL, INET_FMT(g->group)),
+				IPC_STR("RP Address", ADDR_COL, IN_PIM_SSM_RANGE(g->group)
 					? "SSM"
 					: (g->active_rp_grp
 					   ? INET_FMT(g->rpaddr)
@@ -1089,9 +1091,9 @@ static int show_pim_mrt(FILE *fp)
 				number_of_cache_mirrors++;
 
 			struct ipc_field row[] = {
-				IPC_STR("Source",     -15, INET_FMT(r->source->address)),
-				IPC_STR("Group",      -15, INET_FMT(g->group)),
-				IPC_STR("RP Address", -15, IN_PIM_SSM_RANGE(g->group)
+				IPC_STR("Source",     ADDR_COL, INET_FMT(r->source->address)),
+				IPC_STR("Group",      ADDR_COL, INET_FMT(g->group)),
+				IPC_STR("RP Address", ADDR_COL, IN_PIM_SSM_RANGE(g->group)
 					? "SSM"
 					: (g->active_rp_grp
 					   ? INET_FMT(g->rpaddr)
@@ -1157,8 +1159,8 @@ static u_int dump_mfc(FILE *fp, mrtentry_t *r)
 		have = !k_get_sg_cnt(udp_socket, kc->source, kc->group, &cnt);
 
 		struct ipc_field row[] = {
-			IPC_STR("Source", -15, INET_FMT(kc->source)),
-			IPC_STR("Group",  -15, INET_FMT(kc->group)),
+			IPC_STR("Source", ADDR_COL, INET_FMT(kc->source)),
+			IPC_STR("Group",  ADDR_COL, INET_FMT(kc->group)),
 			IPC_STR("Iif",	  -15, r->incoming < numvifs ? uvifs[r->incoming].uv_name : "---"),
 			IPC_OPT("Packets", 10, have, cnt.pktcnt),
 			IPC_OPT("Bytes",   10, have, cnt.bytecnt),
@@ -1216,7 +1218,7 @@ static int show_status(FILE *fp)
 	if (!json)
 		fprintf(fp, "PIM Daemon Status=\n");
 
-	MASK_TO_MASKLEN(curr_bsr_hash_mask, len);
+	len = addr_masklen(curr_bsr_hash_mask);
 
 	ipc_section(fp, "Elected BSR");
 	ipc_kv_str(fp, "Address", INET_FMT(curr_bsr_address));
@@ -1266,20 +1268,24 @@ static int show_status(FILE *fp)
 	ipc_kv_secs(fp, "Join/Prune Interval", PIM_JOIN_PRUNE_PERIOD);
 	ipc_kv_secs(fp, "Hello Interval", pim_timer_hello_interval);
 	ipc_kv_secs(fp, "Hello Holdtime", pim_timer_hello_holdtime);
-	ipc_kv_secs(fp, "IGMP query interval", igmp_query_interval);
-	ipc_kv_secs(fp, "IGMP querier timeout", igmp_querier_timeout);
+	ipc_kv_secs(fp, GMP_NAME " query interval", igmp_query_interval);
+	ipc_kv_secs(fp, GMP_NAME " querier timeout", igmp_querier_timeout);
 	ipc_kv_limit(fp, "RPT Prune entries", rpt_prune_entries, rpt_prune_limit);
 	ipc_kv_num(fp, "Route ageing usec", route_ageing_usec);
 	ipc_kv_num(fp, "Route ageing peak", route_ageing_peak_usec);
 	ipc_kv_limit(fp, "Local (S,G) entries", local_sg_entries, local_sg_limit);
 	ipc_kv_limit(fp, "Register (S,G) state", register_sg_entries, register_sg_limit);
+#if PIM_IPV == 4
 	ipc_kv_limit(fp, "Auto-RP mappings", autorp_entries, autorp_limit);
+#endif
 	ipc_kv_limit(fp, "RP set group ranges", rp_set_entries, rp_set_limit);
 	dump_cand_rp_prefixes(fp);
 	dump_ssm_ranges(fp);
 	dump_reg_acl(fp);
 	dump_crp_acl(fp);
+#if PIM_IPV == 4
 	dump_autorp_acl(fp);
+#endif
 	dump_anycast_rp(fp);
 	ipc_kv_str(fp, "SPT Threshold", spt_threshold.mode == SPT_INF ? "Disabled" : "Enabled");
 	if (spt_threshold.mode != SPT_INF) {
@@ -1302,7 +1308,7 @@ static int show_igmp_groups(FILE *fp)
 	struct uvif *uv;
 	vifi_t vifi;
 
-	ipc_table(fp, "IGMP Group Membership Table", "igmp_group");
+	ipc_table(fp, GMP_NAME " Group Membership Table", GMP_KEYWORD "_group");
 
 	for (vifi = 0, uv = uvifs; vifi < numvifs; vifi++, uv++) {
 		for (group = uv->uv_groups; group; group = group->al_next) {
@@ -1320,11 +1326,11 @@ static int show_igmp_groups(FILE *fp)
 			do {
 				struct ipc_field row[] = {
 					IPC_STR("Interface",	 -16, uv->uv_name),
-					IPC_STR("Group",	 -15, INET_FMT(group->al_addr)),
-					IPC_STR("Source",	 -15, source ? INET_FMT(source->al_addr) : "ANY"),
-					IPC_STR("Last Reported", -15, INET_FMT(group->al_reporter)),
+					IPC_STR("Group",	 ADDR_COL, INET_FMT(group->al_addr)),
+					IPC_STR("Source",	 ADDR_COL, source ? INET_FMT(source->al_addr) : "ANY"),
+					IPC_STR("Last Reported", ADDR_COL, INET_FMT(group->al_reporter)),
 					IPC_NUM("Timeout",	   7, source ? source->al_timer : group->al_timer),
-					IPC_NUM("Version",	   7, group->al_pv),
+					IPC_NUM("Version",	   7, GMP_VERSION(group->al_pv)),
 					IPC_END
 				};
 
@@ -1346,7 +1352,7 @@ static int show_igmp_iface(FILE *fp)
 	struct uvif *uv;
 	vifi_t vifi;
 
-	ipc_table(fp, "IGMP Interface Table", "igmp_interface");
+	ipc_table(fp, GMP_NAME " Interface Table", GMP_KEYWORD "_interface");
 
 	for (vifi = 0, uv = uvifs; vifi < numvifs; vifi++, uv++) {
 		/* The register_vif is never used for IGMP messages */
@@ -1358,7 +1364,7 @@ static int show_igmp_iface(FILE *fp)
 		struct ipc_field row[] = {
 			IPC_STR("Interface", -16, uv->uv_name),
 			IPC_STR("State",      -8, ifstate(uv)),
-			IPC_STR("Querier",   -15, igmp_querier(uv, querier, sizeof(querier))),
+			IPC_STR("Querier",   ADDR_COL, igmp_querier(uv, querier, sizeof(querier))),
 			IPC_OPT("Timeout",     7, uv->uv_querier,
 				uv->uv_querier ? igmp_querier_timeout - uv->uv_querier->al_timer : 0),
 			IPC_NUM("Version",     7, igmp_version(uv)),
@@ -1387,6 +1393,7 @@ static int show_igmp(FILE *fp)
 	return rc;
 }
 
+#if PIM_IPV == 4
 /* What Auto-RP has said, which the RP table above cannot show: a denied
  * prefix has no RP to put in a row, and nothing else says which agent a
  * mapping came from or when it stops being believed. */
@@ -1394,6 +1401,7 @@ static int show_autorp(FILE *fp)
 {
 	return dump_autorp(fp, detail);
 }
+#endif
 
 static int show_version(FILE *fp)
 {
@@ -1575,9 +1583,11 @@ void ipc_handle(int sd)
 		ipc_show(client, show_crp, cmd, sizeof(cmd));
 		break;
 
+#if PIM_IPV == 4
 	case IPC_AUTORP:
 		ipc_show(client, show_autorp, cmd, sizeof(cmd));
 		break;
+#endif
 
 	case IPC_BFD:
 		ipc_show(client, dump_bfd, cmd, sizeof(cmd));

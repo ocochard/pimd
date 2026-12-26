@@ -69,7 +69,10 @@
 
 #include SOURCE
 #include "pim_parse.c"
+#if PIM_IPV == 4
 #include "autorp_parse.c"
+#endif
+#include "addr.h"
 
 uint32_t nondet_uint32_t(void);
 uint16_t nondet_uint16_t(void);
@@ -103,9 +106,27 @@ static uint8_t *message(size_t body, struct pim_writer *w)
     return buf;
 }
 
+/* Each bit of the group the mask length covers, and none behind it */
+static pim_addr_t masked(pim_addr_t group, uint8_t masklen)
+{
+    uint8_t a[sizeof(group)];
+    unsigned i;
+
+    memcpy(a, &group, sizeof(a));
+    for (i = 0; i < sizeof(a); i++) {
+	if (masklen <= i * 8)
+	    a[i] = 0;
+	else if (masklen < i * 8 + 8)
+	    a[i] = (uint8_t)(a[i] & (0xff00 >> (masklen - i * 8)));
+    }
+    memcpy(&group, a, sizeof(group));
+
+    return group;
+}
+
 void proof_rt_register_stop(void)
 {
-    uint32_t group = nondet_uint32_t(), source = nondet_uint32_t();
+    pim_addr_t group = nondet_pim_addr_t(), source = nondet_pim_addr_t();
     const size_t body = PIM_ENCODE_GRP_ADDR_LEN + PIM_ENCODE_UNI_ADDR_LEN;
     struct pim_writer w;
     pim_sg_msg_t rs;
@@ -117,15 +138,15 @@ void proof_rt_register_stop(void)
 
     __CPROVER_assert(pim_parse_register_stop(buf, sizeof(pim_header_t) + body, &rs) == PIM_SG_OK,
 		     "the decoder takes what the encoder wrote");
-    __CPROVER_assert(rs.group == group, "the group comes back");
-    __CPROVER_assert(rs.source == source, "the source comes back");
+    __CPROVER_assert(addr_eq(rs.group, group), "the group comes back");
+    __CPROVER_assert(addr_eq(rs.source, source), "the source comes back");
 
     free(buf);
 }
 
 void proof_rt_assert(void)
 {
-    uint32_t group = nondet_uint32_t(), source = nondet_uint32_t();
+    pim_addr_t group = nondet_pim_addr_t(), source = nondet_pim_addr_t();
     uint32_t pref = nondet_uint32_t(), metric = nondet_uint32_t();
     const size_t body = PIM_ENCODE_GRP_ADDR_LEN + PIM_ENCODE_UNI_ADDR_LEN + 8;
     struct pim_writer w;
@@ -138,19 +159,29 @@ void proof_rt_assert(void)
 
     __CPROVER_assert(pim_parse_assert(buf, sizeof(pim_header_t) + body, &as) == PIM_SG_OK,
 		     "the decoder takes what the encoder wrote");
-    __CPROVER_assert(as.group == group, "the group comes back");
-    __CPROVER_assert(as.source == source, "the source comes back");
+    __CPROVER_assert(addr_eq(as.group, group), "the group comes back");
+    __CPROVER_assert(addr_eq(as.source, source), "the source comes back");
     __CPROVER_assert(as.preference == pref, "the preference comes back, RPT bit and all");
     __CPROVER_assert(as.metric == metric, "the metric comes back");
 
     free(buf);
 }
 
+/* What is behind the dummy IP header, and where the checksum of sec. 4.9.3
+ * is: in the IPv4 header, or in the PIM header behind an IPv6 one */
+#if PIM_IPV == 4
+#define NULL_PIMLEN	0
+#define NULL_OFF_SUM	IP_OFF_SUM
+#else
+#define NULL_PIMLEN	IP_NULL_PIMLEN
+#define NULL_OFF_SUM	(IP_HDR_MINLEN + 2)
+#endif
+
 void proof_rt_null_register(void)
 {
-    uint32_t group = nondet_uint32_t(), source = nondet_uint32_t();
+    pim_addr_t group = nondet_pim_addr_t(), source = nondet_pim_addr_t();
     uint8_t ttl = nondet_uint8_t(), c0 = nondet_uint8_t(), c1 = nondet_uint8_t();
-    const size_t body = sizeof(pim_register_t) + IP_HDR_MINLEN;
+    const size_t body = sizeof(pim_register_t) + IP_HDR_MINLEN + NULL_PIMLEN;
     struct pim_writer w;
     uint8_t *buf, *hdr;
     pim_reg_t reg;
@@ -163,33 +194,34 @@ void proof_rt_null_register(void)
 
     /* The sender's checksum, any that is not zero */
     __CPROVER_assume(c0 | c1);
-    hdr[IP_OFF_SUM] = c0;
-    hdr[IP_OFF_SUM + 1] = c1;
+    hdr[NULL_OFF_SUM] = c0;
+    hdr[NULL_OFF_SUM + 1] = c1;
 
     __CPROVER_assert(pim_parse_register(buf, sizeof(pim_header_t) + body, &reg) == PIM_REG_OK,
 		     "the decoder takes what the encoder wrote");
     __CPROVER_assert(reg.is_null, "the N bit comes back");
-    __CPROVER_assert(reg.inner_version == IP_HDR_V4, "so does the version");
-    __CPROVER_assert(reg.inner_len == IP_HDR_MINLEN, "and the total length");
-    __CPROVER_assert(reg.null_hlen == IP_HDR_MINLEN, "and the header length the checksum covers");
-    __CPROVER_assert(reg.inner_src == source, "the source comes back");
-    __CPROVER_assert(reg.inner_grp == group, "the group comes back");
+    __CPROVER_assert(reg.inner_version == IP_HDR_VERSION, "so does the version");
+    __CPROVER_assert(reg.inner_len == IP_HDR_MINLEN + NULL_PIMLEN, "and the total length");
+    __CPROVER_assert(reg.null_hlen == (PIM_IPV == 4 ? IP_HDR_MINLEN : NULL_PIMLEN), "and the length the checksum covers");
+    __CPROVER_assert(addr_eq(reg.inner_src, source), "the source comes back");
+    __CPROVER_assert(addr_eq(reg.inner_grp, group), "the group comes back");
     __CPROVER_assert(hdr[IP_OFF_PROTO] == IPPROTO_PIM, "the protocol is PIM's");
     __CPROVER_assert(hdr[IP_OFF_TTL] == ttl, "the TTL is the one asked for");
 
     free(buf);
 }
 
-#ifndef CRP_MAX
-#define CRP_MAX 3
-#endif
+/* Any number of prefixes up to CRP_MAX, or with IPv6 that many: a count the
+ * checker chooses makes the length of the message symbolic, and with these
+ * addresses even one of them runs past the memory limit */
+#define CRP_MAX		(PIM_IPV == 4 ? 3 : 2)
 
 void proof_rt_crp(void)
 {
-    uint8_t priority = nondet_uint8_t(), n = nondet_uint8_t();
+    uint8_t priority = nondet_uint8_t(), n = PIM_IPV == 4 ? nondet_uint8_t() : CRP_MAX;
     uint16_t holdtime = nondet_uint16_t();
-    uint32_t rp = nondet_uint32_t();
-    uint32_t group[CRP_MAX];
+    pim_addr_t rp = nondet_pim_addr_t();
+    pim_addr_t group[CRP_MAX];
     uint8_t masklen[CRP_MAX];
     struct pim_writer w;
     pim_encod_grp_addr_t ega;
@@ -204,9 +236,9 @@ void proof_rt_crp(void)
     buf = message(body, &w);
     __CPROVER_assert(pim_encode_crp_hdr(&w, priority, holdtime, rp, &cnt), "the header fits");
     for (i = 0; i < n; i++) {
-	group[i] = nondet_uint32_t();
+	group[i] = nondet_pim_addr_t();
 	masklen[i] = nondet_uint8_t();
-	__CPROVER_assume(masklen[i] <= 32);
+	__CPROVER_assume(masklen[i] <= PIM_ADDR_BITS);
 	__CPROVER_assert(pim_encode_crp_prefix(&w, group[i], masklen[i]), "each prefix fits");
     }
     __CPROVER_assert(w.left == 0, "and they fill the message");
@@ -217,15 +249,12 @@ void proof_rt_crp(void)
     __CPROVER_assert(crp.prefix_cnt == n && crp.num_prefixes == n, "every prefix is counted and there");
     __CPROVER_assert(crp.priority == priority, "the priority comes back");
     __CPROVER_assert(crp.holdtime == holdtime, "the holdtime comes back");
-    __CPROVER_assert(crp.rp == rp, "the RP comes back");
+    __CPROVER_assert(addr_eq(crp.rp, rp), "the RP comes back");
 
     for (i = 0; i < n; i++) {
-	uint32_t mask;
-
 	pim_crp_prefix(&crp, i, &ega);
-	mask = masklen[i] ? htonl(0xffffffffu << (32 - masklen[i])) : 0;
 	__CPROVER_assert(ega.masklen == masklen[i], "each mask length comes back");
-	__CPROVER_assert(ega.mcast_addr == (group[i] & mask), "each group comes back, masked");
+	__CPROVER_assert(addr_eq(ega.mcast_addr, masked(group[i], masklen[i])), "each group comes back, masked");
     }
 
     free(buf);
@@ -240,14 +269,14 @@ static void rt_hello(size_t nsec)
 {
     uint16_t holdtime = nondet_uint16_t(), prop = nondet_uint16_t(), over = nondet_uint16_t();
     uint32_t dr_prio = nondet_uint32_t(), genid = nondet_uint32_t();
-    uint32_t sec[1];
+    pim_addr_t sec[1];
     pim_hello_opts_t opts;
     struct pim_writer w;
     uint8_t *buf;
     size_t body, i;
 
     __CPROVER_assume(!(prop & PIM_LAN_PRUNE_DELAY_T_BIT));
-    sec[0] = nondet_uint32_t();
+    sec[0] = nondet_pim_addr_t();
 
     body = 3 * 2 + 4 * 2 + 2 * (4 + 4) + (nsec ? 4 + nsec * PIM_ENCODE_UNI_ADDR_LEN : 0);
     buf = message(body, &w);
@@ -266,7 +295,7 @@ static void rt_hello(size_t nsec)
     __CPROVER_assert(!opts.addr_list_refused, "the Address List is taken");
     __CPROVER_assert(opts.addr_list_len == nsec * PIM_ENCODE_UNI_ADDR_LEN, "every secondary address is there");
     for (i = 0; i < nsec; i++)
-	__CPROVER_assert(pim_hello_addr(&opts, (uint16_t)i) == sec[i], "and comes back");
+	__CPROVER_assert(addr_eq(pim_hello_addr(&opts, (uint16_t)i), sec[i]), "and comes back");
 
     free(buf);
 }
@@ -283,7 +312,7 @@ void proof_rt_hello_addr(void)
 
 /* One source entry, encoded the way the senders encode them, into a list
  * of its own that the group set copies */
-static void jp_entry(uint8_t *entry, uint32_t addr, uint8_t flags)
+static void jp_entry(uint8_t *entry, pim_addr_t addr, uint8_t flags)
 {
     struct pim_writer w;
 
@@ -293,8 +322,8 @@ static void jp_entry(uint8_t *entry, uint32_t addr, uint8_t flags)
 
 void proof_rt_jp(void)
 {
-    uint32_t upstream = nondet_uint32_t(), group = nondet_uint32_t();
-    uint32_t jsrc = nondet_uint32_t(), psrc = nondet_uint32_t(), mask;
+    pim_addr_t upstream = nondet_pim_addr_t(), group = nondet_pim_addr_t();
+    pim_addr_t jsrc = nondet_pim_addr_t(), psrc = nondet_pim_addr_t();
     uint16_t holdtime = nondet_uint16_t();
     uint8_t masklen = nondet_uint8_t(), jflags = nondet_uint8_t(), pflags = nondet_uint8_t();
     uint8_t join[PIM_ENCODE_SRC_ADDR_LEN], prune[PIM_ENCODE_SRC_ADDR_LEN];
@@ -305,7 +334,7 @@ void proof_rt_jp(void)
     pim_jp_t jp;
     uint8_t *buf, *num_groups;
 
-    __CPROVER_assume(masklen <= 32);
+    __CPROVER_assume(masklen <= PIM_ADDR_BITS);
     jp_entry(join, jsrc, jflags);
     jp_entry(prune, psrc, pflags);
 
@@ -318,20 +347,19 @@ void proof_rt_jp(void)
 
     __CPROVER_assert(pim_parse_jp(buf, sizeof(pim_header_t) + body, &jp) == PIM_JP_OK,
 		     "the decoder takes what the encoder wrote");
-    __CPROVER_assert(jp.upstream == upstream, "the upstream neighbor comes back");
+    __CPROVER_assert(addr_eq(jp.upstream, upstream), "the upstream neighbor comes back");
     __CPROVER_assert(jp.holdtime == holdtime, "the holdtime comes back");
     __CPROVER_assert(jp.num_groups == 1, "the group count comes back");
 
     pim_jp_group(jp.groups, &grp);
-    mask = masklen ? htonl(0xffffffffu << (32 - masklen)) : 0;
-    __CPROVER_assert(grp.group == (group & mask) && grp.masklen == masklen, "the group comes back, masked");
+    __CPROVER_assert(addr_eq(grp.group, masked(group, masklen)) && grp.masklen == masklen, "the group comes back, masked");
     __CPROVER_assert(grp.num_j == 1 && grp.num_p == 1, "both counts come back");
 
     pim_jp_source(&grp, 0, &src);
-    __CPROVER_assert(src.addr == jsrc && src.flags == jflags && src.masklen == SINGLE_SRC_MSKLEN,
+    __CPROVER_assert(addr_eq(src.addr, jsrc) && src.flags == jflags && src.masklen == SINGLE_SRC_MSKLEN,
 		     "the joined source comes back, flags and all");
     pim_jp_source(&grp, 1, &src);
-    __CPROVER_assert(src.addr == psrc && src.flags == pflags && src.masklen == SINGLE_SRC_MSKLEN,
+    __CPROVER_assert(addr_eq(src.addr, psrc) && src.flags == pflags && src.masklen == SINGLE_SRC_MSKLEN,
 		     "the pruned source comes back after it");
 
     free(buf);
@@ -339,7 +367,7 @@ void proof_rt_jp(void)
 
 void proof_rt_bsr(void)
 {
-    uint32_t bsr_addr = nondet_uint32_t(), group = nondet_uint32_t(), rp_addr = nondet_uint32_t(), mask;
+    pim_addr_t bsr_addr = nondet_pim_addr_t(), group = nondet_pim_addr_t(), rp_addr = nondet_pim_addr_t();
     uint16_t tag = nondet_uint16_t(), holdtime = nondet_uint16_t();
     uint8_t hash = nondet_uint8_t(), prio = nondet_uint8_t(), masklen = nondet_uint8_t();
     uint8_t rp_prio = nondet_uint8_t();
@@ -350,7 +378,7 @@ void proof_rt_bsr(void)
     pim_bsr_t bsr;
     uint8_t *buf;
 
-    __CPROVER_assume(hash <= 32 && masklen <= 32);
+    __CPROVER_assume(hash <= PIM_ADDR_BITS && masklen <= PIM_ADDR_BITS);
 
     buf = message(body, &w);
     __CPROVER_assert(pim_encode_bsr_hdr(&w, tag, hash, prio, bsr_addr), "the header fits");
@@ -363,23 +391,23 @@ void proof_rt_bsr(void)
     __CPROVER_assert(bsr.frag_tag == tag, "the fragment tag comes back");
     __CPROVER_assert(bsr.hash_masklen == hash, "the hash mask length comes back");
     __CPROVER_assert(bsr.priority == prio, "the BSR priority comes back");
-    __CPROVER_assert(bsr.bsr == bsr_addr, "the BSR comes back");
+    __CPROVER_assert(addr_eq(bsr.bsr, bsr_addr), "the BSR comes back");
     __CPROVER_assert(bsr.num_sets == 1, "the group set is there");
 
     pim_bsr_group(bsr.sets, &grp);
-    mask = masklen ? htonl(0xffffffffu << (32 - masklen)) : 0;
-    __CPROVER_assert(grp.grp.mcast_addr == (group & mask) && grp.grp.masklen == masklen,
+    __CPROVER_assert(addr_eq(grp.grp.mcast_addr, masked(group, masklen)) && grp.grp.masklen == masklen,
 		     "the range comes back, masked");
     __CPROVER_assert(grp.rp_count == 1 && grp.frag_rp_count == 1, "both counts come back");
 
     pim_bsr_rp(&grp, 0, &rp);
-    __CPROVER_assert(rp.addr == rp_addr, "the RP comes back");
+    __CPROVER_assert(addr_eq(rp.addr, rp_addr), "the RP comes back");
     __CPROVER_assert(rp.holdtime == holdtime, "its holdtime comes back");
     __CPROVER_assert(rp.priority == rp_prio, "its priority comes back");
 
     free(buf);
 }
 
+#if PIM_IPV == 4
 /*
  * An Auto-RP message is a UDP payload, so there is no PIM header in front
  * of it: the buffer is the message.  Two shapes, written out rather than
@@ -468,3 +496,4 @@ void proof_rt_autorp_empty(void)
 {
     rt_autorp(0);
 }
+#endif /* PIM_IPV, pim6d has no Auto-RP */

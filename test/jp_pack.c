@@ -64,13 +64,13 @@ static int nmsgs;
 
 static int failed;
 
-void __wrap_send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len);
+void __wrap_send_pim(char *buf, struct uvif *v, pim_addr_t dst, int type, size_t len);
 
-void __wrap_send_pim(char *buf, uint32_t src, uint32_t dst, int type, size_t len)
+void __wrap_send_pim(char *buf, struct uvif *v, pim_addr_t dst, int type, size_t len)
 {
     size_t whole = sizeof(pim_header_t) + len;
 
-    (void)src;
+    (void)v;
     (void)dst;
 
     if (type != PIM_JOIN_PRUNE)

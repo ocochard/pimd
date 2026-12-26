@@ -39,8 +39,8 @@
  * where the local metric wins and 0 (FALSE) where it does not, which is
  * also the answer for two equal metrics from the same address.
  */
-int compare_metrics(uint32_t local_preference, uint32_t local_metric, uint32_t local_address,
-		    uint32_t remote_preference, uint32_t remote_metric, uint32_t remote_address)
+int compare_metrics(uint32_t local_preference, uint32_t local_metric, pim_addr_t local_address,
+		    uint32_t remote_preference, uint32_t remote_metric, pim_addr_t remote_address)
 {
     if (remote_preference > local_preference)
 	return 1;
@@ -54,7 +54,7 @@ int compare_metrics(uint32_t local_preference, uint32_t local_metric, uint32_t l
     if (remote_metric < local_metric)
 	return 0;
 
-    if (ntohl(local_address) > ntohl(remote_address))
+    if (addr_gt(local_address, remote_address))
 	return 1;
 
     return 0;
@@ -75,8 +75,8 @@ int compare_metrics(uint32_t local_preference, uint32_t local_metric, uint32_t l
 int assert_decide(const struct assert_view *v)
 {
     uint32_t rptbit = v->pref & PIM_ASSERT_RPT_BIT;
-    int winner = v->winner != 0 && v->is_winner;
-    int loser  = v->winner != 0 && !v->is_winner;
+    int winner = !addr_is_any(v->winner) && v->is_winner;
+    int loser  = !addr_is_any(v->winner) && !v->is_winner;
 
     /* AssertTrackingDesired, as pimd approximates it: join state, local
      * membership, assert state or the interface being upstream */
@@ -87,7 +87,7 @@ int assert_decide(const struct assert_view *v)
 	if (v->has_state && loser) {
 	    /* "I am Assert Loser".  Only the current winner can take us out
 	     * of it, and a preferred Assert from anyone can replace it. */
-	    if (v->src == v->winner) {
+	    if (addr_eq(v->src, v->winner)) {
 		/* Inferior to our own metric, an AssertCancel included: back
 		 * to NoInfo, and Join/Prune operates again.  Neither machine
 		 * asks for the RPT bit here, sec. 4.6.4. */
@@ -171,7 +171,7 @@ int assert_decide(const struct assert_view *v)
 	 * bit below refused it for an (S,G) entry before it was looked at,
 	 * which left RPF'(S,G) naming a router that had said it would stop
 	 * forwarding, until Assert_Time.  test/cbmc/assert.c found it. */
-	if (loser && v->src == v->winner &&
+	if (loser && addr_eq(v->src, v->winner) &&
 	    v->pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 	    v->metric == PIM_ASSERT_INFINITE_METRIC)
 	    return ASSERT_ACT_CLEAR;
@@ -197,10 +197,10 @@ int assert_decide(const struct assert_view *v)
 	if (!v->has_upstream || !v->has_state)
 	    return ASSERT_ACT_NONE;
 
-	if (v->winner != 0) {
+	if (!addr_is_any(v->winner)) {
 	    if (compare_metrics(v->win_pref, v->win_metric, v->winner,
 				v->pref, v->metric, v->src)) {
-		if (v->src != v->winner)
+		if (!addr_eq(v->src, v->winner))
 		    return ASSERT_ACT_NONE;
 
 		/* The winner's Assert, worse than the one it won with.  Here
@@ -213,7 +213,7 @@ int assert_decide(const struct assert_view *v)
 	    }
 
 	    /* Its Assert again, A2 */
-	    if (v->src == v->winner)
+	    if (addr_eq(v->src, v->winner))
 		return ASSERT_ACT_STORE;
 	} else if (v->pref == PIM_ASSERT_INFINITE_PREFERENCE &&
 		   v->metric == PIM_ASSERT_INFINITE_METRIC) {

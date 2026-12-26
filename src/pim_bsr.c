@@ -57,7 +57,7 @@ static int group_range_ok          (const pim_encod_grp_addr_t *grp);
  */
 static int encoded_addr_ok(uint8_t family, uint8_t etype)
 {
-    return family == ADDRF_IPv4 && etype == ADDRT_IPv4;
+    return family == PIM_ADDRF && etype == ADDRT_NATIVE;
 }
 
 /*
@@ -81,7 +81,7 @@ static int group_range_ok(const pim_encod_grp_addr_t *grp)
     return !(grp->reserved & (EGADDR_B_BIT | EGADDR_Z_BIT));
 }
 
-int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
+int receive_pim_bootstrap(pim_addr_t src, pim_addr_t dst, char *msg, size_t len)
 {
     pim_bsr_t             bsr;
     pim_bsr_grp_t         gset;
@@ -93,24 +93,24 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
     uint16_t              new_bsr_fragment_tag;
     uint8_t               new_bsr_hash_masklen;
     uint8_t               new_bsr_priority;
-    uint32_t              new_bsr_address;
+    pim_addr_t              new_bsr_address;
     struct rpfctl        rpfc;
     pim_nbr_entry_t      *n, *rpf_neighbor __attribute__((unused));
-    uint32_t              neighbor_addr;
+    pim_addr_t              neighbor_addr;
     vifi_t               vifi, incoming = NO_VIF;
     pim_encod_grp_addr_t curr_group_addr;
     uint8_t               curr_rp_count;
     uint8_t               curr_frag_rp_count;
     uint8_t               i;
-    uint32_t              curr_group_mask;
-    uint32_t              prefix_h;
+    pim_addr_t              curr_group_mask;
+    pim_addr_t            prefix;
     grp_mask_t           *grp_mask;
     grp_mask_t           *grp_mask_next;
     rp_grp_entry_t       *grp_rp;
     rp_grp_entry_t       *grp_rp_next;
 
     /* Checksum */
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(src, dst, msg, len))
 	return FALSE;
 
     if (find_vif_direct(src) == NO_VIF) {
@@ -174,7 +174,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
      */
     if ((curr_bsr_priority > new_bsr_priority) ||
 	((curr_bsr_priority == new_bsr_priority)
-	 && (ntohl(curr_bsr_address) > ntohl(new_bsr_address)))) {
+	 && (addr_gt(curr_bsr_address, new_bsr_address)))) {
 	/* The message's BSR is less preferred than the current BSR */
 	return FALSE;  /* Ignore the received BSR message */
     }
@@ -184,7 +184,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	      INET_FMT(new_bsr_address), new_bsr_priority);
 
     /* Check the iif, if this was PIM-ROUTERS multicast */
-    if (dst == allpimrouters_group) {
+    if (addr_eq(dst, allpimrouters_group)) {
 	if (no_forward) {
 	    /* RFC 5059 sec. 3.5.1: the No-Forward bit is what waives the
 	     * RPF check, this being the refresh a DR hands a router that
@@ -210,12 +210,12 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	}
 
 	rpf_lookup(new_bsr_address, &rpfc);
-	if (rpfc.iif == NO_VIF || rpfc.rpfneighbor.s_addr == INADDR_ANY_N) {
+	if (rpfc.iif == NO_VIF || addr_is_any(rpfc.rpfneighbor)) {
 	    /* coudn't find a route to the BSR */
 	    return FALSE;
 	}
 
-	neighbor_addr = rpfc.rpfneighbor.s_addr;
+	neighbor_addr = rpfc.rpfneighbor;
 	incoming = rpfc.iif;
 	if (uvifs[incoming].uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
 	    return FALSE;	/* Shoudn't arrive on that interface */
@@ -223,11 +223,12 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	/* Find the upstream router */
 	n = find_pim_nbr_nexthop(incoming, neighbor_addr);
 	rpf_neighbor = n;
-	if (!n || n->address != src)
+	if (!n || !addr_eq(n->address, src))
 	    return FALSE;	/* Sender of this message is not the RPF neighbor */
 
     } else {
-	if (local_address(dst) == NO_VIF) {
+	incoming = local_address(dst);
+	if (incoming == NO_VIF) {
 	    /* TODO: XXX: this situation should be handled earlier:
 	     * The destination is neither ALL_PIM_ROUTERS neither me
 	     */
@@ -249,25 +250,6 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 		/* Ignore this guy. */
 		return FALSE;
 	    }
-	}
-
-	for (vifi = 0; vifi < numvifs; vifi++) {
-	    if (uvifs[vifi].uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
-		continue;
-
-	    if (uvifs[vifi].uv_lcl_addr == dst) {
-		incoming = vifi;
-		break;
-	    }
-	}
-
-	if (incoming == NO_VIF) {
-	    /* Cannot find the receiving iif toward that DR */
-	    IF_DEBUG(DEBUG_RPF | DEBUG_PIM_BOOTSTRAP)
-		logit(LOG_INFO, 0, "Unicast boostrap message from %s to %s ignored: cannot find iif",
-		      INET_FMT(src), INET_FMT(dst));
-
-	    return FALSE;
 	}
 
 	/* RFC 7761 sec. 6.2: "a PIM router SHOULD NOT accept protocol
@@ -331,7 +313,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
     if (cand_rp_flag == TRUE) {
 	/* If change in the BSR address, schedule immediate Cand-RP-Adv */
 	/* TODO: use some random delay? */
-	if (new_bsr_address != curr_bsr_address)
+	if (!addr_eq(new_bsr_address, curr_bsr_address))
 	    SET_TIMER(pim_cand_rp_adv_timer, 0);
     }
 
@@ -343,7 +325,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
      * downstream to accept it without an RPF check of its own, and the
      * second in the teeth of a section that says it is not forwarded.
      */
-    if (!no_forward && dst == allpimrouters_group) {
+    if (!no_forward && addr_eq(dst, allpimrouters_group)) {
 	for (vifi = 0; vifi < numvifs; vifi++) {
 	    if (vifi == incoming)
 		continue;
@@ -356,18 +338,18 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	     * that header goes (src/pim_encode.c) */
 	    struct pim_writer w;
 
-	    pim_writer_init(&w, (uint8_t *)pim_send_buf + sizeof(struct ip),
-			    SEND_BUF_SIZE - sizeof(struct ip));
+	    pim_writer_init(&w, (uint8_t *)pim_send_buf + PIM_IP_HDRLEN,
+			    SEND_BUF_SIZE - PIM_IP_HDRLEN);
 	    if (!pim_put_bytes(&w, msg, len)) {
 		pim_body_overrun("Bootstrap");
 		break;
 	    }
-	    send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr, allpimrouters_group,
+	    send_pim(pim_send_buf, &uvifs[vifi], allpimrouters_group,
 		     PIM_BOOTSTRAP, len - sizeof(pim_header_t));
 	}
     }
 
-    if (new_bsr_fragment_tag != curr_bsr_fragment_tag || new_bsr_address != curr_bsr_address) {
+    if (new_bsr_fragment_tag != curr_bsr_fragment_tag || !addr_eq(new_bsr_address, curr_bsr_address)) {
 	/* Throw away the old segment */
 	delete_rp_list(&segmented_cand_rp_list, &segmented_grp_mask_list);
     }
@@ -375,7 +357,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
     curr_bsr_address      = new_bsr_address;
     curr_bsr_priority     = new_bsr_priority;
     curr_bsr_fragment_tag = new_bsr_fragment_tag;
-    MASKLEN_TO_MASK(new_bsr_hash_masklen, curr_bsr_hash_mask);
+    curr_bsr_hash_mask = addr_mask(new_bsr_hash_masklen);
     SET_TIMER(pim_bootstrap_timer, my_bsr_timeout);
 
     /*
@@ -407,7 +389,7 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	    continue;
 	}
 
-	MASKLEN_TO_MASK(curr_group_addr.masklen, curr_group_mask);
+	curr_group_mask = addr_mask(curr_group_addr.masklen);
 	if (curr_rp_count == 0) {
 	    delete_grp_mask(&cand_rp_list, &grp_mask_list,
 			    curr_group_addr.mcast_addr, curr_group_mask);
@@ -432,17 +414,17 @@ int receive_pim_bootstrap(uint32_t src, uint32_t dst, char *msg, size_t len)
 	 * This is a partial list of the RPs for this group prefix.
 	 * Save until all segments arrive.
 	 */
-	prefix_h = ntohl(curr_group_addr.mcast_addr & curr_group_mask);
+	prefix = addr_and(curr_group_addr.mcast_addr, curr_group_mask);
 	for (grp_mask = segmented_grp_mask_list; grp_mask; grp_mask = grp_mask->next) {
-	    if (ntohl(grp_mask->group_addr & grp_mask->group_mask) > prefix_h)
+	    if (addr_gt(addr_and(grp_mask->group_addr, grp_mask->group_mask), prefix))
 		continue;
 
 	    break;
 	}
 
 	if (grp_mask
-	    && (grp_mask->group_addr == curr_group_addr.mcast_addr)
-	    && (grp_mask->group_mask == curr_group_mask)
+	    && addr_eq(grp_mask->group_addr, curr_group_addr.mcast_addr)
+	    && addr_eq(grp_mask->group_mask, curr_group_mask)
 	    && (grp_mask->group_rp_number + curr_frag_rp_count == curr_rp_count)) {
 	    /* All missing PRs have arrived. Add all RP entries */
 	    for (i = 0; i < curr_frag_rp_count; i++) {
@@ -556,7 +538,7 @@ void send_pim_bootstrap(void)
 	    if (uvifs[vifi].uv_flags & (VIFF_DISABLED | VIFF_DOWN | VIFF_REGISTER))
 		continue;
 
-	    send_pim(pim_send_buf, uvifs[vifi].uv_lcl_addr,
+	    send_pim(pim_send_buf, &uvifs[vifi],
 		     allpimrouters_group, PIM_BOOTSTRAP, len);
 	}
     }
@@ -570,23 +552,23 @@ void send_pim_bootstrap(void)
  * If I am the Bootstrap router, process the advertisement, otherwise
  * ignore it.
  */
-int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), char *msg, size_t len)
+int receive_pim_cand_rp_adv(pim_addr_t src, pim_addr_t dst __attribute__((unused)), char *msg, size_t len)
 {
     pim_crp_t crp;
     uint8_t priority;
     uint16_t holdtime;
-    uint32_t rp_addr;
+    pim_addr_t rp_addr;
     pim_encod_grp_addr_t egaddr;
     uint8_t i;
-    uint32_t grp_mask;
+    pim_addr_t grp_mask;
     int rc;
 
     /* Checksum */
-    if (inet_cksum((uint16_t *)msg, len))
+    if (pim_cksum(src, dst, msg, len))
 	return FALSE;
 
     /* if I am not the bootstrap RP, then do not accept the message */
-    if (cand_bsr_flag == FALSE || curr_bsr_address != my_bsr_address)
+    if (cand_bsr_flag == FALSE || !addr_eq(curr_bsr_address, my_bsr_address))
 	return FALSE;
 
     /* Every bounds check of the message is pim_parse_crp()'s, in
@@ -631,13 +613,13 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
 	 * names it -- but an older pimd on the other end still will, and
 	 * meant the same thing by it.  It is a range like any other to
 	 * crp-accept-group, or a count of zero would be the way around it. */
-	if (!cand_rp_group_accepted(src, htonl(ALL_MCAST_GROUPS_ADDR), ALL_MCAST_GROUPS_LEN))
+	if (!cand_rp_group_accepted(src, ADDR_GROUPS, ADDR_GROUPS_LEN))
 	    return FALSE;
 
-	MASKLEN_TO_MASK(ALL_MCAST_GROUPS_LEN, grp_mask);
+	grp_mask = addr_mask(ADDR_GROUPS_LEN);
 	add_rp_grp_entry(&cand_rp_list, &grp_mask_list,
 			 rp_addr, priority, holdtime,
-			 htonl(ALL_MCAST_GROUPS_ADDR), grp_mask,
+			 ADDR_GROUPS, grp_mask,
 			 my_bsr_hash_mask,
 			 curr_bsr_fragment_tag);
 
@@ -675,7 +657,7 @@ int receive_pim_cand_rp_adv(uint32_t src, uint32_t dst __attribute__((unused)), 
 	if (!cand_rp_group_accepted(src, egaddr.mcast_addr, egaddr.masklen))
 	    continue;
 
-	MASKLEN_TO_MASK(egaddr.masklen, grp_mask);
+	grp_mask = addr_mask(egaddr.masklen);
 	/* No RP for an SSM range, RFC 7761 sec. 4.8 */
 	if (!IN_PIM_SSM_RANGE(egaddr.mcast_addr)) {
 	    add_rp_grp_entry(&cand_rp_list, &grp_mask_list,
@@ -717,7 +699,7 @@ static int send_cand_rp_adv(uint8_t priority, size_t count)
 
     /* Header, RP address, and one encoded group address per range */
     need = 4 + sizeof(pim_encod_uni_addr_t) + count * sizeof(pim_encod_grp_addr_t);
-    if (count > 255 || need > SEND_BUF_SIZE - sizeof(struct ip) - sizeof(pim_header_t)) {
+    if (count > 255 || need > SEND_BUF_SIZE - PIM_IP_HDRLEN - sizeof(pim_header_t)) {
 	logit(LOG_WARNING, 0, "Too many Cand-RP group prefixes at priority %u, not advertising them",
 	      priority);
 	return FALSE;
@@ -728,7 +710,8 @@ static int send_cand_rp_adv(uint8_t priority, size_t count)
     pim_encode_crp_hdr(&w, priority, my_cand_rp_holdtime, my_cand_rp_address, &cnt);
 
     for (i = 0; i < count; i++) {
-	uint32_t group, masklen;
+	pim_addr_t group;
+	uint32_t masklen;
 
 	if (!cand_rp_prefix_at(priority, i, &group, &masklen))
 	    break;
@@ -745,7 +728,7 @@ static int send_cand_rp_adv(uint8_t priority, size_t count)
 	return pim_body_overrun("Candidate-RP-Advertisement");
     *cnt = (uint8_t)num;
 
-    send_pim_unicast(pim_send_buf, 0, MAXTTL, 0, my_cand_rp_address, curr_bsr_address,
+    send_pim_unicast(pim_send_buf, 0, MAXTTL, NULL, my_cand_rp_address, curr_bsr_address,
 		     PIM_CAND_RP_ADV, pim_writer_used(&w, start));
 
     return TRUE;
@@ -760,12 +743,13 @@ static void add_my_cand_rp(uint8_t priority, size_t count)
     size_t i;
 
     for (i = 0; i < count; i++) {
-	uint32_t group, masklen, mask;
+	pim_addr_t group, mask;
+	uint32_t masklen;
 
 	if (!cand_rp_prefix_at(priority, i, &group, &masklen))
 	    break;
 
-	MASKLEN_TO_MASK(masklen, mask);
+	mask = addr_mask(masklen);
 	add_rp_grp_entry(&cand_rp_list, &grp_mask_list,
 			 my_cand_rp_address, priority,
 			 my_cand_rp_holdtime,
@@ -777,7 +761,7 @@ static void add_my_cand_rp(uint8_t priority, size_t count)
 
 int send_pim_cand_rp_adv(void)
 {
-    int mine = (curr_bsr_address == my_bsr_address);
+    int mine = (addr_eq(curr_bsr_address, my_bsr_address));
     int priority;
 
     if (!inet_valid_host(curr_bsr_address))

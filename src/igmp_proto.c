@@ -46,7 +46,7 @@
 typedef struct {
     vifi_t  vifi;
     struct listaddr *g;
-    uint32_t source; /* Source for SSM */
+    pim_addr_t source; /* Source for SSM */
     int q_time; /* IGMP Code */
     int q_len; /* Data length */
 } cbk_t;
@@ -56,14 +56,14 @@ typedef struct {
  * Forward declarations.
  */
 static void DelVif       (void *arg);
-static int SetTimer      (vifi_t vifi, struct listaddr *g, uint32_t source, int delay);
-static void arm_membership_timer(vifi_t vifi, struct listaddr *g, struct listaddr *s, uint32_t source);
+static int SetTimer      (vifi_t vifi, struct listaddr *g, pim_addr_t source, int delay);
+static void arm_membership_timer(vifi_t vifi, struct listaddr *g, struct listaddr *s, pim_addr_t source);
 static int SetVerTimer   (vifi_t vifi, struct listaddr *g);
 static int DeleteTimer   (int id);
 static void SendQuery    (void *arg);
 static int SetQueryTimer (struct listaddr *g, vifi_t vifi, int to_expire, int q_time, int q_len);
 static uint32_t igmp_group_membership_timeout(void);
-static int group_accepted_on (struct uvif *v, uint32_t group);
+static int group_accepted_on (struct uvif *v, pim_addr_t group);
 
 /* The querier timeout depends on the configured query interval */
 uint32_t igmp_query_interval  = IGMP_QUERY_INTERVAL;
@@ -84,18 +84,20 @@ uint32_t igmp_querier_timeout = IGMP_OTHER_QUERIER_PRESENT_INTERVAL;
  * 224.0.0.255 need no exception: accept_group_report() returns before
  * this for them.
  */
-static int group_accepted_on(struct uvif *v, uint32_t group)
+static int group_accepted_on(struct uvif *v, pim_addr_t group)
 {
     struct vif_acl *acl;
 
     if (!v->uv_grp_acl)
 	return TRUE;
 
-    if (group == htonl(AUTORP_ANNOUNCE_GROUP) || group == htonl(AUTORP_DISCOVERY_GROUP))
+#if PIM_IPV == 4
+    if (addr_eq(group, htonl(AUTORP_ANNOUNCE_GROUP)) || addr_eq(group, htonl(AUTORP_DISCOVERY_GROUP)))
 	return TRUE;
+#endif
 
     for (acl = v->uv_grp_acl; acl; acl = acl->acl_next) {
-	if ((group & acl->acl_mask) == acl->acl_addr)
+	if (addr_eq(addr_and(group, acl->acl_mask), acl->acl_addr))
 	    return TRUE;
     }
 
@@ -150,7 +152,7 @@ static void resync_leaves(void *arg __attribute__((unused)))
 		continue;
 	    }
 
-	    add_leaf(vifi, INADDR_ANY_N, g->al_addr);
+	    add_leaf(vifi, ADDR_ANY, g->al_addr);
 	}
     }
 }
@@ -158,6 +160,22 @@ static void resync_leaves(void *arg __attribute__((unused)))
 void igmp_resync_leaves(void)
 {
     timer_set_ms(0, resync_leaves, NULL);
+}
+
+/*
+ * A query to @dst about @group, ADDR_ANY for a general one: IGMPv3's where
+ * @datalen is 4, and the version before where it is 0.  In MLD that is the
+ * interface's to say and not the group's, RFC 3810 sec. 8.3.2: an MLDv1 query
+ * would send every host of the link back to MLDv1.
+ */
+static void send_query(struct uvif *v, pim_addr_t dst, pim_addr_t group, int code, int datalen)
+{
+#if PIM_IPV == 4
+    send_igmp(igmp_send_buf, v->uv_lcl_addr, dst, IGMP_MEMBERSHIP_QUERY, code, group, datalen);
+#else
+    (void)datalen;
+    send_mld_query(v, dst, group, code, (v->uv_flags & VIFF_IGMPV2) ? 1 : 2);
+#endif
 }
 
 /*
@@ -200,12 +218,10 @@ void query_groups(struct uvif *v)
 	}
 
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "Sending IGMP v%s query on %s",
-		  datalen == 4 ? "3" : "2", v->uv_name);
+	    logit(LOG_DEBUG, 0, "Sending " GMP_NAME " v%d query on %s",
+		  GMP_VERSION(datalen == 4 ? 3 : 2), v->uv_name);
 
-	send_igmp(igmp_send_buf, v->uv_lcl_addr, allhosts_group,
-		  IGMP_MEMBERSHIP_QUERY,
-		  code, 0, datalen);
+	send_query(v, allhosts_group, ADDR_ANY, code, datalen);
     }
 
 }
@@ -214,7 +230,7 @@ void query_groups(struct uvif *v)
 /*
  * Process an incoming host membership query
  */
-void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group, int tmo, int igmp_version)
+void accept_membership_query(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group, int tmo, int igmp_version)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -252,16 +268,16 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 	    while (i && !(i & 1))
 		i >>= 1;
 	    if (i == 1)
-		logit(LOG_WARNING, 0, "Received IGMP v%d query from %s on %s,"
-		      " but interface is in IGMP v%d network compatibility mode",
-		      igmp_version, INET_FMT(src),
-		      v->uv_name, mode);
+		logit(LOG_WARNING, 0, "Received " GMP_NAME " v%d query from %s on %s,"
+		      " but interface is in " GMP_NAME " v%d network compatibility mode",
+		      GMP_VERSION(igmp_version), INET_FMT(src),
+		      v->uv_name, GMP_VERSION(mode));
 	    return;
 	}
     }
 
-    if (!v->uv_querier || v->uv_querier->al_addr != src) {
-	uint32_t cur = v->uv_querier ? v->uv_querier->al_addr : v->uv_lcl_addr;
+    if (!v->uv_querier || !addr_eq(v->uv_querier->al_addr, src)) {
+	pim_addr_t cur = v->uv_querier ? v->uv_querier->al_addr : v->uv_lcl_addr;
 
 	/*
 	 * This might be:
@@ -271,12 +287,12 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 	 *   know who the querier is.
 	 * - A proxy query (source address 0.0.0.0), never wins elections
 	 */
-	if (!ntohl(src)) {
+	if (addr_is_any(src)) {
 	    logit(LOG_DEBUG, 0, "Ignoring proxy query on %s", v->uv_name);
 	    return;
 	}
 
-	if (ntohl(src) < ntohl(cur)) {
+	if (addr_gt(cur, src)) {
 	    IF_DEBUG(DEBUG_IGMP) {
 		logit(LOG_DEBUG, 0, "new querier %s (was %s) on %s", INET_FMT(src),
 		      v->uv_querier ? INET_FMT(v->uv_querier->al_addr) : "me",
@@ -305,7 +321,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
     /*
      * Reset the timer since we've received a query.
      */
-    if (v->uv_querier && src == v->uv_querier->al_addr)
+    if (v->uv_querier && addr_eq(src, v->uv_querier->al_addr))
 	v->uv_querier->al_timer = 0;
 
     /*
@@ -313,7 +329,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
      * we must set our membership timer to [Last Member Query Count] *
      * the [Max Response Time] in the packet.
      */
-    if (group != 0 && src != v->uv_lcl_addr) {
+    if (!addr_is_any(group) && !addr_eq(src, v->uv_lcl_addr)) {
 	struct listaddr *g;
 
 	IF_DEBUG(DEBUG_IGMP) {
@@ -322,7 +338,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 	}
 
 	for (g = v->uv_groups; g != NULL; g = g->al_next) {
-	    if (group == g->al_addr && g->al_query == 0) {
+	    if (addr_eq(group, g->al_addr) && g->al_query == 0) {
 		/* setup a timeout to remove the group membership */
 		if (g->al_timerid)
 		    g->al_timerid = DeleteTimer(g->al_timerid);
@@ -330,7 +346,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 		g->al_timer = IGMP_LAST_MEMBER_QUERY_COUNT * tmo / IGMP_TIMER_SCALE;
 		/* use al_query to record our presence in last-member state */
 		g->al_query = -1;
-		g->al_timerid = SetTimer(vifi, g, 0, g->al_timer);
+		g->al_timerid = SetTimer(vifi, g, ADDR_ANY, g->al_timer);
 		IF_DEBUG(DEBUG_IGMP) {
 		    logit(LOG_DEBUG, 0, "Timer for grp %s on vif %d set to %u",
 			  INET_FMT(group), vifi, g->al_timer);
@@ -345,7 +361,7 @@ void accept_membership_query(int ifi, uint32_t src, uint32_t dst, uint32_t group
 /*
  * Process an incoming group membership report.
  */
-void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t group, int igmp_report_type)
+void accept_group_report(int ifi, pim_addr_t igmp_src, pim_addr_t ssm_src, pim_addr_t group, int igmp_report_type)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -358,7 +374,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
     inet_fmt(group, grp_str, sizeof(grp_str));
 
     /* Do not filter LAN scoped groups */
-    if (ntohl(group) <= INADDR_MAX_LOCAL_GROUP) { /* group <= 224.0.0.255? */
+    if (addr_is_local_group(group)) { /* group <= 224.0.0.255? */
 	IF_DEBUG(DEBUG_IGMP)
 	    logit(LOG_DEBUG, 0, "    %-16s LAN scoped group, skipping.", grp_str);
 	return;
@@ -415,8 +431,8 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
      */
     if (!group_accepted_on(v, group)) {
 	if (!v->uv_grp_warn) {
-	    logit(LOG_WARNING, 0, "Refusing IGMP membership for %s from %s on %s"
-		  " (igmp-accept-groups in %s says which groups are taken)",
+	    logit(LOG_WARNING, 0, "Refusing " GMP_NAME " membership for %s from %s on %s"
+		  " (" GMP_KEYWORD "-accept-groups in %s says which groups are taken)",
 		  grp_str, src_str, v->uv_name, config_file);
 	    v->uv_grp_warn = 1;
 	}
@@ -428,7 +444,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
      * Look for the group in our group list; if found, reset its timer.
      */
     for (g = v->uv_groups; g != NULL; g = g->al_next) {
-	if (group == g->al_addr) {
+	if (addr_eq(group, g->al_addr)) {
 	    int old_report = 0;
 
 	    if (igmp_report_type == IGMP_V1_MEMBERSHIP_REPORT) {
@@ -444,7 +460,8 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 
 		if (g->al_pv > 2) {
 		    IF_DEBUG(DEBUG_IGMP)
-			logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", grp_str);
+			logit(LOG_DEBUG, 0, "Change " GMP_NAME " compatibility mode to v%d for group %s",
+			      GMP_VERSION(2), grp_str);
 		    g->al_pv = 2;
 		}
 	    }
@@ -473,7 +490,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 			logit(LOG_DEBUG, 0, "%s(): Seek source %s, curr=%s", __func__,
 			      INET_FMT(ssm_src),
 			      INET_FMT(s->al_addr));
-		    if (ssm_src == s->al_addr) {
+		    if (addr_eq(ssm_src, s->al_addr)) {
 			IF_DEBUG(DEBUG_IGMP)
 			    logit(LOG_DEBUG, 0, "%s(): Source found", __func__);
 			break;
@@ -516,7 +533,7 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	    } else {
 		IF_DEBUG(DEBUG_IGMP)
 		    logit(LOG_INFO, 0, "Add leaf (*,%s)", grp_str);
-		add_leaf(vifi, INADDR_ANY_N, group);
+		add_leaf(vifi, ADDR_ANY, group);
 	    }
 	    break;
 	}
@@ -539,7 +556,8 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	    g->al_pv = 1;
 	} else if (igmp_report_type == IGMP_V2_MEMBERSHIP_REPORT) {
 	    IF_DEBUG(DEBUG_IGMP)
-		logit(LOG_DEBUG, 0, "Change IGMP compatibility mode to v2 for group %s", grp_str);
+		logit(LOG_DEBUG, 0, "Change " GMP_NAME " compatibility mode to v%d for group %s",
+			      GMP_VERSION(2), grp_str);
 	    g->al_pv = 2;
 	} else {
 	    g->al_pv = 3;
@@ -587,14 +605,14 @@ void accept_group_report(int ifi, uint32_t igmp_src, uint32_t ssm_src, uint32_t 
 	} else {
 	    IF_DEBUG(DEBUG_IGMP)
 		logit(LOG_INFO, 0, "ASM group order from  %s (*,%s)", src_str, grp_str);
-	    add_leaf(vifi, INADDR_ANY_N, group);
+	    add_leaf(vifi, ADDR_ANY, group);
 	}
     }
 }
 
 
 /* TODO: send PIM prune message if the last member? */
-void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
+void accept_leave_message(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group)
 {
     vifi_t vifi;
     struct uvif *v;
@@ -628,7 +646,7 @@ void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
 	int code;
 	int qver = 3;
 
-	if (group == g->al_addr) {
+	if (addr_eq(group, g->al_addr)) {
 	    IF_DEBUG(DEBUG_IGMP)
 		logit(LOG_DEBUG, 0, "%s(): pv=%d query=%d", __func__, g->al_pv, g->al_query);
 
@@ -663,7 +681,7 @@ void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
 		int removed = 0;
 
 		for (curr = g->al_sources; curr; prev = curr, curr = curr->al_next) {
-		    if (dst && dst != curr->al_addr)
+		    if (!addr_is_any(dst) && !addr_eq(dst, curr->al_addr))
 			continue;
 
 		    if (!prev)
@@ -714,11 +732,10 @@ void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
 	    /** send a group specific querry **/
 	    if (v->uv_flags & VIFF_QUERIER) {
 		IF_DEBUG(DEBUG_IGMP)
-		    logit(LOG_DEBUG, 0, "%s(): Sending IGMP v%d query (al_pv=%d)",
-			  __func__, qver, g->al_pv);
+		    logit(LOG_DEBUG, 0, "%s(): Sending " GMP_NAME " v%d query (al_pv=%d)",
+			  __func__, GMP_VERSION(qver), g->al_pv);
 
-		send_igmp(igmp_send_buf, v->uv_lcl_addr, g->al_addr,
-			  IGMP_MEMBERSHIP_QUERY, code, g->al_addr, datalen);
+		send_query(v, g->al_addr, g->al_addr, code, datalen);
 	    }
 
 	    g->al_timer = IGMP_LAST_MEMBER_QUERY_INTERVAL * (IGMP_LAST_MEMBER_QUERY_COUNT + 1);
@@ -732,15 +749,15 @@ void accept_leave_message(int ifi, uint32_t src, uint32_t dst, uint32_t group)
 /*
  * Loop through and process all sources in a v3 record.
  */
-static void accept_sources(int ifi, int type, uint32_t src, const igmpv3_rec_t *rec, int num_sources)
+static void accept_sources(int ifi, int type, pim_addr_t src, const igmpv3_rec_t *rec, int num_sources)
 {
-    uint32_t group = rec->group;
+    pim_addr_t group = rec->group;
     int j;
 
     /* Every source of the record is inside the message, which is what
      * igmpv3_parse_record() said in handing the record out. */
     for (j = 0; j < num_sources; ++j) {
-	in_addr_t ina = igmpv3_source(rec, (uint16_t)j);
+	pim_addr_t ina = igmpv3_source(rec, (uint16_t)j);
 
 	accept_group_report(ifi, src, ina, group, type);
 
@@ -755,7 +772,7 @@ static void accept_sources(int ifi, int type, uint32_t src, const igmpv3_rec_t *
 /*
  * Handle IGMP v3 membership reports (join/leave)
  */
-void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3_report *report, ssize_t reportlen)
+void accept_membership_report(int ifi, pim_addr_t src, pim_addr_t dst, struct igmpv3_report *report, ssize_t reportlen)
 {
     struct igmpv3_cursor cur;
     igmpv3_rec_t rec;
@@ -774,19 +791,19 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
     }
 
     IF_DEBUG(DEBUG_IGMP)
-	logit(LOG_DEBUG, 0, "IGMP v3 report, %zd bytes, from %s to %s with %d group records.",
-	      reportlen, INET_FMT(src), INET_FMT(dst), num_groups);
+	logit(LOG_DEBUG, 0, GMP_NAME " v%d report, %zd bytes, from %s to %s with %d group records.",
+	      GMP_VERSION(3), reportlen, INET_FMT(src), INET_FMT(dst), num_groups);
 
     /* A record that does not fit ends the walk, and the records before it
      * have been acted on, as they always were. */
     while ((rc = igmpv3_parse_record(&cur, &rec)) == IGMPV3_RECORD) {
-	struct in_addr  rec_group;
+	pim_addr_t	rec_group;
 	int             rec_num_sources;
 	int             num_sources;
 	int             j;
 
 	rec_num_sources = rec.nsrcs;
-	rec_group.s_addr = (in_addr_t)rec.group;
+	rec_group = rec.group;
 
 	/*
 	 * Every source in the record is looked up in, or added to, the
@@ -799,7 +816,7 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 	num_sources = rec_num_sources;
 	if (num_sources > IGMP_MAX_SOURCES) {
 	    logit(LOG_INFO, 0, "Group record for %s from %s names %d sources, using the first %d",
-		  INET_FMT(rec_group.s_addr), INET_FMT(src),
+		  INET_FMT(rec_group), INET_FMT(src),
 		  rec_num_sources, IGMP_MAX_SOURCES);
 	    num_sources = IGMP_MAX_SOURCES;
 	}
@@ -810,8 +827,8 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 		 *           type TO_EX/IS_EX if it refers to an SSM
 		 *           group.  Use ALLOW/BLOCK instead.
 		 */
-		if (IN_PIM_SSM_RANGE(rec_group.s_addr)) {
-		    logit(LOG_DEBUG, 0, "TO_EX/IS_EX %s, reserved for SSM", inet_ntoa(rec_group));
+		if (IN_PIM_SSM_RANGE(rec_group)) {
+		    logit(LOG_DEBUG, 0, "TO_EX/IS_EX %s, reserved for SSM", INET_FMT(rec_group));
 		    break;
 		}
 
@@ -819,7 +836,7 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 		    /* RFC 5790: TO_EX({}) can be interpreted as a (*,G)
 		     *           join, i.e., to include all sources.
 		     */
-		    accept_group_report(ifi, src, 0, rec_group.s_addr, report_type);
+		    accept_group_report(ifi, src, ADDR_ANY, rec_group, report_type);
 		} else {
 		    /* RFC 5790: LW-IGMPv3 does not use TO_EX({x}),
 		     *           i.e., filter with non-null source.
@@ -834,7 +851,7 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 		    /* RFC5790: TO_IN({}) can be interpreted as an
 		     *          IGMPv2 (*,G) leave.
 		     */
-		    accept_leave_message(ifi, src, 0, rec_group.s_addr);
+		    accept_leave_message(ifi, src, ADDR_ANY, rec_group);
 		    break;
 		}
 
@@ -852,12 +869,12 @@ void accept_membership_report(int ifi, uint32_t src, uint32_t dst, struct igmpv3
 	    case IGMP_BLOCK_OLD_SOURCES:
 		/* RFC5790: Instead of TO_EX({x}) */
 		for (j = 0; j < num_sources; j++) {
-		    uint32_t gsrc = igmpv3_source(&rec, (uint16_t)j);
+		    pim_addr_t gsrc = igmpv3_source(&rec, (uint16_t)j);
 
 		    IF_DEBUG(DEBUG_IGMP)
 			logit(LOG_DEBUG, 0, "Remove source[%d] (%s,%s)", j,
-			      INET_FMT(gsrc), inet_ntoa(rec_group));
-		    accept_leave_message(ifi, src, gsrc, rec_group.s_addr);
+			      INET_FMT(gsrc), INET_FMT(rec_group));
+		    accept_leave_message(ifi, src, gsrc, rec_group);
 		    IF_DEBUG(DEBUG_IGMP)
 			logit(LOG_DEBUG, 0, "Accepted");
 		}
@@ -915,7 +932,7 @@ static void DelVif(void *arg)
 		logit(LOG_DEBUG, 0, "DelVif: Seek source %s, curr=%s (%p)",
 		      INET_FMT(cbk->source), INET_FMT(curr->al_addr), curr);
 
-	    if (curr->al_addr == cbk->source) {
+	    if (addr_eq(curr->al_addr, cbk->source)) {
 		if (!prev)
 		    group->al_sources = curr->al_next; /* Remove from beginning */
 		else
@@ -962,7 +979,7 @@ static void DelVif(void *arg)
 		  INET_FMT(cbk->source), INET_FMT(group->al_addr));
 	delete_leaf(vifi, cbk->source, group->al_addr);
     } else {
-	delete_leaf(vifi, INADDR_ANY_N, group->al_addr);
+	delete_leaf(vifi, ADDR_ANY, group->al_addr);
     }
 
     anp = &v->uv_groups;
@@ -998,8 +1015,8 @@ static void switch_version(void *arg)
     if (cbk->g->al_pv < 3)
 	cbk->g->al_pv += 1;
 
-    logit(LOG_INFO, 0, "Switch IGMP compatibility mode back to v%d for group %s",
-	  cbk->g->al_pv, INET_FMT(cbk->g->al_addr));
+    logit(LOG_INFO, 0, "Switch " GMP_NAME " compatibility mode back to v%d for group %s",
+	  GMP_VERSION(cbk->g->al_pv), INET_FMT(cbk->g->al_addr));
 
     /* One version per timeout, and the next one needs a timer of its own:
      * RFC 3376 sec. 7.3.2 keeps an Older Version Host Present timer per
@@ -1036,7 +1053,7 @@ static int SetVerTimer(vifi_t vifi, struct listaddr *g)
 /*
  * Set a timer to delete the record of a group membership on a vif.
  */
-static int SetTimer(vifi_t vifi, struct listaddr *g, uint32_t source, int delay)
+static int SetTimer(vifi_t vifi, struct listaddr *g, pim_addr_t source, int delay)
 {
     cbk_t *cbk;
 
@@ -1051,7 +1068,7 @@ static int SetTimer(vifi_t vifi, struct listaddr *g, uint32_t source, int delay)
     cbk->source = source;
 
     IF_DEBUG(DEBUG_IGMP)
-	logit(LOG_DEBUG, 0, "Set delete timer for group: %s", inet_ntoa(*((struct in_addr *)&g->al_addr)));
+	logit(LOG_DEBUG, 0, "Set delete timer for group: %s", INET_FMT(g->al_addr));
 
     return timer_set(delay, DelVif, cbk);
 }
@@ -1068,7 +1085,7 @@ static int SetTimer(vifi_t vifi, struct listaddr *g, uint32_t source, int delay)
  * other sources in place: nothing was left to expire them, on any
  * timescale.
  */
-static void arm_membership_timer(vifi_t vifi, struct listaddr *g, struct listaddr *s, uint32_t source)
+static void arm_membership_timer(vifi_t vifi, struct listaddr *g, struct listaddr *s, pim_addr_t source)
 {
     struct listaddr *e = s ? s : g;
 
@@ -1101,13 +1118,14 @@ static void SendQuery(void *arg)
     v = &uvifs[cbk->vifi];
 
     if (v->uv_flags & VIFF_QUERIER) {
-	uint32_t group = cbk->g->al_addr;
+	pim_addr_t group = cbk->g->al_addr;
 
 	IF_DEBUG(DEBUG_IGMP)
-	    logit(LOG_DEBUG, 0, "SendQuery: Send IGMP v%s query", cbk->q_len == 4 ? "3" : "2");
+	    logit(LOG_DEBUG, 0, "SendQuery: Send " GMP_NAME " v%d query",
+		  GMP_VERSION(cbk->q_len == 4 ? 3 : 2));
 
-	send_igmp(igmp_send_buf, v->uv_lcl_addr, group, IGMP_MEMBERSHIP_QUERY,
-		  cbk->q_time, group != allhosts_group ? group : 0, cbk->q_len);
+	send_query(v, group, !addr_eq(group, allhosts_group) ? group : ADDR_ANY,
+		   cbk->q_time, cbk->q_len);
     }
 
     cbk->g->al_query = 0;

@@ -136,7 +136,7 @@ static int pim_parse_hello_opt(struct pim_cursor *c, pim_hello_opts_t *opts)
 
 /*
  * RFC 7761 sec. 4.3.4: every address in the option is of one family.  A
- * list that is not all IPv4, or is not a whole number of IPv4 entries, is
+ * list that is not all of this daemon's family, or is not a whole number of such entries, is
  * not one this router can map a next hop through, and is read as no list
  * at all -- which takes the neighbor's secondaries away rather than keeping
  * ones it no longer advertises.  The Hello itself stands: the option being
@@ -155,7 +155,7 @@ static void pim_parse_hello_addrs(pim_hello_opts_t *opts)
     for (i = 0; i < opts->addr_list_len; i += PIM_ENCODE_UNI_ADDR_LEN) {
 	uint8_t family = data[i], etype = data[i + 1];
 
-	if (family != ADDRF_IPv4 || etype != ADDRT_IPv4) {
+	if (family != PIM_ADDRF || etype != ADDRT_NATIVE) {
 	    opts->addr_list_refused = PIM_HELLO_ADDRS_FAMILY;
 	    opts->bad_family        = family;
 	    opts->bad_etype         = etype;
@@ -207,9 +207,9 @@ int pim_parse_hello(const void *msg, size_t len, pim_hello_opts_t *opts)
 /*
  * Entry i of a Hello's Address List, in network order.  The caller asks
  * only for i < addr_list_len / PIM_ENCODE_UNI_ADDR_LEN, which
- * pim_parse_hello() has checked is inside the message and IPv4 throughout.
+ * pim_parse_hello() has checked is inside the message and of one family throughout.
  */
-uint32_t pim_hello_addr(const pim_hello_opts_t *opts, uint16_t i)
+pim_addr_t pim_hello_addr(const pim_hello_opts_t *opts, uint16_t i)
 {
     const uint8_t *data = opts->addr_list + (size_t)i * PIM_ENCODE_UNI_ADDR_LEN;
     pim_encod_uni_addr_t eua;
@@ -239,7 +239,7 @@ static int pim_parse_jp_hdr(struct pim_cursor *c, const void *msg, size_t len, p
     GET_BYTE(jp->num_groups, data);
     GET_HOSTSHORT(jp->holdtime, data);
 
-    if (eua.addr_family != ADDRF_IPv4 || eua.encod_type != ADDRT_IPv4) {
+    if (eua.addr_family != PIM_ADDRF || eua.encod_type != ADDRT_NATIVE) {
 	jp->bad_family = eua.addr_family;
 	jp->bad_etype  = eua.encod_type;
 	return PIM_JP_UPSTREAM;
@@ -260,12 +260,12 @@ static int pim_parse_jp_hdr(struct pim_cursor *c, const void *msg, size_t len, p
  * One group set: the Encoded-Group and the two counts, and the sources
  * behind it in *srcs, whose bytes are inside the message once this says
  * OK.  The Mask Len of the group is checked here rather than where it is
- * converted: MASKLEN_TO_MASK() shifts by 32 - masklen and the byte is the
+ * converted: a mask is made of one and the byte is the
  * sender's to choose.  Bounded and not required to be SINGLE_GRP_MSKLEN,
  * which sec. 4.9.5.1 asks of a group-specific set: the (*,*,RP) set RFC
- * 7761 Appendix A removed carries STAR_STAR_RP_MSKLEN, and the caller still
+ * 7761 Appendix A removed carries ADDR_GROUPS_LEN, and the caller still
  * recognises one in order to skip it.  The family and encoding type are
- * checked because every set is IPv4-sized here: a record that says it is
+ * checked because every set is of one size here: a record that says it is
  * something else is not merely an address we cannot use, it is a record
  * whose fields are not where we look.
  */
@@ -283,7 +283,7 @@ static int pim_parse_jp_set(struct pim_cursor *c, pim_jp_t *jp, struct pim_curso
 	return PIM_JP_GRP_MASKLEN;
     }
 
-    if (p[PIM_ENCODE_FAMILY_OFF] != ADDRF_IPv4 || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_IPv4) {
+    if (p[PIM_ENCODE_FAMILY_OFF] != PIM_ADDRF || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_NATIVE) {
 	jp->bad_family = p[PIM_ENCODE_FAMILY_OFF];
 	jp->bad_etype  = p[PIM_ENCODE_ETYPE_OFF];
 	return PIM_JP_GRP_FAMILY;
@@ -305,7 +305,7 @@ static int pim_parse_jp_set(struct pim_cursor *c, pim_jp_t *jp, struct pim_curso
 }
 
 /*
- * The Encoded-Sources of one set, every one IPv4, and with the Mask Len
+ * The Encoded-Sources of one set, every one of this family, and with the Mask Len
  * sec. 4.9.1 pins to the full address length: "The mask length MUST be
  * equal to the mask length in bits for the given Address Family and
  * Encoding Type (32 for IPv4 native) ... A router SHOULD ignore any
@@ -318,7 +318,7 @@ static int pim_parse_jp_srcs(const struct pim_cursor *srcs, pim_jp_t *jp)
 
     for (off = 0; off < srcs->left; off += PIM_ENCODE_SRC_ADDR_LEN) {
 	p = srcs->p + off;
-	if (p[PIM_ENCODE_FAMILY_OFF] != ADDRF_IPv4 || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_IPv4) {
+	if (p[PIM_ENCODE_FAMILY_OFF] != PIM_ADDRF || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_NATIVE) {
 	    jp->bad_family = p[PIM_ENCODE_FAMILY_OFF];
 	    jp->bad_etype  = p[PIM_ENCODE_ETYPE_OFF];
 	    return PIM_JP_SRC_FAMILY;
@@ -418,7 +418,7 @@ static int pim_parse_bsr_hdr(struct pim_cursor *c, const void *msg, size_t len, 
     GET_EUADDR(&eua, data);
     bsr->bsr = eua.unicast_addr;
 
-    if (eua.addr_family != ADDRF_IPv4 || eua.encod_type != ADDRT_IPv4) {
+    if (eua.addr_family != PIM_ADDRF || eua.encod_type != ADDRT_NATIVE) {
 	bsr->bad_family = eua.addr_family;
 	bsr->bad_etype  = eua.encod_type;
 	return PIM_BSR_FAMILY;
@@ -437,7 +437,7 @@ static int pim_parse_bsr_hdr(struct pim_cursor *c, const void *msg, size_t len, 
 /*
  * One group set of a Bootstrap, and its RP records, stepped over.  The
  * mask length and the family cost the message, because where the next set
- * begins depends on reading this one at the IPv4 strides; the B and Z bits
+ * begins depends on reading this one at the strides of this family; the B and Z bits
  * cost only the range and are the caller's, see group_range_ok().  Called
  * only with a set head and one RP record left, which is the condition of
  * the loop in pim_parse_bsr().
@@ -452,7 +452,7 @@ static int pim_parse_bsr_set(struct pim_cursor *c, pim_bsr_t *bsr)
 	return PIM_BSR_GRP_MASKLEN;
     }
 
-    if (p[PIM_ENCODE_FAMILY_OFF] != ADDRF_IPv4 || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_IPv4) {
+    if (p[PIM_ENCODE_FAMILY_OFF] != PIM_ADDRF || p[PIM_ENCODE_ETYPE_OFF] != ADDRT_NATIVE) {
 	bsr->bad_family = p[PIM_ENCODE_FAMILY_OFF];
 	bsr->bad_etype  = p[PIM_ENCODE_ETYPE_OFF];
 	return PIM_BSR_GRP_FAMILY;
@@ -556,7 +556,7 @@ int pim_parse_crp(const void *msg, size_t len, pim_crp_t *crp)
     GET_EUADDR(&eua, data);
     crp->rp = eua.unicast_addr;
 
-    if (eua.addr_family != ADDRF_IPv4 || eua.encod_type != ADDRT_IPv4) {
+    if (eua.addr_family != PIM_ADDRF || eua.encod_type != ADDRT_NATIVE) {
 	crp->bad_family = eua.addr_family;
 	crp->bad_etype  = eua.encod_type;
 	return PIM_CRP_FAMILY;
@@ -577,6 +577,23 @@ void pim_crp_prefix(const pim_crp_t *crp, uint8_t i, pim_encod_grp_addr_t *grp)
     GET_EGADDR(grp, p);
 }
 
+/* What is needed of the IP header at @p, IP_HDR_MINLEN bytes of it.  The
+ * length is the sender's word, and up to the caller to hold to what arrived. */
+void pim_parse_inner(const uint8_t *p, pim_reg_t *reg)
+{
+#if PIM_IPV == 4
+    reg->inner_version = p[IP_OFF_VHL] >> 4;
+    reg->inner_tos     = p[IP_OFF_TOS];
+    reg->inner_len     = ((uint32_t)p[IP_OFF_LEN] << 8) | p[IP_OFF_LEN + 1];
+#else
+    reg->inner_version = p[IP_OFF_VTF] >> 4;
+    reg->inner_tos     = (uint8_t)(((p[IP_OFF_VTF] & 0x0f) << 4) | (p[IP_OFF_VTF + 1] >> 4));
+    reg->inner_len     = (((uint32_t)p[IP_OFF_LEN] << 8) | p[IP_OFF_LEN + 1]) + IP_HDR_MINLEN;
+#endif
+    memcpy(&reg->inner_src, p + IP_OFF_SRC, sizeof(reg->inner_src));
+    memcpy(&reg->inner_grp, p + IP_OFF_DST, sizeof(reg->inner_grp));
+}
+
 /*
  * A Register, PIM header included.  The checks of the PIM checksum and of
  * a Null-Register's dummy header checksum are the caller's, in between
@@ -590,7 +607,6 @@ int pim_parse_register(const void *msg, size_t len, pim_reg_t *reg)
 {
     const uint8_t *p;
     uint32_t flags;
-    size_t hlen;
 
     memset(reg, 0, sizeof(*reg));
 
@@ -604,23 +620,26 @@ int pim_parse_register(const void *msg, size_t len, pim_reg_t *reg)
 
     reg->inner = p;
     reg->avail = len - sizeof(pim_header_t) - sizeof(pim_register_t);
-    reg->inner_version = p[IP_OFF_VHL] >> 4;
-    reg->inner_tos     = p[IP_OFF_TOS];
-    reg->inner_len     = (uint16_t)((p[IP_OFF_LEN] << 8) | p[IP_OFF_LEN + 1]);
-    memcpy(&reg->inner_src, p + IP_OFF_SRC, sizeof(reg->inner_src));
-    memcpy(&reg->inner_grp, p + IP_OFF_DST, sizeof(reg->inner_grp));
+    pim_parse_inner(p, reg);
 
-    if (reg->inner_version != IP_HDR_V4 && !reg->is_null)
+    if (reg->inner_version != IP_HDR_VERSION && !reg->is_null)
 	return PIM_REG_VERSION;
 
+#if PIM_IPV == 4
     if (reg->is_null && (p[IP_OFF_SUM] | p[IP_OFF_SUM + 1])) {
-	hlen = (size_t)(p[IP_OFF_VHL] & 0x0f) << 2;
+	size_t hlen = (size_t)(p[IP_OFF_VHL] & 0x0f) << 2;
+
 	if (hlen < IP_HDR_MINLEN || hlen > reg->avail) {
 	    reg->bad_hlen = hlen;
 	    return PIM_REG_NULL_HLEN;
 	}
 	reg->null_hlen = hlen;
     }
+#else
+    if (reg->is_null && p[IP_OFF_PROTO] == IPPROTO_PIM &&
+	reg->avail >= IP_HDR_MINLEN + IP_NULL_PIMLEN)
+	reg->null_hlen = IP_NULL_PIMLEN;
+#endif
 
     reg->whole = !reg->is_null && reg->inner_len >= IP_HDR_MINLEN && reg->inner_len <= reg->avail;
 
@@ -649,8 +668,8 @@ static int pim_parse_sg(const void *msg, const uint8_t **data, size_t len, size_
     sg->source = eua.unicast_addr;
     *data = p;
 
-    if (ega.addr_family != ADDRF_IPv4 || ega.encod_type != ADDRT_IPv4 ||
-	eua.addr_family != ADDRF_IPv4 || eua.encod_type != ADDRT_IPv4)
+    if (ega.addr_family != PIM_ADDRF || ega.encod_type != ADDRT_NATIVE ||
+	eua.addr_family != PIM_ADDRF || eua.encod_type != ADDRT_NATIVE)
 	return PIM_SG_FAMILY;
 
     return PIM_SG_OK;
