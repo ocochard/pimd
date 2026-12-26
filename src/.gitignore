@@ -1,5 +1,7 @@
 *.o
 pimd
+pim6d
 pimd.map
 pimctl
 libpimd.a
+libpim6d.a
