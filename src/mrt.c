@@ -63,7 +63,6 @@ static void	   insert_grpmrtlink (mrtentry_t *, mrtentry_t *, grpentry_t *);
 static mrtentry_t *alloc_mrtentry    (srcentry_t *, grpentry_t *);
 static mrtentry_t *create_mrtentry   (srcentry_t *, grpentry_t *, uint16_t);
 
-static void	   move_kernel_cache (mrtentry_t *, uint16_t);
 
 
 void init_pim_mrt(void)
@@ -1185,7 +1184,7 @@ void add_kernel_cache(mrtentry_t *mrt, uint32_t source, uint32_t group, uint16_t
 /*
  * Bring the kernel cache "UP": from the (*,*,RP) to (*,G) or (S,G)
  */
-static void move_kernel_cache(mrtentry_t *mrt, uint16_t flags)
+void move_kernel_cache(mrtentry_t *mrt, uint16_t flags)
 {
     kernel_cache_t *node;
     mrtentry_t     *mrtentry_rp;

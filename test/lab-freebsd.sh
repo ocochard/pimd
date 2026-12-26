@@ -50,6 +50,7 @@
 #   proc_nfds PID                       how many descriptors it holds
 #   proc_rss PID                        its resident set, in kilobytes
 #   $LOOPBACK_IF                        the loopback interface's name
+#   $MPING_ON_ROUTER                    mping's option where a router sends
 #   $REGISTER_UPCALL                    what of a data Register the kernel
 #                                       hands pimd, "headers" or "whole"
 #   $SANDBOX_NAME                       what pimd's unprivileged half is
@@ -60,6 +61,10 @@ JAIL_PREFIX=pimd${TAG}_
 
 # Where a scenario puts an address the router owns rather than a link
 LOOPBACK_IF=lo0
+
+# What mping needs for its packets to be forwarded by the router it runs on:
+# nothing, ip_output() hands them to ip_mforward() itself
+MPING_ON_ROUTER=
 
 # pim_input() (sys/netinet/ip_mroute.c) hands pimd only the headers of a
 # data Register, so what pimd copies to another Anycast-RP member is a

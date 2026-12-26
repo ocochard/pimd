@@ -2003,6 +2003,38 @@ static void assert_on_data(mrtentry_t *mrt, uint32_t source, uint32_t group, vif
 	send_pim_assert(source, group, iif, machine);
 }
 
+/*
+ * The entry for a packet from a source on a link of ours, which arrived on
+ * that link.  RFC 7761 sec. 4.2 starts KeepaliveTimer(S,G) for it on every
+ * router of the link, not the DR alone, and sec. 4.2.2 has it forwarded on
+ * the source tree from there on.  An RP that went on waiting for the DR's
+ * Registers instead decapsulated them onto the link they came from, for the
+ * DR to register again, until the TTL ran out.
+ *
+ * `mrt` is what find_route() has, returned as it is where the shared tree
+ * already takes the packet from this interface.
+ */
+static mrtentry_t *direct_source_entry(mrtentry_t *mrt, uint32_t source, uint32_t group, vifi_t iif)
+{
+    mrtentry_t *sg;
+
+    if (mrt->incoming == iif || IN_PIM_SSM_RANGE(group))
+	return mrt;
+
+    if (find_vif_direct_local(source, TRUE) != iif || !local_sg_entry(source, group))
+	return mrt;
+
+    sg = switch_shortest_path(source, group);
+    if (!sg || sg->incoming != iif)
+	return mrt;
+
+    /* The kernel may still forward it from the shared tree's interface */
+    move_kernel_cache(sg, MFC_MOVE_FORCE);
+    delete_mrtentry_all_kernel_cache(sg);
+
+    return sg;
+}
+
 static void process_cache_miss(struct igmpmsg *igmpctl)
 {
     uint32_t source, mfc_source;
@@ -2084,6 +2116,7 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
 	if (!mrt)
 	    return;
 
+	mrt = direct_source_entry(mrt, source, group, iif);
 	if (IN_PIM_SSM_RANGE(group))
 	    switch_shortest_path(source, group);
 	else
@@ -2147,6 +2180,10 @@ static void process_cache_miss(struct igmpmsg *igmpctl)
 	if (mrt->flags & MRTF_SPT)
 	    return;
 
+	/* A source of our own link, heard there: its Registers are copies */
+	if (source_directly_connected(mrt->source) && (mrt->flags & MRTF_KAT))
+	    return;
+
 	mrp = mrt->group->grp_route;
 
 	if (mrp) {
@@ -2179,6 +2216,7 @@ static void process_wrong_iif(struct igmpmsg *igmpctl)
     uint32_t group;
     vifi_t  iif;
     mrtentry_t *mrt;
+    mrtentry_t *sg;
 
     group  = igmpctl->im_dst.s_addr;
     source = igmpctl->im_src.s_addr;
@@ -2210,6 +2248,10 @@ static void process_wrong_iif(struct igmpmsg *igmpctl)
     mrt = find_route(source, group, MRTF_SG | MRTF_WC, DONT_CREATE);
     if (!mrt)
 	return;
+
+    sg = direct_source_entry(mrt, source, group, iif);
+    if (sg != mrt)
+	return;		/* The next packet is a cache miss, and installs it */
 
     /*
      * TODO: check again!

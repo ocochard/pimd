@@ -1127,6 +1127,8 @@ RPT_RCV_IF=${RPT_RCV_IF:-${EP}203a}
 # and a group of its own for that assertion, so that it does not depend on
 # membership state an earlier one happened to leave behind.
 DVFM_GROUP=${DVFM_GROUP:-225.1.2.11}
+# The group R3 is itself the source of, on its link to the RP
+OWNLAN_GROUP=${OWNLAN_GROUP:-225.1.2.13}
 GROUP_DEFAULT=$GROUP
 SCENARIO=${SCENARIO:-rpt}
 
@@ -5725,6 +5727,42 @@ check() {
 	wait "$kat_rcv" 2>/dev/null || true
 	[ "$FAILED" -eq 0 ] || return 1
 
+	# A source on the RP's own link, where the RP is not the DR: R3 sends on
+	# its link to R2, registers its packets as the DR and has the group
+	# joined there.  RFC 7761 sec. 4.2 starts the Keepalive Timer on R2 for
+	# the first packet it hears on that link, and what it decapsulates after
+	# that must not go back onto it, where R3 would register it again: a TTL
+	# of 16 made eight packets of one.  Told apart by the TTL on ED2's link,
+	# two lower for every lap, since mping's -c counts replies and not what
+	# it sends.
+	print "10. A source on the RP's own link is not looped through its Registers"
+	own_pcap="$WORKDIR/ownlan.txt"
+	box_bg ed2 "$MPING" -r -i "$ED2_IF" -t 5 -W 60 "$OWNLAN_GROUP" \
+		>"$WORKDIR/ownlan-receiver.log" 2>&1
+	own_rcv=$!
+	if ! wait_for 60 has_wc_route r2 "$OWNLAN_GROUP"; then
+		fail "r2 never got the Join(*,$OWNLAN_GROUP), there is nothing to loop"
+		return 1
+	fi
+	box_bg ed2 timeout 20 tcpdump -l -v -nni "$ED2_IF" \
+		"udp and src host 10.0.23.3 and dst host $OWNLAN_GROUP" >"$own_pcap" 2>/dev/null
+	own_cap=$!
+	sleep 2
+	box_run r3 timeout 15 "$MPING" -s $MPING_ON_ROUTER -i ${EP}123b -t 16 -c 8 -w 12 "$OWNLAN_GROUP" \
+		>"$WORKDIR/ownlan-sender.log" 2>&1 || true
+	wait "$own_cap" 2>/dev/null || true
+	kill "$own_rcv" 2>/dev/null || true
+	wait "$own_rcv" 2>/dev/null || true
+	own_num=$(grep -c "> $OWNLAN_GROUP" "$own_pcap")
+	own_ttls=$(grep -o 'ttl [0-9]*' "$own_pcap" | sort -u | tr '\n' ' ')
+	if [ "$own_num" -lt 5 ]; then
+		fail "only $own_num of R3's packets reached ED2's link, see $own_pcap"
+	elif [ "$(echo "$own_ttls" | wc -w)" -eq 2 ]; then
+		ok "$own_num packets reached ED2's link, all with one TTL ($own_ttls)"
+	else
+		fail "R3's packets reached ED2's link with several TTLs, looped: $own_ttls"
+	fi
+
 	# An interface that goes away has to leave the routing table as well as
 	# the kernel.  delete_vif_from_mrt() (src/route.c) was a stub that
 	# returned TRUE, and nothing in route.c or mrt.c tests VIFF_DOWN, so a
@@ -5739,7 +5777,7 @@ check() {
 	# outlives the interface either way: nothing deletes it here, the route
 	# towards the source being on the other side of the router, so a bit
 	# that is still set is the bug and not a table that emptied.
-	print "10. A destroyed interface leaves the oif lists too"
+	print "11. A destroyed interface leaves the oif lists too"
 	# A receiver and a group of its own, and the receiver stays up for the
 	# rest of the step.  The first version of this read the oif list the
 	# assertion above had left behind, which passed on FreeBSD and failed

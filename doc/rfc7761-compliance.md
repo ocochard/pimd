@@ -1073,6 +1073,19 @@ withdrawn, and once the receiver leaves r2 has to prune the control group's
 source tree within 20 s (r1 held the Join for its holdtime before the fix,
 on FreeBSD as well).*
 
+M61, fixed: sec. 4.2 starts KeepaliveTimer(S,G) when data from a directly
+connected source arrives on RPF_interface(S), and Update_SPTbit moves that
+source to its own tree, on every router of the link.  `process_cache_miss()`
+(`src/route.c`) did so on the DR alone.  An RP on the source's link that was
+not its DR kept the (\*,G), sent an Assert(\*,G) for the packet, and forwarded
+the DR's Registers back onto the link they had come from when the group was
+joined there; the DR registered those copies again, until the TTL ran out.
+`direct_source_entry()` makes the entry now.  *Test: `rpt` step 10 in
+`test/lab.sh`: R3 sends on its link to the RP, and no packet may reach ED2
+twice (43 arrived of 15 sent at a TTL of 16 before the fix).  It fails without
+the fix on FreeBSD only: on Linux its slow stream leaves the shared tree after
+one lap.*
+
 M1 was the (S,G,rpt) state of sec. 4.5.3, 4.5.6 and 4.5.7, which pimd kept on
 the one (S,G) entry and its one `joined_oifs`/`pruned_oifs` pair.  A received
 Prune(S,G,rpt) went to the (S,G) machine and took a Join(S,G) another router

@@ -23,6 +23,10 @@ NETNS_PREFIX=pimd${TAG}_
 # Where a scenario puts an address the router owns rather than a link
 LOOPBACK_IF=lo
 
+# What mping needs for its packets to be forwarded by the router it runs on:
+# ip_mr_input() (net/ipv4/ipmr.c) is only given the looped copy of them
+MPING_ON_ROUTER=-l
+
 # A data Register reaches pimd's raw socket whole, beside the copy
 # pim_rcv() (net/ipv4/ipmr.c) decapsulates, so pimd copies data Registers
 REGISTER_UPCALL=whole

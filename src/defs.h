@@ -638,6 +638,7 @@ extern void	delete_grpentry		(grpentry_t *grpentry_ptr);
 extern void	grp_chain_unlink	(grpentry_t *grp);
 extern int	grp_keep_without_rp	(grpentry_t *grp);
 extern void	delete_mrtentry_all_kernel_cache (mrtentry_t *mrtentry_ptr);
+extern void	move_kernel_cache	(mrtentry_t *mrt, uint16_t flags);
 extern void	delete_single_kernel_cache (mrtentry_t *mrtentry_ptr, kernel_cache_t *kernel_cache_ptr);
 extern void	delete_single_kernel_cache_addr (mrtentry_t *mrtentry_ptr, uint32_t source, uint32_t group);
 extern void	add_kernel_cache	(mrtentry_t *mrtentry_ptr, uint32_t source, uint32_t group, uint16_t flags);

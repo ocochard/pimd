@@ -27,6 +27,11 @@ issue of this repository is written out in full.
   Arista EOS, and by the `bfd` scenario of `test/lab.sh`.
 
 ### Fixes
+- An RP on the same link as a source, but not the DR of that link, sent the
+  packets it took out of the DR's Registers back onto that link when the
+  group was joined there.  The DR registered them again, so receivers got
+  the first packets several times over, until the TTL ran out.  The RP now
+  takes such a source from the link itself, as RFC 7761 sec. 4.2 has it.
 - When the unicast route to a source moved, only one of the groups that
   source sent to followed it.  The others went on joining the old upstream
   router for as long as they lived.

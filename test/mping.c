@@ -115,12 +115,12 @@ static unsigned char arg_ttl        = MC_TTL_DEFAULT;
 
 static int debug = 0;
 static int quiet = 0;
+static int loop  = 0;
 
 
 static void init_socket(int ifindex)
 {
 	struct sockaddr_in bindaddr;
-	int off = 0;
 	int on = 1;
 
 	/* create a UDP socket */
@@ -134,8 +134,8 @@ static void init_socket(int ifindex)
 	if (setsockopt(sd, IPPROTO_IP, IP_MULTICAST_TTL, &arg_ttl, sizeof(arg_ttl)) < 0)
 		err(1, "Failed setting IP_MULTICAST_TTL");
 
-	if (setsockopt(sd, IPPROTO_IP, IP_MULTICAST_LOOP, &off, sizeof(off)) < 0)
-		err(1, "Failed disabling IP_MULTICAST_LOOP");
+	if (setsockopt(sd, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop)) < 0)
+		err(1, "Failed setting IP_MULTICAST_LOOP");
 
 	/* construct a multicast address structure */
 	mcaddr.sin_family = AF_INET;
@@ -622,13 +622,15 @@ static int usage(void)
 {
 	fprintf(stderr,
 		"Usage:\n"
-                "  mping [-dhqrsv] [-c COUNT] [-i IFNAME] [-p PORT] [-t TTL] [-w SEC] [-W SEC] [GROUP]\n"
+                "  mping [-dhlqrsv] [-c COUNT] [-i IFNAME] [-p PORT] [-t TTL] [-w SEC] [-W SEC] [GROUP]\n"
                 "\n"
 		"Options:\n"
                 "  -c COUNT    Stop after sending/receiving COUNT packets\n"
                 "  -d          Debug messages\n"
 		"  -h          This help text\n"
 		"  -i IFNAME   Interface to use for sending/receiving\n"
+		"  -l          Loop what is sent back to this host, which Linux wants before\n"
+		"              it forwards what a multicast router sends itself\n"
 		"  -p PORT     Multicast port to listen/send to, default %d\n"
                 "  -q          Quiet output, only startup and and summary lines\n"
 		"  -r          Receiver mode, default\n"
@@ -654,7 +656,7 @@ int main(int argc, char **argv)
 	int ifindex;
 	int c;
 
-	while ((c = getopt(argc, argv, "c:dh?i:p:qrst:vW:w:")) != -1) {
+	while ((c = getopt(argc, argv, "c:dh?i:lp:qrst:vW:w:")) != -1) {
 		switch (c) {
                 case 'c':
                         arg_count = atoi(optarg);
@@ -667,6 +669,10 @@ int main(int argc, char **argv)
 		case 'i':
 			strlencpy(ifname, optarg, sizeof(ifname));
 			iface = ifname;
+			break;
+
+		case 'l':
+			loop = 1;
 			break;
 
 		case 'p':
