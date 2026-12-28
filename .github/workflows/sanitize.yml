@@ -18,10 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: 'Scenarios to run, "all" or a space separated list'
+        description: 'Scenarios of lab.sh, "all" or a space separated list'
+        default: 'all'
+      scenarios6:
+        description: 'Scenarios of lab6.sh, the same, or "none"'
         default: 'all'
       leaks:
-        description: 'Ask LeakSanitizer for a report at daemon exit'
+        description: 'Ask LeakSanitizer for a report at daemon exit (lab.sh on Linux)'
         type: boolean
         default: false
 
@@ -157,6 +160,89 @@ jobs:
         with:
           name: sanitizer-lab-failures
           path: failed-labs.tar.gz
+          if-no-files-found: ignore
+
+  lab6:
+    # pim6d, in the scenarios of test/lab6.sh.  Linux only: the IPv6
+    # multicast forwarding of a FreeBSD kernel without its fixes panics when
+    # pim6d stops.
+    name: ASan + UBSan IPv6 lab on Linux
+    if: ${{ inputs.scenarios6 != 'none' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      LAB_SCENARIOS: ${{ inputs.scenarios6 || 'all' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install pkg-config ethtool iproute2 tcpdump frr
+          /usr/lib/frr/pim6d --version | head -1
+
+      - name: Allow FRR's pim6d the lab's files under AppArmor
+        # As in the lab6 job of ci-linux.yml
+        run: |
+          printf '@{run}/frr/*/ rw,\n@{run}/frr/** rwk,\n/tmp/pimd-lab6.*/** rw,\n' | \
+                  sudo tee -a /etc/apparmor.d/local/pim6d
+          sudo apparmor_parser -r /etc/apparmor.d/pim6d
+
+      - name: Build with the sanitizers
+        # The flags of the lab job, for the reasons given there
+        run: |
+          ./autogen.sh
+          ./configure --prefix= --disable-hardening			\
+            CC=clang							\
+            CFLAGS="-g -O1 -fno-omit-frame-pointer -fno-strict-aliasing	\
+                    -fsanitize=address,undefined"			\
+            LDFLAGS="-fsanitize=address,undefined"
+          make V=1 -j3
+
+      - name: Run the IPv6 lab under the sanitizers
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
+
+          # lab6.sh has no -j: "all" is two runs side by side, a slot each
+          if [ "$LAB_SCENARIOS" = all ]; then
+                  one="chain shared-lan anycast bfd frr-rp"
+                  two="ssm mld renumber privsep pim6d-rp"
+          else
+                  one=$LAB_SCENARIOS
+                  two=
+          fi
+          sudo env SANITIZE=yes sh test/lab6.sh -s 0 run $one >lab6.0 2>&1 &
+          pid=$!
+          if [ -n "$two" ]; then
+                  sudo env SANITIZE=yes sh test/lab6.sh -s 1 run $two >lab6.1 2>&1 || rc=1
+          fi
+          wait $pid || rc=1
+          cat lab6.?
+
+          for d in /tmp/pimd-lab6.*.failed; do
+                  test -d "$d" || continue
+                  for f in "$d"/*.log; do
+                          test -f "$f" || continue
+                          echo "===== $f ====="
+                          sudo tail -n 200 "$f"
+                          sudo grep -aE -A 30 \
+                              'ERROR: (Address|Leak|Memory|Thread)Sanitizer|runtime error:' \
+                              "$f" || true
+                  done
+          done
+          if [ -d "$(echo /tmp/pimd-lab6.*.failed | cut -d' ' -f1)" ]; then
+                  sudo tar czf failed-labs6.tar.gz /tmp/pimd-lab6.*.failed
+                  sudo chown "$(id -u):$(id -g)" failed-labs6.tar.gz
+          fi
+
+          exit ${rc:-0}
+
+      - name: Upload the work directories of the scenarios that failed
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-lab6-failures
+          path: failed-labs6.tar.gz
           if-no-files-found: ignore
 
   lab-freebsd:

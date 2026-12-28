@@ -42,7 +42,8 @@
 #
 # PIMD_SRC is the built tree, the one this script is in by default, and
 # SANITIZE=yes says that it is built with sanitizers and fails a scenario
-# whose daemons reported something.
+# whose daemons reported something.  Leaks are not looked for: a daemon being
+# torn down is killed before a report of them would be complete.
 
 set -u
 
@@ -52,6 +53,8 @@ PIMD_SRC=${PIMD_SRC:-$(dirname "$SELF")}
 PIM6D=$PIMD_SRC/src/pim6d
 PIMCTL=$PIMD_SRC/src/pimctl
 SANITIZE=${SANITIZE:-no}
+SAN_ENV=${SAN_ENV:-ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1}
+SAN_REPORT_RE='ERROR: (Address|Leak|Memory|Thread)Sanitizer|WARNING: MemorySanitizer|runtime error:'
 DEBUG=${DEBUG:--l debug -d all}
 PIM6D_ARGS=${PIM6D_ARGS:-}
 OS=$(uname -s)
@@ -496,7 +499,7 @@ frr_stop() {
 
 start_router() {
 	# shellcheck disable=SC2086
-	box_daemon "$1" "$1" env ${SAN_ENV:-LAB6=$SLOT} "$PIM6D" -n $DEBUG $PIM6D_ARGS -i "$1" \
+	box_daemon "$1" "$1" env $SAN_ENV "$PIM6D" -n $DEBUG $PIM6D_ARGS -i "$1" \
 		-f "$WORKDIR/$1.conf" -p "$WORKDIR/$1.pid" -u "$WORKDIR/$1.sock"
 }
 stop_router() {
@@ -957,8 +960,8 @@ stop() {
 check_sanitizer() {
 	[ "$SANITIZE" = yes ] || return 0
 	for l in "$WORKDIR"/r*.log; do
-		if grep -qE 'runtime error:|ERROR: AddressSanitizer|WARNING: MemorySanitizer' "$l"; then
-			fail "sanitizer report in $l: $(grep -m1 -E 'runtime error:|Sanitizer' "$l")"
+		if grep -aqE "$SAN_REPORT_RE" "$l"; then
+			fail "sanitizer report in $l: $(grep -a -m1 -E "$SAN_REPORT_RE" "$l")"
 		fi
 	done
 }
@@ -1012,6 +1015,10 @@ FRR_NS=pimf6$SLOT
 VTYSH=${VTYSH:-/usr/bin/vtysh}
 WORKDIR=${WORKDIR:-/tmp/pimd-lab6.$SLOT}
 [ "$(id -u)" = 0 ] || die "must be root"
+if [ "$SANITIZE" = yes ]; then
+	nm "$PIM6D" 2>/dev/null | grep -q '__asan_\|__ubsan_\|__msan_' ||
+		die "SANITIZE=yes, but $PIM6D holds no sanitizer runtime"
+fi
 trap 'stop; exit 1' INT TERM
 
 case ${1:-} in

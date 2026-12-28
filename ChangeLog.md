@@ -15,7 +15,7 @@ issue of this repository is written out in full.
   are there; Auto-RP, mtrace, embedded RP (RFC 3956) and ICMPv6 Packet Too
   Big from a DR are not.  Tested on Linux against itself and FRR's pim6d,
   see `test/lab6.sh`.  A FreeBSD kernel can panic when `pim6d` stops, unless
-  `ip6_mroute` has been fixed: do not run it there without
+  `ip6_mroute` has been fixed: do not run it there without those fixes.
 - `multipath enable` in `pimd.conf` shares sources and RPs out over the
   equal-cost next hops of their unicast route, instead of taking the one
   next hop the kernel names.  Only next hops that are PIM neighbors take
