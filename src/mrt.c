@@ -292,12 +292,12 @@ mrtentry_t *find_route(pim_addr_t source, pim_addr_t group, uint16_t flags, char
 	}
 
 	/* A group in the SSM range is RP-less like any group no RP covers:
-	 * rp_grp_match() (src/rp.c) answers none for it, so an (S,G) makes it
+	 * rp_grp_obtain() (src/rp.c) answers none for it, so an (S,G) makes it
 	 * RP-less and a (*,G) is refused, RFC 7761 sec. 4.8.1 rule 4.  It used
 	 * to be given a virtual RP at 169.254.0.1 here, for want of groups
 	 * that could live without one. */
 	if (!grp->active_rp_grp) {
-	    rp_grp = rp_grp_match(group);
+	    rp_grp = rp_grp_obtain(group);
 	    if (!rp_grp && (flags & (MRTF_WC | MRTF_RP))) {
 		IF_DEBUG(DEBUG_MRT)
 		    logit(LOG_DEBUG, 0, "%s: no RP for group %s, return NULL",

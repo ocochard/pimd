@@ -520,7 +520,7 @@ jobs:
         run: |
           sudo sh test/lab6.sh -s 0 run chain shared-lan anycast bfd frr-rp >lab6.0 2>&1 &
           one=$!
-          sudo sh test/lab6.sh -s 1 run ssm mld renumber privsep pim6d-rp >lab6.1 2>&1 || rc=1
+          sudo sh test/lab6.sh -s 1 run ssm mld renumber embedded-rp privsep pim6d-rp >lab6.1 2>&1 || rc=1
           wait $one || rc=1
           cat lab6.0 lab6.1
           if [ -n "${rc:-}" ]; then

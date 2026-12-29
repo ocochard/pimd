@@ -255,6 +255,7 @@ extern uint16_t         pim_timer_hello_holdtime;
 extern uint32_t         rpt_prune_limit;
 extern uint32_t         autorp_limit;
 extern uint32_t         rp_set_limit;
+extern uint32_t         embedded_rp_limit;
 extern uint32_t         rp_set_entries;
 extern uint32_t         local_sg_limit;
 extern uint32_t         register_sg_limit;
@@ -304,6 +305,8 @@ extern cand_rp_t        *cand_rp_list;
 extern grp_mask_t       *grp_mask_list;
 extern cand_rp_t        *segmented_cand_rp_list;
 extern grp_mask_t       *segmented_grp_mask_list;
+extern cand_rp_t        *embedded_cand_rp_list;
+extern grp_mask_t       *embedded_grp_mask_list;
 
 extern uint16_t          curr_bsr_fragment_tag;
 extern uint8_t           curr_bsr_priority;
@@ -861,6 +864,9 @@ extern void	delete_rp_list		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_g
 extern int	i_am_rp			(pim_addr_t rp_addr);
 extern int	rp_match		(pim_addr_t group, pim_addr_t *rp);
 extern rp_grp_entry_t *rp_grp_match	(pim_addr_t group);
+extern rp_grp_entry_t *rp_grp_obtain	(pim_addr_t group);
+extern cand_rp_t *rp_first		(void);
+extern cand_rp_t *rp_next		(const cand_rp_t *cand_rp);
 extern rpentry_t *rp_find		(pim_addr_t rp_address);
 extern int	remap_grpentry		(grpentry_t *grpentry_ptr);
 extern int	create_pim_bootstrap_message (char *send_buff, size_t buflen);

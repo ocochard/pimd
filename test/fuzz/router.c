@@ -519,6 +519,7 @@ void fuzz_router_reset(void)
 
 	delete_rp_list(&cand_rp_list, &grp_mask_list);
 	delete_rp_list(&segmented_cand_rp_list, &segmented_grp_mask_list);
+	delete_rp_list(&embedded_cand_rp_list, &embedded_grp_mask_list);
 
 	/* The static RP list is what add_static_rp() reads and only
 	 * del_static_rp() frees, both of them in main.c; parsing the file

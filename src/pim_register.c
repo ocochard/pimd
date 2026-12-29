@@ -802,6 +802,9 @@ int send_pim_register(char *packet, size_t len)
     if (!mrtentry)
 	return FALSE;		/* Cannot create (S,G) state */
 
+    if (!mrtentry->group->active_rp_grp)
+	return FALSE;		/* Its RP is one embedded-rp-limit refused */
+
     if (mrtentry->flags & MRTF_NEW) {
 	/* A new entry, log it */
 	reg_src = register_source(vifi);

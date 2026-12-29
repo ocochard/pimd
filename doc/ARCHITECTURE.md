@@ -169,7 +169,7 @@ flowchart TB
 | `pim_assert_proto.c` | Per-interface Assert state, messages and timers (`assert_machine()`) |
 | `pim_assert.c` | Assert decisions as pure functions (`compare_metrics()`, `assert_decide()`) |
 | `pim_bsr.c` | Bootstrap and Candidate-RP-Advertisement messages |
-| `rp.c` | The RP set, group-to-RP hash (`rp_match()`), BSR election timers, remapping groups when the set changes |
+| `rp.c` | The RP set, group-to-RP hash (`rp_match()`), the RPs embedded in IPv6 group addresses, which have a pair of lists of their own (`rp_grp_obtain()`), BSR election timers, remapping groups when the set changes |
 | `autorp.c` | Auto-RP: listen, announce, mapping agent, listener relay |
 | `igmp_proto.c` | IGMPv1/v2/v3 membership, querier election, group timers |
 | `trace.c` | Answers mtrace queries and mrinfo requests |

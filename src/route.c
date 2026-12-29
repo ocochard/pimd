@@ -2893,7 +2893,7 @@ static void route_timers_run(void *arg __attribute__((unused)))
 
     route_timers_at = 0;
 
-    for (cand_rp = cand_rp_list; cand_rp; cand_rp = cand_rp->next) {
+    for (cand_rp = rp_first(); cand_rp; cand_rp = rp_next(cand_rp)) {
 	for (rp_grp = cand_rp->rp_grp_next; rp_grp; rp_grp = rp_grp->rp_grp_next) {
 	    for (grp = rp_grp->grplink; grp; grp = grp->rpnext) {
 		grp_action = PIM_ACTION_NOTHING;
@@ -3235,7 +3235,7 @@ static void age_routes_pass(void)
     }
 
     /* Scan the candidate RPs, tracking the unicast route to each */
-    for (cand_rp = cand_rp_list; cand_rp; cand_rp = cand_rp->next) {
+    for (cand_rp = rp_first(); cand_rp; cand_rp = rp_next(cand_rp)) {
 	int update_rp_iif;
 
 	rp = cand_rp->rpentry;

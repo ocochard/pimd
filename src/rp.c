@@ -43,6 +43,17 @@ cand_rp_t               *cand_rp_list;
 grp_mask_t              *grp_mask_list;
 cand_rp_t               *segmented_cand_rp_list;
 grp_mask_t              *segmented_grp_mask_list;
+
+/*
+ * The RPs embedded in the addresses of the groups there is state for, RFC
+ * 3956, with one range per group prefix that carries one.  Apart from the RP
+ * set, which is what a Bootstrap advertises, what decides whether a unicast one
+ * is taken, and what rp-set-limit counts.  rp_grp_obtain() adds to the pair and
+ * age_embedded_rps() alone takes away, so that no walk of it meets an entry
+ * freed under it.
+ */
+cand_rp_t               *embedded_cand_rp_list;
+grp_mask_t              *embedded_grp_mask_list;
 uint16_t                 curr_bsr_fragment_tag;
 uint8_t                  curr_bsr_priority;
 pim_addr_t                 curr_bsr_address;
@@ -57,6 +68,9 @@ pim_addr_t                 my_bsr_address;
 pim_addr_t                 my_bsr_hash_mask;
 uint32_t                 rp_set_limit = PIM_RP_SET_LIMIT;
 uint32_t                 rp_set_entries;	/* Group ranges held now */
+uint32_t                 embedded_rp_limit = PIM_EMBEDDED_RP_LIMIT;
+static int               embedded_rp_limit_said = FALSE;
+static int               embedded_rp_refused = FALSE; /* Groups wait for room */
 static int               rp_set_limit_said = FALSE;
 static int               rp_per_range_said = FALSE;
 static int               bootstrap_truncated_said = FALSE;
@@ -223,12 +237,15 @@ void init_rp_and_bsr(void)
     /* TODO: if the grplist is not NULL, remap all groups ASAP! */
     delete_rp_list(&cand_rp_list, &grp_mask_list);
     delete_rp_list(&segmented_cand_rp_list, &segmented_grp_mask_list);
+    delete_rp_list(&embedded_cand_rp_list, &embedded_grp_mask_list);
 
     /* A reload gives the count back, and lets the log say it again */
     rp_set_entries = 0;
     rp_set_limit_said = FALSE;
     rp_per_range_said = FALSE;
     bootstrap_truncated_said = FALSE;
+    embedded_rp_limit_said = FALSE;
+    embedded_rp_refused = FALSE;
 
     if (cand_bsr_flag == FALSE) {
 	/*
@@ -325,6 +342,7 @@ static cand_rp_t *add_cand_rp(cand_rp_t **used_cand_rp_list, pim_addr_t address)
     }
 
     ptr->rp_grp_next = NULL;
+    ptr->embedded = used_cand_rp_list == &embedded_cand_rp_list;
     ptr->next = next;
     ptr->prev = prev;
     if (next)
@@ -479,7 +497,8 @@ rp_grp_entry_t *add_rp_grp_entry(cand_rp_t  **used_cand_rp_list,
 /*
  * The holdtime a source gives its own mapping.  A BSR's and Auto-RP's are
  * kept apart because each ages out on its own, and a static entry's is the
- * forever that makes it one.
+ * forever that makes it one.  An embedded RP's is forever too: its entry goes
+ * with the last group on it.
  */
 static void rp_grp_hold(rp_grp_entry_t *entry, uint8_t origin, uint16_t holdtime)
 {
@@ -496,7 +515,7 @@ uint16_t rp_grp_holdtime(const rp_grp_entry_t *entry)
 {
     uint16_t holdtime = 0;
 
-    if (entry->origin & RP_ORIGIN_STATIC)
+    if (entry->origin & (RP_ORIGIN_STATIC | RP_ORIGIN_EMBEDDED))
 	return PIM_HELLO_HOLDTIME_FOREVER;
     if (entry->origin & RP_ORIGIN_BSR)
 	holdtime = entry->holdtime;
@@ -671,7 +690,7 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
     entry_new->grplink = NULL;
 
     /* If I am BSR candidate, log it */
-    if (cand_bsr_flag) {
+    if (cand_bsr_flag && origin != RP_ORIGIN_EMBEDDED) {
 	int masklen = addr_masklen(group_mask);
 
 	logit(LOG_INFO, 0, "New RP candidate %s for group %s/%d, priority %d",
@@ -715,7 +734,8 @@ rp_grp_entry_t *add_rp_grp_entry_from(cand_rp_t  **used_cand_rp_list,
 	}
     }
 
-    update_bootstrap_timer();
+    if (origin != RP_ORIGIN_EMBEDDED)
+	update_bootstrap_timer();
 
     return entry_new;
 }
@@ -792,7 +812,8 @@ void delete_rp_grp_entry(cand_rp_t **used_cand_rp_list, grp_mask_t **used_grp_ma
 
     free((char *)entry);
 
-    update_bootstrap_timer();
+    if (used_grp_mask_list != &embedded_grp_mask_list)
+	update_bootstrap_timer();
 }
 
 /* TODO: XXX: the affected group entries will be partially
@@ -1147,6 +1168,121 @@ int i_am_rp(pim_addr_t rp_addr)
 
 
 /*
+ * Every RP a group can hang off, rp_first() and then rp_next() until it is
+ * NULL: the RP set, then the embedded ones.
+ */
+cand_rp_t *rp_first(void)
+{
+    return cand_rp_list ? cand_rp_list : embedded_cand_rp_list;
+}
+
+cand_rp_t *rp_next(const cand_rp_t *cand_rp)
+{
+    if (cand_rp->next || cand_rp->embedded)
+	return cand_rp->next;
+
+    return embedded_cand_rp_list;
+}
+
+/*
+ * What addr_embedded_rp() says of @group, held to what this router accepts of
+ * any RP.  And an address of our own is not enough to be the RP, or whoever
+ * makes up a group with it would decide that: RFC 3956 sec. 10 has a router be
+ * one by configuration, here an rp-address line of that address with the group
+ * in its range.  Without one the group has no RP on this router.
+ */
+static int embedded_rp(pim_addr_t group, pim_addr_t *rp)
+{
+    const struct rp_hold *rph;
+    int rc;
+
+    rc = addr_embedded_rp(group, rp);
+    if (rc != EMBEDDED_RP_OK)
+	return rc;
+
+    if (inet_valid_host(*rp)) {
+	if (!i_am_rp(*rp))
+	    return EMBEDDED_RP_OK;
+
+	for (rph = g_rp_hold; rph; rph = rph->next) {
+	    if (addr_eq(rph->address, *rp) && addr_match(group, rph->group, rph->mask))
+		return EMBEDDED_RP_OK;
+	}
+    }
+    *rp = ADDR_ANY;
+
+    return EMBEDDED_RP_REFUSED;
+}
+
+/*
+ * The group ranges embedded-rp-limit counts, those of an RP that is another
+ * router: its route is looked up in every check of the unicast routes.
+ */
+static uint32_t embedded_rp_ranges(void)
+{
+    const rp_grp_entry_t *entry;
+    const cand_rp_t *cand_rp;
+    uint32_t num = 0;
+
+    for (cand_rp = embedded_cand_rp_list; cand_rp; cand_rp = cand_rp->next) {
+	if (i_am_rp(cand_rp->rpentry->address))
+	    continue;
+
+	for (entry = cand_rp->rp_grp_next; entry; entry = entry->rp_grp_next)
+	    num++;
+    }
+
+    return num;
+}
+
+/* The range @group shares its embedded RP with, where it is held */
+static rp_grp_entry_t *embedded_rp_find(pim_addr_t group)
+{
+    grp_mask_t *mask;
+
+    for (mask = embedded_grp_mask_list; mask; mask = mask->next) {
+	if (addr_match(group, mask->group_addr, mask->group_mask))
+	    return mask->grp_rp_next;
+    }
+
+    return NULL;
+}
+
+/*
+ * rp_grp_match() for a group there is about to be state for, the one time the
+ * RP embedded in its address gets an entry.  NULL is no RP, be it that the
+ * limit is reached.
+ */
+rp_grp_entry_t *rp_grp_obtain(pim_addr_t group)
+{
+    rp_grp_entry_t *entry;
+    pim_addr_t rp, mask;
+
+    entry = rp_grp_match(group);
+    if (entry || IN_PIM_SSM_RANGE(group) || embedded_rp(group, &rp) != EMBEDDED_RP_OK)
+	return entry;
+
+    if (!i_am_rp(rp) && embedded_rp_ranges() >= embedded_rp_limit) {
+	if (!embedded_rp_limit_said) {
+	    logit(LOG_WARNING, 0, "Embedded RP limit of %u group ranges reached, no RP for %s"
+		  " (embedded-rp-limit in %s raises it)", embedded_rp_limit,
+		  INET_FMT(group), config_file);
+	    embedded_rp_limit_said = TRUE;
+	}
+	embedded_rp_refused = TRUE;
+
+	return NULL;
+    }
+
+    mask = addr_mask(addr_embedded_rp_masklen(group));
+
+    return add_rp_grp_entry_from(&embedded_cand_rp_list, &embedded_grp_mask_list,
+				 rp, 0, PIM_HELLO_HOLDTIME_FOREVER,
+				 addr_and(group, mask), mask,
+				 ADDR_ANY, 0, RP_ORIGIN_EMBEDDED);
+}
+
+/*
  * RP(G): TRUE, and the address of the RP in *rp, or FALSE and ADDR_ANY where
  * the group has none.  An address and not an entry of the RP set, since what a
  * Register or a Join/Prune names is only compared with it: the group is a
@@ -1155,6 +1291,19 @@ int i_am_rp(pim_addr_t rp_addr)
 int rp_match(pim_addr_t group, pim_addr_t *rp)
 {
     rp_grp_entry_t *entry;
+
+    if (!IN_PIM_SSM_RANGE(group)) {
+	switch (embedded_rp(group, rp)) {
+	    case EMBEDDED_RP_OK:
+		return TRUE;
+
+	    case EMBEDDED_RP_REFUSED:
+		return FALSE;
+
+	    default:
+		break;
+	}
+    }
 
     entry = rp_grp_match(group);
     *rp = entry ? entry->rp->rpentry->address : ADDR_ANY;
@@ -1186,11 +1335,25 @@ rp_grp_entry_t *rp_grp_match(pim_addr_t group)
     pim_addr_t curr_address;
     uint32_t group_hash;
     pim_addr_t curr_group_mask = ADDR_ANY; /* longest match */
+    pim_addr_t embedded;
 
     /* RFC 7761 sec. 4.8: a group in the SSM range has no RP, whatever a
      * Bootstrap, an Auto-RP mapping or an rp-address says of its range */
     if (IN_PIM_SSM_RANGE(group))
 	return NULL;
+
+    /* RFC 3956 sec. 7.1: the RP a group address carries MUST be used over any
+     * other mapping, so where that one may not be used there is none */
+    switch (embedded_rp(group, &embedded)) {
+	case EMBEDDED_RP_OK:
+	    return embedded_rp_find(group);
+
+	case EMBEDDED_RP_REFUSED:
+	    return NULL;
+
+	default:
+	    break;
+    }
 
     if (grp_mask_list == NULL)
 	return NULL;
@@ -1406,6 +1569,51 @@ int check_mrtentry_rp(mrtentry_t *mrt, pim_addr_t addr)
 }
 
 /*
+ * Free the embedded RPs no group is left on.  Where that makes room for the
+ * groups the limit refused, offer them again: those with source tree state are
+ * on the RP-less list, and a local member has nothing but its membership.
+ */
+static void age_embedded_rps(void)
+{
+    rp_grp_entry_t *entry;
+    grp_mask_t *mask, *mask_next;
+    grpentry_t *grp, *grp_next;
+    int freed = FALSE;
+    pim_addr_t rp;
+
+    for (mask = embedded_grp_mask_list; mask; mask = mask_next) {
+	mask_next = mask->next;
+	entry = mask->grp_rp_next;
+
+	/* The address of the RP may have become one of ours since */
+	if (i_am_rp(entry->rp->rpentry->address)) {
+	    for (grp = entry->grplink; grp; grp = grp_next) {
+		grp_next = grp->rpnext;
+		if (embedded_rp(grp->group, &rp) != EMBEDDED_RP_OK)
+		    remap_grpentry(grp);
+	    }
+	}
+
+	if (!entry->grplink) {
+	    delete_rp_grp_entry(&embedded_cand_rp_list, &embedded_grp_mask_list, entry);
+	    freed = TRUE;
+	}
+    }
+
+    if (!freed || !embedded_rp_refused)
+	return;
+
+    embedded_rp_refused = FALSE;
+    embedded_rp_limit_said = FALSE;
+    for (grp = grp_norp_list; grp; grp = grp_next) {
+	grp_next = grp->rpnext;
+	if (rp_grp_obtain(grp->group))
+	    remap_grpentry(grp);
+    }
+    igmp_resync_leaves();
+}
+
+/*
  * TODO: timeout the RP-group mapping entries during the scan of the
  * whole routing table?
  */
@@ -1445,6 +1653,8 @@ void age_misc(void)
 	    }
 	}
     }
+
+    age_embedded_rps();
 
     /* Cand-RP-Adv timer */
     if (cand_rp_flag == TRUE) {

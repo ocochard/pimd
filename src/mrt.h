@@ -176,6 +176,7 @@ typedef struct cand_rp {
     struct cand_rp	*prev;	       /* Previous candidate RP		    */
     struct rp_grp_entry *rp_grp_next;  /* The rp_grp_entry chain for that RP*/
     rpentry_t		*rpentry;      /* Pointer to the RP entry	    */
+    uint8_t		 embedded;     /* On embedded_cand_rp_list	    */
 } cand_rp_t;
 
 typedef struct grp_mask {
@@ -201,6 +202,9 @@ typedef struct grp_mask {
 #define RP_ORIGIN_BSR		0x01	/* A Bootstrap said so		    */
 #define RP_ORIGIN_STATIC	0x02	/* pimd.conf, rp-address	    */
 #define RP_ORIGIN_AUTORP	0x04	/* An Auto-RP mapping message	    */
+#define RP_ORIGIN_EMBEDDED	0x08	/* The group address, RFC 3956.  On
+					 * lists of its own, never beside
+					 * another bit			    */
 
 typedef struct rp_grp_entry {
     struct rp_grp_entry *rp_grp_next; /* Next entry for same RP		 */

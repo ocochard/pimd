@@ -30,6 +30,9 @@
 #   renumber	the chain while its addresses change: the source's network, the
 #		link between two routers, a link-local address, an interface that
 #		goes away and comes back
+#   embedded-rp	the chain with no RP but the one in the group's address, RFC 3956:
+#		r2, which rp-address makes the RP, and what happens where it
+#		does not
 #   privsep	the chain: who parses the wire, a reload through the parent, and
 #		--no-privsep as the control
 #   frr-rp	the chain with FRRouting's pim6d for R2: R1 the BSR, FRR the
@@ -61,7 +64,7 @@ OS=$(uname -s)
 SLOT=0
 FAILED=0
 
-ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber privsep
+ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber embedded-rp privsep
 	       frr-rp pim6d-rp"
 
 GROUP=ff0e::4:5:6
@@ -417,6 +420,17 @@ static_rp_chain() {
 }
 setup_renumber() { static_rp_chain; }
 setup_privsep()  { static_rp_chain; }
+
+# The RP is 2001:db8:12::2: interface ID 2, a /64, and that prefix
+EMB=ff7e:240:2001:db8:12:0:4
+setup_embedded_rp() {
+	chain_links
+	for r in r1 r3; do echo "spt-threshold packets 0 interval 5" | config $r; done
+	config r2 <<-EOF
+	rp-address $RP $EMB:0/112
+	spt-threshold packets 0 interval 5
+	EOF
+}
 
 # FRR for r2, configured through vtysh: test/frr-interop.sh says why
 frr_conf() {
@@ -873,6 +887,79 @@ check_privsep() {
 	done
 	chain_neighbors
 	stream whole ff0e::9:7 "ed2"
+}
+
+# reload BOX: with the configuration on its standard input
+reload() {
+	config "$1"
+	kill -HUP "$(cat "$WORKDIR/$1.pid")"
+	sleep 3
+	wait_for 15 is_up "$1"
+	chain_neighbors
+}
+
+# embedded_joins GROUP: a member of it behind r3
+embedded_joins() {
+	receiver "m$(echo "$1" | tr -d :)" ed2 tor3 "$1"
+	assert 15 "r3 has a member of $1" member r3 toed2 "$1" ANY
+}
+
+check_embedded_rp() {
+	print "1. An RP nobody was told about"
+	chain_neighbors
+	for r in r1 r3; do assert 1 "$r has no RP set" not has_rp $r 2001; done
+	stream emb $EMB:1 "ed2"
+
+	print "2. A group beside it that carries none"
+	embedded_joins ff0e::7:1
+	embedded_joins $EMB:2
+	assert 15 "r3 joins the one with an RP" has_sg r3 ANY $EMB:2
+	assert 1 "and not the other" not has_sg r3 ANY ff0e::7:1
+
+	print "3. An RP configured for every group: r1, on r3"
+	reload r3 <<-EOF
+	rp-address 2001:db8:12::1 ff00::/8
+	spt-threshold packets 0 interval 5
+	EOF
+	stream over $EMB:3 "ed2, by the RP of the address"
+	embedded_joins ff0e::7:2
+	assert 15 "a group that carries none has the configured one" has_sg r3 ANY ff0e::7:2
+	embedded_joins ff7e:241:2001:db8:12:0:4:1
+	assert 15 "so has one with a prefix length of 65" has_sg r3 ANY ff7e:241:2001:db8:12:0:4:1
+	embedded_joins ff7e:200:2001:db8:12:0:4:1
+	assert 15 "and one with a prefix length of 0" has_sg r3 ANY ff7e:200:2001:db8:12:0:4:1
+	embedded_joins ff7e:40:2001:db8:12:0:4:1
+	embedded_joins ff7e:240:fe80::4:1
+	sleep 2
+	assert 1 "interface ID 0 has no RP at all" not has_sg r3 ANY ff7e:40:2001:db8:12:0:4:1
+	assert 1 "nor has a link-local prefix" not has_sg r3 ANY ff7e:240:fe80::4:1
+
+	print "4. r2 is not the RP of what its rp-address does not cover"
+	embedded_joins ff7e:240:2001:db8:12:0:5:1
+	assert 15 "r3 joins towards r2" has_sg r3 ANY ff7e:240:2001:db8:12:0:5:1
+	source_sends ff7e:240:2001:db8:12:0:5:1
+	assert 1 "r1 has the source" has_sg r1 $SRC ff7e:240:2001:db8:12:0:5:1
+	assert 1 "r2 has no (*,G)" not has_sg r2 ANY ff7e:240:2001:db8:12:0:5:1
+	assert 1 "nor the source of the Registers" not has_sg r2 $SRC ff7e:240:2001:db8:12:0:5:1
+	assert 1 "which it answered" grep -q "PIM_REGISTER_STOP from RP $RP .*group = ff7e:240:2001:db8:12:0:5:1" "$WORKDIR/r1.log"
+
+	print "5. Nor of anything without one, and a reload with groups held"
+	receiver held ed2 tor3 $EMB:4
+	assert 25 "r2 has the Join(*,G)" has_sg r2 ANY $EMB:4
+	source_sends $EMB:4
+	assert 1 "and the source" has_sg r2 $SRC $EMB:4
+	echo "spt-threshold packets 0 interval 5" | reload r2
+	embedded_joins $EMB:5
+	assert 15 "r3 joins towards r2" has_sg r3 ANY $EMB:5
+	sleep 2
+	assert 1 "r2 has no (*,G)" not has_sg r2 ANY $EMB:5
+	reload r2 <<-EOF
+	rp-address $RP $EMB:0/112
+	spt-threshold packets 0 interval 5
+	EOF
+	stream back $EMB:6 "ed2, r2 the RP again"
+	echo "spt-threshold packets 0 interval 5" | reload r3
+	stream again $EMB:7 "ed2, r3 reloaded with groups held"
 }
 
 frr_neighbors() {

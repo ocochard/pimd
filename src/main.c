@@ -627,7 +627,7 @@ static void cleanup(void)
      * (probably by sending a the Cand-RP-set with my_priority=LOWEST?)
      */
 
-    for (cand_rp = cand_rp_list; cand_rp; cand_rp = cand_rp->next) {
+    for (cand_rp = rp_first(); cand_rp; cand_rp = rp_next(cand_rp)) {
 	rp_grp_entry_t *rp_grp;
 
 	for (rp_grp = cand_rp->rp_grp_next; rp_grp; rp_grp = rp_grp->rp_grp_next) {
@@ -658,6 +658,7 @@ static void cleanup(void)
 
     delete_rp_list(&cand_rp_list, &grp_mask_list);
     delete_rp_list(&segmented_cand_rp_list, &segmented_grp_mask_list);
+    delete_rp_list(&embedded_cand_rp_list, &embedded_grp_mask_list);
 
     restart(0);
 
@@ -769,19 +770,15 @@ static void add_static_rp(void)
 
 static void del_static_rp(void)
 {
-    struct rp_hold *rph, *next;
+    struct rp_hold *rph;
 
-    rph = g_rp_hold;
-    while (rph) {
-	next = rph->next;
+    /* Off the list first: remapping the groups of an RP reads it */
+    while ((rph = g_rp_hold)) {
+	g_rp_hold = rph->next;
 
 	delete_rp(&cand_rp_list, &grp_mask_list, rph->address);
 	free(rph);
-
-	rph = next;
     }
-
-    g_rp_hold = NULL;
 }
 
 /* TODO: not verified */

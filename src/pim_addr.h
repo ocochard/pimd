@@ -188,6 +188,13 @@ static inline int addr_embedded_rp(pim_addr_t group, pim_addr_t *rp)
     return EMBEDDED_RP_NONE;
 }
 
+static inline int addr_embedded_rp_masklen(pim_addr_t group)
+{
+    (void)group;
+
+    return PIM_ADDR_BITS;
+}
+
 #elif PIM_IPV == 6
 
 typedef struct in6_addr	pim_addr_t;
@@ -346,6 +353,16 @@ static inline int addr_embedded_rp(pim_addr_t group, pim_addr_t *rp)
     *rp = addr;
 
     return EMBEDDED_RP_OK;
+}
+
+/*
+ * The length of the range @group shares its embedded RP with: the flags, the
+ * scope, the RIID, the prefix length and that much of the prefix.  For a group
+ * addr_embedded_rp() has answered EMBEDDED_RP_OK for.
+ */
+static inline int addr_embedded_rp_masklen(pim_addr_t group)
+{
+    return 32 + group.s6_addr[3];
 }
 
 /*

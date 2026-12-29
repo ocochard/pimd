@@ -506,7 +506,7 @@ void delete_pim_nbr(pim_nbr_entry_t *nbr_delete)
     }
 
     /* Update the RP entries */
-    for (cand_rp = cand_rp_list; cand_rp; cand_rp = cand_rp->next) {
+    for (cand_rp = rp_first(); cand_rp; cand_rp = rp_next(cand_rp)) {
 	if (cand_rp->rpentry->upstream != nbr_delete)
 	    continue;
 

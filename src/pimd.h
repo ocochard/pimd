@@ -88,6 +88,7 @@
  * See add_grp_mask().
  */
 #define PIM_RP_SET_LIMIT               1024
+#define PIM_EMBEDDED_RP_LIMIT          256
 
 /*
  * How many RPs one group range may have.  The wire says 255: a Bootstrap
