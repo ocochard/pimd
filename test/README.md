@@ -377,7 +377,9 @@ sudo sh test/lab6.sh start chain        # leave it up; then stop
 
 One script with both system backends in it, `mcast6.c` for the hosts (a
 sender, a receiver, and one MLD message of any kind), and `SANITIZE=yes` as
-in `lab.sh`.  A scenario that fails keeps its work directory as
+in `lab.sh`.  `SAN_LEAKS=yes` beside it asks for a leak report when each
+`pim6d` exits, on Linux: one process per router then, except in `privsep`,
+which is not checked.  A scenario that fails keeps its work directory as
 `/tmp/pimd-lab6.SLOT.SCENARIO.failed`.
 
 | Scenario     | What it is about |

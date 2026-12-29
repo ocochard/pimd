@@ -62,6 +62,12 @@ PIM6D=$PIMD_SRC/src/pim6d
 PIMCTL=$PIMD_SRC/src/pimctl
 SANITIZE=${SANITIZE:-no}
 SAN_ENV=${SAN_ENV:-ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1}
+# A leak report at exit, under SANITIZE=yes and on Linux.  One process per
+# router then, but in privsep, which is not checked: the seccomp filter of the
+# unprivileged half kills LeakSanitizer before it reports.
+SAN_LEAKS=${SAN_LEAKS:-no}
+LEAK_ENV=
+LEAK_ARGS=
 SAN_REPORT_RE='ERROR: (Address|Leak|Memory|Thread)Sanitizer|WARNING: MemorySanitizer|runtime error:'
 DEBUG=${DEBUG:--l debug -d all}
 PIM6D_ARGS=${PIM6D_ARGS:-}
@@ -552,13 +558,16 @@ frr_stop() {
 
 start_router() {
 	# shellcheck disable=SC2086
-	box_daemon "$1" "$1" env $SAN_ENV "$PIM6D" -n $DEBUG $PIM6D_ARGS -i "$1" \
+	box_daemon "$1" "$1" env $SAN_ENV $LEAK_ENV "$PIM6D" -n $DEBUG $PIM6D_ARGS $LEAK_ARGS -i "$1" \
 		-f "$WORKDIR/$1.conf" -p "$WORKDIR/$1.pid" -u "$WORKDIR/$1.sock"
 }
 stop_router() {
-	[ -f "$WORKDIR/$1.pid" ] && kill "${2:--TERM}" "$(cat "$WORKDIR/$1.pid")" 2>/dev/null
+	sr_pid=$(cat "$WORKDIR/$1.pid" 2>/dev/null)
+	[ -n "$sr_pid" ] && kill "${2:--TERM}" "$sr_pid" 2>/dev/null
 	wait_for 10 not is_up "$1"
+	wait_for 15 pid_gone "$sr_pid"
 }
+pid_gone() { [ -z "$1" ] || ! kill -0 "$1" 2>/dev/null; }
 routers()  { for b in $BOXES; do case $b in "$FRR_BOX") ;; r*) echo "$b" ;; esac; done; }
 
 # --------------------------------------------------------------- questions --
@@ -1200,6 +1209,12 @@ start() {
 	cc -O2 -o "$WORKDIR/mcast6" "$SELF/mcast6.c" || die "failed building mcast6.c"
 	host_prepare
 	SCENARIO=$1
+	LEAK_ENV=
+	LEAK_ARGS=
+	if [ "$SAN_LEAKS" = yes ] && [ "$1" != privsep ]; then
+		LEAK_ENV="ASAN_OPTIONS=detect_leaks=1"
+		LEAK_ARGS=--no-privsep
+	fi
 	"setup_$(echo "$1" | tr - _)"
 	echo "$BOXES" > "$WORKDIR/boxes"
 	[ -z "$FRR_BOX" ] || frr_start || { fail "FRR did not start, see $WORKDIR/frr-start.log"; return 1; }
@@ -1209,11 +1224,15 @@ start() {
 	done
 }
 
+# The processes are waited for, a leak report being the last thing they write
 stop() {
+	st_pids=
 	for r in ${BOXES:-$(cat "$WORKDIR/boxes" 2>/dev/null)}; do
-		[ -f "$WORKDIR/$r.pid" ] && kill "$(cat "$WORKDIR/$r.pid")" 2>/dev/null
+		[ -f "$WORKDIR/$r.pid" ] || continue
+		st_pids="$st_pids $(cat "$WORKDIR/$r.pid")"
+		kill "$(cat "$WORKDIR/$r.pid")" 2>/dev/null
 	done
-	sleep 1
+	for p in $st_pids; do wait_for 15 pid_gone "$p"; done
 	[ ! -d "$FRR_RUNDIR/$FRR_NS" ] || frr_stop
 	for b in ${BOXES:-$(cat "$WORKDIR/boxes" 2>/dev/null)}; do box_destroy "$b"; done
 	links_destroy
