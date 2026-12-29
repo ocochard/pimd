@@ -484,6 +484,8 @@ extern void	dump_cand_rp_prefixes	(FILE *fp);
 extern int	cand_rp_accepted_from	(pim_addr_t addr);
 extern int	cand_rp_group_accepted	(pim_addr_t src, pim_addr_t group, uint32_t masklen);
 extern void	dump_crp_acl		(FILE *fp);
+extern int	embedded_rp_accepted	(pim_addr_t group);
+extern void	dump_embedded_rp	(FILE *fp);
 extern size_t	cand_rp_prefix_count	(uint8_t priority);
 extern int	cand_rp_prefix_at	(uint8_t priority, size_t index,
 					 pim_addr_t *group, uint32_t *masklen);
@@ -865,6 +867,7 @@ extern int	i_am_rp			(pim_addr_t rp_addr);
 extern int	rp_match		(pim_addr_t group, pim_addr_t *rp);
 extern rp_grp_entry_t *rp_grp_match	(pim_addr_t group);
 extern rp_grp_entry_t *rp_grp_obtain	(pim_addr_t group);
+extern uint32_t	embedded_rp_ranges	(void);
 extern cand_rp_t *rp_first		(void);
 extern cand_rp_t *rp_next		(const cand_rp_t *cand_rp);
 extern rpentry_t *rp_find		(pim_addr_t rp_address);

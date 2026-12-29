@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.Dd Dec 26, 2026
+.Dd Dec 29, 2026
 .Dt PIM6D 8 SMM
 .Os
 .Sh NAME
@@ -79,6 +79,56 @@ The default
 .Cm ssm-range
 is ff3x::/32, for every scope
 .Ar x .
+.It Embedded RP
+A group of ff70::/12 can carry the address of its RP, RFC 3956: the RP of
+ff7e:140:2001:db8::1234 is 2001:db8::1, from the interface ID 1, the prefix
+length 0x40 and the prefix 2001:db8::/64.
+Such a group needs no RP configured or learned, and has no other: the RP in
+its address is used over any
+.Cm rp-address
+and any RP learned from a Bootstrap.
+A group whose address is of that kind but names an RP no router may use, a
+link-local one say, has no RP.
+All the routers between the RP and the group's senders and receivers have to
+do this.
+.Pp
+A router is the RP of these groups only with an
+.Cm rp-address
+line that names an address of its own and covers them:
+.Bd -literal -offset indent
+rp-address 2001:db8::1 ff7e:140:2001:db8::/96
+.Ed
+.Pp
+Three settings are for these groups alone:
+.Bl -tag -width Ds
+.It Cm embedded-rp Op Cm enable | disable
+Whether the RP in the address is used.
+Where it is not, the group is one like any other.
+Default: enable.
+.It Cm embedded-rp accept-group Ar group Ns / Ns Ar len | Ar group Cm masklen Ar len
+Only in these groups; the others are groups like any other.
+Several lines may be given, and without any it is all groups.
+A prefix length may be left out, in which case it is 16.
+.It Cm embedded-rp-limit Ar <0-1000000>
+How many group ranges whose RP is another router are held, a range being the
+groups that share their first bits up to the end of the RP's prefix.
+A group past the limit has no RP, which is logged once, until a range is no
+longer used.
+Default: 256.
+.El
+.Pp
+Any host can join such a group, or send to one, and so have this router send
+Joins or Registers towards an address of its choosing, or use up the limit.
+Where the groups in use are known,
+.Cm accept-group
+keeps the others out.
+.Pp
+.Ic pimctl show rp
+lists the ranges in use with the type
+.Cm Embedded ,
+and
+.Ic pimctl show status
+their number and the limit.
 .It Not there
 Auto-RP and
 .Xr mtrace 8
@@ -87,8 +137,6 @@ are IPv4 protocols:
 has neither the
 .Cm autorp
 settings nor the traceroute replies.
-An RP embedded in a group address, RFC 3956, is not read from it; such a group
-needs an RP like any other.
 .El
 .Sh FILES
 .Bl -tag -width /var/run/pim6d.sock -compact

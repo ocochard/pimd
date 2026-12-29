@@ -12,10 +12,20 @@ issue of this repository is written out in full.
   an address type of its own, and installed beside `pimd`, with
   `/etc/pim6d.conf`, a man page and a systemd unit.  Bootstrap, static and
   Anycast RPs, BFD, privilege separation and `pimctl` (`pimctl -i pim6d`)
-  are there; Auto-RP, mtrace, embedded RP (RFC 3956) and ICMPv6 Packet Too
-  Big from a DR are not.  Tested on Linux against itself and FRR's pim6d,
+  are there; Auto-RP, mtrace and ICMPv6 Packet Too Big from a DR are not.
+  Tested on Linux against itself and FRR's pim6d,
   see `test/lab6.sh`.  A FreeBSD kernel can panic when `pim6d` stops, unless
   `ip6_mroute` has been fixed: do not run it there without those fixes.
+- `pim6d` uses the RP embedded in a group address of ff70::/12, RFC 3956, on
+  by default.  It goes before any other RP, as the RFC demands: if such groups
+  were served by an `rp-address` or a Bootstrap RP with an earlier build, they
+  move to the RP in their address, unless `embedded-rp disable` is in
+  `pim6d.conf`.  A router is the RP of these groups only where an `rp-address`
+  names its address and covers them.  `embedded-rp accept-group PREFIX` limits
+  it to some groups, and `embedded-rp-limit N`, 256 by default, how many group
+  ranges a host can make the router hold by joining them.  `pimctl show rp`
+  lists them as `Embedded`.  The `embedded-rp` and `embedded-limit` scenarios
+  of `test/lab6.sh`.
 - `multipath enable` in `pimd.conf` shares sources and RPs out over the
   equal-cost next hops of their unicast route, instead of taking the one
   next hop the kernel names.  Only next hops that are PIM neighbors take

@@ -33,6 +33,9 @@
 #   embedded-rp	the chain with no RP but the one in the group's address, RFC 3956:
 #		r2, which rp-address makes the RP, and what happens where it
 #		does not
+#   embedded-limit	the same with embedded-rp-limit 2 on r1 and r3, about five
+#		minutes: what is refused, and what gets the room once there is
+#		some
 #   privsep	the chain: who parses the wire, a reload through the parent, and
 #		--no-privsep as the control
 #   frr-rp	the chain with FRRouting's pim6d for R2: R1 the BSR, FRR the
@@ -64,7 +67,8 @@ OS=$(uname -s)
 SLOT=0
 FAILED=0
 
-ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber embedded-rp privsep
+ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber embedded-rp
+	       embedded-limit privsep
 	       frr-rp pim6d-rp"
 
 GROUP=ff0e::4:5:6
@@ -432,6 +436,17 @@ setup_embedded_rp() {
 	EOF
 }
 
+setup_embedded_limit() {
+	chain_links
+	for r in r1 r2 r3; do
+		config $r <<-EOF
+		embedded-rp-limit 2
+		spt-threshold packets 0 interval 5
+		EOF
+	done
+	echo "rp-address $RP ff70::/12" >> "$WORKDIR/r2.conf"
+}
+
 # FRR for r2, configured through vtysh: test/frr-interop.sh says why
 frr_conf() {
 	FRR_BOX=r2
@@ -530,6 +545,8 @@ shows()    { sh_box=$1; sh_what=$2; shift 2; ctl "$sh_box" show "$@" 2>/dev/null
 neighbor() { ctl "$1" show neighbor 2>/dev/null | awk -v i="$2" -v a="$3" '$1 == i && $2 == a { f = 1 } END { exit !f }'; }
 has_rp()   { ctl "$1" show rp 2>/dev/null | grep -qF "$2"; }
 has_sg()   { ctl "$1" show mrt 2>/dev/null | awk -v s="$2" -v g="$3" '$1 == s && $2 == g { f = 1 } END { exit !f }'; }
+# rp_of BOX GROUP RP|none: what the group has for its RP
+rp_of()    { ctl "$1" show mrt 2>/dev/null | awk -v g="$2" -v r="$3" '$2 == g && $3 == r { f = 1 } END { exit !f }'; }
 forwards() { mfc "$1" | awk -v s="$2" -v g="$3" '$1 == s && $2 == g { f = 1 } END { exit !f }'; }
 tool()     { to_box=$1; shift; box_run "$to_box" "$WORKDIR/mcast6" "$@"; }
 
@@ -960,6 +977,69 @@ check_embedded_rp() {
 	stream back $EMB:6 "ed2, r2 the RP again"
 	echo "spt-threshold packets 0 interval 5" | reload r3
 	stream again $EMB:7 "ed2, r3 reloaded with groups held"
+	assert 1 "r3 lists the RP as embedded" shows r3 "$RP .*Embedded" rp
+
+	print "6. accept-group, and disable: groups like any other"
+	reload r3 <<-EOF
+	embedded-rp accept-group $EMB:0/112
+	rp-address 2001:db8:12::1 ff7e:240:2001:db8:12:0:6:0/112
+	EOF
+	embedded_joins $EMB:8
+	embedded_joins ff7e:240:2001:db8:12:0:6:1
+	embedded_joins ff7e:240:2001:db8:12:0:7:1
+	assert 15 "one the list has goes to r2" rp_of r3 $EMB:8 $RP
+	assert 15 "one it has not to the configured RP" rp_of r3 ff7e:240:2001:db8:12:0:6:1 2001:db8:12::1
+	assert 1 "or to none" not has_sg r3 ANY ff7e:240:2001:db8:12:0:7:1
+	reload r3 <<-EOF
+	embedded-rp disable
+	rp-address 2001:db8:12::1 ff00::/8
+	EOF
+	embedded_joins $EMB:9
+	assert 15 "disabled, to the configured RP" rp_of r3 $EMB:9 2001:db8:12::1
+	assert 1 "r3 says so" shows r3 "^Embedded RP +: disabled" status
+}
+
+# The groups of three ranges with one RP: only the scope differs
+limit_group() { echo "$1:240:2001:db8:12:0:9:1"; }
+
+check_embedded_limit() {
+	a=$(limit_group ff7e) b=$(limit_group ff78) c=$(limit_group ff75)
+
+	print "1. An RP address that becomes one of ours, with no rp-address for it"
+	chain_neighbors
+	receiver own ed2 tor3 ff7e:240:2001:db8:77:0:9:1
+	assert 15 "r3 has the (*,G)" has_sg r3 ANY ff7e:240:2001:db8:77:0:9:1
+	addr_add r3 $LO 2001:db8:77::2/128
+	assert 60 "it is gone with the address on r3" not has_sg r3 ANY ff7e:240:2001:db8:77:0:9:1
+	addr_del r3 $LO 2001:db8:77::2/128
+	assert 15 "and so is its range" shows r3 "^Embedded RP ranges +: 0 " status
+
+	print "2. Two ranges, and a third"
+	box_daemon ed2 a "$WORKDIR/mcast6" recv -i tor3 -w 30 "$a"
+	box_daemon ed2 b "$WORKDIR/mcast6" recv -i tor3 -w 700 "$b"
+	assert 15 "r3 has the first" has_sg r3 ANY "$a"
+	assert 15 "and the second" has_sg r3 ANY "$b"
+	box_daemon ed2 c "$WORKDIR/mcast6" recv -i tor3 -w 700 "$c"
+	assert 15 "r3 has a member of the third" member r3 toed2 "$c" ANY
+	sleep 2
+	assert 1 "and no RP for it" not has_sg r3 ANY "$c"
+	assert 1 "which it says" grep -q "Embedded RP limit of 2" "$WORKDIR/r3.log"
+	assert 1 "with 2 ranges held" shows r3 "^Embedded RP ranges +: 2 " status
+
+	print "3. The same at the DR of a source, r1, and not at the RP"
+	tool ed1 send -i tor1 -c 20 -t 100 "$a"
+	tool ed1 send -i tor1 -c 20 -t 100 "$b"
+	box_daemon ed1 sender "$WORKDIR/mcast6" send -i tor1 -c 7000 -t 100 "$c"
+	assert 5 "r1 has the source of the third, without an RP" rp_of r1 "$c" none
+	sleep 2
+	assert 1 "and does not register it" not has_sg r2 $SRC "$c"
+	for g in "$a" "$b"; do assert 1 "r2 has $g" has_sg r2 $SRC "$g"; done
+
+	print "4. The first is left, and the third needs no new report"
+	assert 300 "r3 has a (*,G) of the third" rp_of r3 "$c" $RP
+	assert 300 "r1 registers its source" has_sg r2 $SRC "$c"
+	assert 30 "which r3 forwards" forwards r3 $SRC "$c"
+	assert 1 "r1 holds 2 ranges" shows r1 "^Embedded RP ranges +: 2 " status
 }
 
 frr_neighbors() {

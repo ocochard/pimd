@@ -206,7 +206,7 @@ jobs:
           # lab6.sh has no -j: "all" is two runs side by side, a slot each
           if [ "$LAB_SCENARIOS" = all ]; then
                   one="chain shared-lan anycast bfd frr-rp"
-                  two="ssm mld renumber embedded-rp privsep pim6d-rp"
+                  two="ssm mld renumber embedded-rp embedded-limit privsep pim6d-rp"
           else
                   one=$LAB_SCENARIOS
                   two=

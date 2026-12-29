@@ -82,6 +82,8 @@
 #define CONF_CRP_ACCEPT_FROM                    28
 #define CONF_CRP_ACCEPT_GROUP                   29
 #define CONF_MULTIPATH                          30
+#define CONF_EMBEDDED_RP                        31
+#define CONF_EMBEDDED_RP_LIMIT                  32
 
 /*
  * Beginnings of a refactor of the static uvifs[] array
@@ -1034,6 +1036,12 @@ static int parse_option(char *word)
 	return CONF_CRP_ACCEPT_GROUP;
     if (EQUAL(word, "multipath"))
 	return CONF_MULTIPATH;
+#if PIM_IPV == 6
+    if (EQUAL(word, "embedded-rp"))
+	return CONF_EMBEDDED_RP;
+    if (EQUAL(word, "embedded-rp-limit"))
+	return CONF_EMBEDDED_RP_LIMIT;
+#endif
 
     return CONF_UNKNOWN;
 }
@@ -1134,8 +1142,7 @@ static int add_crp_acl(struct crp_acl **list, const char *what, pim_addr_t addr,
     acl->next = *list;
     *list = acl;
 
-    logit(LOG_INFO, 0, "Candidate-RP Advertisements: %s %s/%u", what,
-	  INET_FMT(acl->addr), masklen);
+    logit(LOG_INFO, 0, "%s %s/%u", what, INET_FMT(acl->addr), masklen);
 
     return TRUE;
 }
@@ -1201,7 +1208,7 @@ int cand_rp_group_accepted(pim_addr_t src, pim_addr_t group, uint32_t masklen)
  * The prefix of an accept list line, "ADDR[/LEN] [masklen LEN]": a host
  * address and a mask of 32 where nothing is said, or with @group a group
  * and the default group prefix length.  Shared by crp-accept-from,
- * crp-accept-group and autorp accept-from.
+ * crp-accept-group, embedded-rp accept-group and autorp accept-from.
  */
 static int parse_acl_prefix(char *s, const char *what, int group, pim_addr_t *addr_out,
 			    uint32_t *masklen_out)
@@ -1260,6 +1267,40 @@ static int parse_crp_accept(char *s, struct crp_acl **list, const char *what, in
 	return FALSE;
 
     return add_crp_acl(list, what, addr, masklen);
+}
+
+/* embedded-rp of pim6d.conf: whether the RP a group address carries is used,
+ * RFC 3956, and in which groups, all of them where the list is empty */
+static int embedded_rp_enabled = TRUE;
+static struct crp_acl *embedded_rp_list;
+
+static void reset_embedded_rp(void)
+{
+    struct crp_acl *acl, *next;
+
+    for (acl = embedded_rp_list; acl; acl = next) {
+	next = acl->next;
+	free(acl);
+    }
+    embedded_rp_list = NULL;
+    embedded_rp_enabled = TRUE;
+    embedded_rp_limit = PIM_EMBEDDED_RP_LIMIT;
+}
+
+/* Is the RP in the address of @group to be used, or the RP of any other group? */
+int embedded_rp_accepted(pim_addr_t group)
+{
+    struct crp_acl *acl;
+
+    if (!embedded_rp_enabled)
+	return FALSE;
+
+    for (acl = embedded_rp_list; acl; acl = acl->next) {
+	if (addr_match(group, acl->addr, acl->mask))
+	    return TRUE;
+    }
+
+    return embedded_rp_list == NULL;
 }
 
 static void reset_cand_rp_prefixes(void)
@@ -1662,6 +1703,40 @@ void dump_crp_acl(FILE *fp)
 	    fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
 	fprintf(fp, "\n");
     }
+}
+
+void dump_embedded_rp(FILE *fp)
+{
+    struct crp_acl *acl;
+
+    ipc_kv_str(fp, "Embedded RP", embedded_rp_enabled ? "enabled" : "disabled");
+
+    if (!embedded_rp_list)
+	return;
+
+    if (ipc_json()) {
+	ipc_table(fp, "Embedded RP group list", "embedded_rp_accept_group");
+	for (acl = embedded_rp_list; acl; acl = acl->next) {
+	    char buf[MAX_INET_BUF_LEN];
+
+	    snprintf(buf, sizeof(buf), "%s/%u", INET_FMT(acl->addr), acl->masklen);
+
+	    struct ipc_field row[] = {
+		IPC_STR("Range", ADDR_COL - 3, buf),
+		IPC_END
+	    };
+
+	    ipc_row(fp, row);
+	}
+	ipc_table_end(fp);
+
+	return;
+    }
+
+    fprintf(fp, "Embedded RP groups   :");
+    for (acl = embedded_rp_list; acl; acl = acl->next)
+	fprintf(fp, " %s/%u", INET_FMT(acl->addr), acl->masklen);
+    fprintf(fp, "\n");
 }
 
 void dump_reg_acl(FILE *fp)
@@ -3380,6 +3455,41 @@ static int parse_multipath(char *s)
     return TRUE;
 }
 
+#if PIM_IPV == 6
+/**
+ * parse_embedded_rp - Parse embedded-rp option
+ * @s: String token
+ *
+ * Syntax:
+ * embedded-rp [enable | disable]
+ * embedded-rp accept-group <group>[/<masklen> | masklen <masklen>]
+ *
+ * Returns:
+ * When parsing @s is successful this function returns %TRUE, otherwise %FALSE.
+ */
+static int parse_embedded_rp(char *s)
+{
+    char *w;
+
+    w = next_word(&s);
+    if (EQUAL(w, "accept-group"))
+	return parse_crp_accept(s, &embedded_rp_list, "embedded-rp accept-group", TRUE);
+
+    if (EQUAL(w, "enable") || EQUAL(w, "")) {
+	embedded_rp_enabled = TRUE;
+    } else if (EQUAL(w, "disable")) {
+	embedded_rp_enabled = FALSE;
+    } else {
+	WARN("Invalid embedded-rp option '%s', expected 'enable', 'disable' or 'accept-group'", w);
+	return FALSE;
+    }
+
+    logit(LOG_INFO, 0, "embedded-rp is %s", embedded_rp_enabled ? "enabled" : "disabled");
+
+    return TRUE;
+}
+#endif
+
 #if PIM_IPV == 4
 /**
  * parse_autorp - Parse autorp option
@@ -3789,6 +3899,7 @@ void config_vifs_from_file(void)
     reset_anycast_rp();
     reset_cand_rp_prefixes();
     reset_crp_acl();
+    reset_embedded_rp();
 
     fp = priv_fopen_conf();
     if (!fp) {
@@ -3913,6 +4024,16 @@ void config_vifs_from_file(void)
 	    case CONF_RP_SET_LIMIT:
 		parse_state_limit(s, "rp-set-limit", &rp_set_limit, PIM_RP_SET_LIMIT);
 		break;
+
+#if PIM_IPV == 6
+	    case CONF_EMBEDDED_RP:
+		parse_embedded_rp(s);
+		break;
+
+	    case CONF_EMBEDDED_RP_LIMIT:
+		parse_state_limit(s, "embedded-rp-limit", &embedded_rp_limit, PIM_EMBEDDED_RP_LIMIT);
+		break;
+#endif
 
 	    default:
 		logit(LOG_WARNING, 0, "%s:%u - Unknown command '%s'", config_file, lineno, w);

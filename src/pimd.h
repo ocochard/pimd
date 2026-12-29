@@ -88,6 +88,9 @@
  * See add_grp_mask().
  */
 #define PIM_RP_SET_LIMIT               1024
+/* And how many group ranges whose addresses name another router as their RP,
+ * embedded-rp-limit in pim6d.conf: a host makes one by joining a group of its
+ * choosing.  See rp_grp_obtain(). */
 #define PIM_EMBEDDED_RP_LIMIT          256
 
 /*

@@ -840,14 +840,9 @@ static int show_interfaces(FILE *fp)
 	return 0;
 }
 
-/* PIM RP Set Table */
-static int show_rp(FILE *fp)
+static void show_rp_list(FILE *fp, const grp_mask_t *grp)
 {
-	grp_mask_t *grp;
-
-	ipc_table(fp, "PIM Rendez-Vous Point Set Table", "rp");
-
-	for (grp = grp_mask_list; grp; grp = grp->next) {
+	for (; grp; grp = grp->next) {
 		struct rp_grp_entry *rp_grp = grp->grp_rp_next;
 
 		while (rp_grp) {
@@ -862,6 +857,8 @@ static int show_rp(FILE *fp)
 			 * not, and only the entry itself knows. */
 			if (rp_grp->origin & RP_ORIGIN_STATIC)
 				type = "Static";
+			else if (rp_grp->origin & RP_ORIGIN_EMBEDDED)
+				type = "Embedded";
 			else if ((rp_grp->origin & RP_ORIGIN_AUTORP) &&
 				 (rp_grp->origin & RP_ORIGIN_BSR))
 				type = "Dynamic+Auto-RP";
@@ -889,7 +886,14 @@ static int show_rp(FILE *fp)
 			rp_grp = rp_grp->grp_rp_next;
 		}
 	}
+}
 
+/* PIM RP Set Table */
+static int show_rp(FILE *fp)
+{
+	ipc_table(fp, "PIM Rendez-Vous Point Set Table", "rp");
+	show_rp_list(fp, grp_mask_list);
+	show_rp_list(fp, embedded_grp_mask_list);
 	ipc_table_end(fp);
 
 	return 0;
@@ -1279,6 +1283,10 @@ static int show_status(FILE *fp)
 	ipc_kv_limit(fp, "Auto-RP mappings", autorp_entries, autorp_limit);
 #endif
 	ipc_kv_limit(fp, "RP set group ranges", rp_set_entries, rp_set_limit);
+#if PIM_IPV == 6
+	ipc_kv_limit(fp, "Embedded RP ranges", embedded_rp_ranges(), embedded_rp_limit);
+	dump_embedded_rp(fp);
+#endif
 	dump_cand_rp_prefixes(fp);
 	dump_ssm_ranges(fp);
 	dump_reg_acl(fp);

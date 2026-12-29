@@ -720,6 +720,11 @@ what an unauthenticated domain can make this router hold, and `pimctl show autor
 heard and from which agent. The `Type` column of `show rp` is what says which of the three a row
 came from, which is what `rp_grp_entry_t`'s `origin` is for.
 
+`pim6d` has no Auto-RP and one way more: the RP a group address carries (RFC 3956), used over the
+other two unless `embedded-rp disable` says not to, `Embedded` in `show rp`. Those entries are in
+lists of their own (`embedded_cand_rp_list`), so a walk of the RPs groups hang off is
+`rp_first()`/`rp_next()`, not `cand_rp_list`, and `rp_match()` makes no entry.
+
 `-i IDENT` changes syslog name, `.conf`, PID and socket file names all at once, for running
 several instances (one per `-t TABLE_ID` on Linux). `pimctl -u FILE` picks a non-default socket.
 `doc/README-debug.md` has the kernel-state checklist (`/proc/net/ip_mr_vif`, `ip_mr_cache`,

@@ -243,6 +243,10 @@ than one hop.  Nothing authenticates an Auto-RP message, so `accept-from`
 names the agents to believe and `autorp-limit` caps what they can make
 this router hold.
 
+With `pim6d` a group address can also carry its RP, RFC 3956 embedded RP,
+which is used over any other unless `embedded-rp disable` says not to;
+[pim6d(8)](man/pim6d.8) has the settings.
+
 Several routers can also be the RP for one address, RFC 4610 Anycast-RP,
 which copies Registers between the members with no MSDP:
 
@@ -260,8 +264,9 @@ What a stranger can make this router do or hold is bounded by:
      an RP takes Registers from, and who and which ranges a BSR takes
      Candidate-RP Advertisements for
    * `local-sg-limit`, `register-sg-limit`, `rpt-prune-limit`,
-     `rp-set-limit`, `autorp-limit`: the state hosts, Registers, Prunes,
-     Candidate-RPs and Auto-RP mappings can make it hold
+     `rp-set-limit`, `autorp-limit`, `embedded-rp-limit`: the state hosts,
+     Registers, Prunes, Candidate-RPs, Auto-RP mappings and embedded RPs can
+     make it hold
 
 The pimd.conf(5) manual page has the syntax and defaults of each.
 

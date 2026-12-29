@@ -1185,8 +1185,8 @@ cand_rp_t *rp_next(const cand_rp_t *cand_rp)
 }
 
 /*
- * What addr_embedded_rp() says of @group, held to what this router accepts of
- * any RP.  And an address of our own is not enough to be the RP, or whoever
+ * What addr_embedded_rp() says of @group, where embedded-rp has it asked, held
+ * to what this router accepts of any RP.  And an address of our own is not enough to be the RP, or whoever
  * makes up a group with it would decide that: RFC 3956 sec. 10 has a router be
  * one by configuration, here an rp-address line of that address with the group
  * in its range.  Without one the group has no RP on this router.
@@ -1197,6 +1197,10 @@ static int embedded_rp(pim_addr_t group, pim_addr_t *rp)
     int rc;
 
     rc = addr_embedded_rp(group, rp);
+    if (rc != EMBEDDED_RP_NONE && !embedded_rp_accepted(group)) {
+	*rp = ADDR_ANY;
+	return EMBEDDED_RP_NONE;
+    }
     if (rc != EMBEDDED_RP_OK)
 	return rc;
 
@@ -1218,7 +1222,7 @@ static int embedded_rp(pim_addr_t group, pim_addr_t *rp)
  * The group ranges embedded-rp-limit counts, those of an RP that is another
  * router: its route is looked up in every check of the unicast routes.
  */
-static uint32_t embedded_rp_ranges(void)
+uint32_t embedded_rp_ranges(void)
 {
     const rp_grp_entry_t *entry;
     const cand_rp_t *cand_rp;
