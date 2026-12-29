@@ -24,8 +24,8 @@ issue of this repository is written out in full.
   names its address and covers them.  `embedded-rp accept-group PREFIX` limits
   it to some groups, and `embedded-rp-limit N`, 256 by default, how many group
   ranges a host can make the router hold by joining them.  `pimctl show rp`
-  lists them as `Embedded`.  The `embedded-rp` and `embedded-limit` scenarios
-  of `test/lab6.sh`.
+  lists them as `Embedded`.  The `embedded-rp`, `embedded-limit` and
+  `frr-embedded` scenarios of `test/lab6.sh`, the last against FRR's `pim6d`.
 - `multipath enable` in `pimd.conf` shares sources and RPs out over the
   equal-cost next hops of their unicast route, instead of taking the one
   next hop the kernel names.  Only next hops that are PIM neighbors take

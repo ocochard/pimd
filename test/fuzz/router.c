@@ -167,6 +167,8 @@ static const char fuzz_conf[] =
 #else
 	"rp-address " FUZZ_IF0_TEXT " ff0e::239.0.0.0/104\n"
 	"rp-address " FUZZ_NBR0_TEXT " ff0e::239.2.0.0/112\n"
+	/* Few enough for one Join/Prune to go past */
+	"embedded-rp-limit 2\n"
 #endif
 	"spt-threshold packets 0 interval 100\n"
 #if PIM_IPV == 4

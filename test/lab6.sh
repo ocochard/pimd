@@ -40,6 +40,8 @@
 #		--no-privsep as the control
 #   frr-rp	the chain with FRRouting's pim6d for R2: R1 the BSR, FRR the
 #		Candidate-RP and the RP
+#   frr-embedded	FRR and pim6d with embedded RPs alone: FRR the RP, then r1 the
+#		RP and FRR the first and last hop router
 #   pim6d-rp	the same the other way about: FRR the BSR, R1 the RP, and FRR
 #		the first and last hop router of a network of its own, ED4's
 #
@@ -69,7 +71,7 @@ FAILED=0
 
 ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber embedded-rp
 	       embedded-limit privsep
-	       frr-rp pim6d-rp"
+	       frr-rp pim6d-rp frr-embedded"
 
 GROUP=ff0e::4:5:6
 OWN_GROUP=ff0e::4:5:7	# r3 is the source of this one, on its link to r2
@@ -427,6 +429,7 @@ setup_privsep()  { static_rp_chain; }
 
 # The RP is 2001:db8:12::2: interface ID 2, a /64, and that prefix
 EMB=ff7e:240:2001:db8:12:0:4
+EMB_RANGE=ff7e:240:2001:db8:12::/96
 setup_embedded_rp() {
 	chain_links
 	for r in r1 r3; do echo "spt-threshold packets 0 interval 5" | config $r; done
@@ -496,6 +499,27 @@ setup_pim6d_rp() {
 	exit
 	router pim6
 	 bsr candidate-bsr priority 200 source address $RP
+	exit
+	EOF
+}
+
+# Interface ID 1 or 2 of the link between r1 and r2: r1 the RP, or FRR
+FRR_EMB=ff7e:240:2001:db8:12:0:8
+R1_EMB=ff7e:140:2001:db8:12:0:8
+setup_frr_embedded() {
+	setup_pim6d_rp
+	echo "spt-threshold packets 0 interval 5" | config r3
+	config r1 <<-EOF
+	rp-address 2001:db8:12::1 $R1_EMB:0/112
+	spt-threshold packets 0 interval 5
+	EOF
+	frr_conf <<-EOF
+	interface toed4
+	 ipv6 pim
+	 ipv6 mld
+	exit
+	router pim6
+	 embedded-rp
 	exit
 	EOF
 }
@@ -997,7 +1021,53 @@ check_embedded_rp() {
 	embedded_joins $EMB:9
 	assert 15 "disabled, to the configured RP" rp_of r3 $EMB:9 2001:db8:12::1
 	assert 1 "r3 says so" shows r3 "^Embedded RP +: disabled" status
+
+	print "7. A Bootstrap from the RP of such groups, naming r1 for every group"
+	echo "spt-threshold packets 0 interval 5" | reload r3
+	reload r1 <<-EOF
+	rp-candidate 2001:db8:12::1 priority 20 interval 10
+	group-prefix ff00::/8
+	spt-threshold packets 0 interval 5
+	EOF
+	reload r2 <<-EOF
+	phyint tor3 dr-priority 10
+	bsr-candidate $RP priority 5 interval 30
+	rp-address $RP $EMB:0/112
+	spt-threshold packets 0 interval 5
+	EOF
+	embedded_joins $EMB:a
+	assert 25 "r2 holds an embedded range" shows r2 "^$EMB_RANGE .*Embedded" rp
+	for r in r1 r3; do
+		assert 100 "$r has r1 from the Bootstrap" shows $r "ff00::/8 +2001:db8:12::1 .*Dynamic" rp
+		assert 1 "and not r2's embedded range" not shows $r "^$EMB_RANGE .*Dynamic" rp
+	done
+	embedded_joins ff0e::7:3
+	assert 15 "which other groups use" rp_of r3 ff0e::7:3 2001:db8:12::1
+	stream boot $EMB:b "ed2, by the RP of the address"
+	assert 1 "which is r2" rp_of r3 $EMB:b $RP
+
+	print "8. The Bootstrap r2 unicasts to r3 as it comes up, one already held"
+	bs_seen=$(bootstraps ff02::d)
+	assert 40 "r2 has just sent one to all" more_bootstraps ff02::d "$bs_seen"
+	bs_all=$(bootstraps ff02::d) bs_one=$(bootstraps fe80:)
+	# Its unprivileged half alone: r3's Hellos wait in the socket
+	bs_pid=$(pgrep -P "$(cat "$WORKDIR/r2.pid")")
+	kill -STOP "$bs_pid"
+	kill -HUP "$(cat "$WORKDIR/r3.pid")"
+	sleep 3
+	wait_for 15 is_up r3
+	embedded_joins $EMB:c
+	assert 5 "r3 holds an embedded range" shows r3 "^$EMB_RANGE .*Embedded" rp
+	assert 1 "and has no Bootstrap" not has_rp r3 "ff00::/8"
+	kill -CONT "$bs_pid"
+	assert 15 "r3 got one of its own" more_bootstraps fe80: "$bs_one"
+	assert 2 "and took it" has_rp r3 "ff00::/8"
+	assert 1 "before the next to all" not more_bootstraps ff02::d "$bs_all"
 }
+
+# How many Bootstraps r3 received for the address, and whether that is more than NUM
+bootstraps()      { grep -c "RECV .*Bootstrap .* to $1" "$WORKDIR/r3.log"; }
+more_bootstraps() { [ "$(bootstraps "$1")" -gt "$2" ]; }
 
 # The groups of three ranges with one RP: only the scope differs
 limit_group() { echo "$1:240:2001:db8:12:0:9:1"; }
@@ -1093,6 +1163,32 @@ check_pim6d_rp() {
 	got reg $FRR_SRC $OWN_GROUP 100 "ed2"
 }
 
+check_frr_embedded() {
+	print "1. Hellos, read by the other side"
+	frr_neighbors
+
+	print "2. FRR the RP, r3's Joins and r1's Registers"
+	receiver frr ed2 tor3 $FRR_EMB:1
+	assert 25 "FRR has the Join(*,G)" frr_has "\\* +$FRR_EMB:1" state
+	source_sends $FRR_EMB:1
+	assert 5 "r1 took FRR's Register-Stop" grep -q "PIM_REGISTER_STOP from RP $RP .*$FRR_EMB:1" "$WORKDIR/r1.log"
+	got frr $SRC $FRR_EMB:1 100 "ed2"
+
+	print "3. r1 the RP, FRR the last hop router"
+	receiver ed4 ed4 tor2 $R1_EMB:1
+	assert 25 "r1 has the Join(*,G)" has_sg r1 ANY $R1_EMB:1
+	source_sends $R1_EMB:1
+	got ed4 $SRC $R1_EMB:1 100 "ed4, behind FRR"
+
+	print "4. r1 the RP, FRR the first hop router"
+	receiver reg ed2 tor3 $R1_EMB:2
+	assert 25 "r1 has the Join(*,G) of r3, through FRR" has_sg r1 ANY $R1_EMB:2
+	tool ed4 send -i tor2 -c 100 -t 100 $R1_EMB:2
+	assert 5 "r1 has the source from the Registers" has_sg r1 $FRR_SRC $R1_EMB:2
+	got reg $FRR_SRC $R1_EMB:2 100 "ed2"
+	for r in r1 r3; do assert 1 "$r has no RP from a Bootstrap" not shows $r "Dynamic" rp; done
+}
+
 # ------------------------------------------------------------------- runs --
 
 start() {
@@ -1135,7 +1231,7 @@ check_sanitizer() {
 
 run_one() {
 	print "$1"
-	case $1 in frr-rp|pim6d-rp)
+	case $1 in frr-*|pim6d-rp)
 		if [ ! -x "$FRR_LIB/pim6d" ]; then
 			skip "$1: no FRR pim6d in $FRR_LIB"
 			return 0

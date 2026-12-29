@@ -285,7 +285,10 @@ The router of `topology.h` is the same one for `pim6d`: an address there is a
 number, and the number is the last 32 bits of the IPv6 address, behind
 2001:db8::/96 for a host, ff0e::/96 for a group and fe80::/96 for what a
 router is known by on its link.  So 10.0.1.1 is 2001:db8::a00:101 and
-fe80::a00:101, 239.1.1.1 is ff0e::ef01:101, and a /24 is a /120.
+fe80::a00:101, 239.1.1.1 is ff0e::ef01:101, and a /24 is a /120.  The one group that
+is not is ff7e:140:2001:db8::ef01:101 of the `embedded` seeds, whose RP is in its
+address: 2001:db8::1, behind the neighbor on the first link, with room for two
+such ranges.
 
 A `corpus/pim6/` input is one PIM message, as in `corpus/pim/`, and the seeds
 are the same shapes with addresses of the other family.  The harness sends
@@ -301,9 +304,10 @@ whole packet, which follows), the interface index at 2 in host order, the
 source at 8 and the group at 24.
 
 No tool of this tree writes either, so the seeds are committed as bytes.
-Under clang 21 (2026-12-26) they reach 595, 3017, 2867 and 734 edges in
+Under clang 21 (2026-12-29) they reach 733, 3470, 3337 and 758 edges in
 `fuzz_config6`, `fuzz_pim6`, `fuzz_mld` and `fuzz_ipc6`, and five minutes on
-three workers each took that to 899, 4307, 3711 and 827 and found nothing.
+one worker each took `fuzz_pim6` to 4633 and `fuzz_mld` to 3877 and found
+nothing.
 
 Did it reach a parser?
 ----------------------
