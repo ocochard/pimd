@@ -89,14 +89,13 @@ jobs:
         # sudoers of the machine.  lab.sh hands each daemon its own
         # ASAN_OPTIONS the same way, for the same reason.
         #
-        # Leak checking stays off unless the run asks for it: what leaks in
-        # a daemon being torn down is a hunt of its own, and a scheduled job
-        # that fails on one every week is a job nobody reads.  It takes
-        # SAN_NO_PRIVSEP too, the sandbox killing LeakSanitizer before it
-        # reports (test/lab.sh).
+        # Leak checking is on in the weekly run, and in a dispatched one that
+        # asks for it.  It takes SAN_NO_PRIVSEP too, the sandbox killing
+        # LeakSanitizer before it reports (test/lab.sh), so a dispatch
+        # without it is the run of the two halves separated.
         env:
           LAB_SCENARIOS: ${{ inputs.scenarios || 'all' }}
-          LAB_LEAKS: ${{ inputs.leaks }}
+          LAB_LEAKS: ${{ github.event_name == 'schedule' || inputs.leaks }}
         run: |
           set -u
           knobs="SANITIZE=yes"
@@ -174,7 +173,7 @@ jobs:
     timeout-minutes: 60
     env:
       LAB_SCENARIOS: ${{ inputs.scenarios6 || 'all' }}
-      LAB_LEAKS: ${{ inputs.leaks }}
+      LAB_LEAKS: ${{ github.event_name == 'schedule' || inputs.leaks }}
     steps:
       - uses: actions/checkout@v7
 
