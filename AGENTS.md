@@ -217,7 +217,8 @@ it asks `pimctl show status` which backend the daemon has rather than trust the 
 does the same for a tree built `-fsanitize=address,undefined` (asking the binary for the runtime) and
 fails any scenario whose daemons wrote a sanitizer report, which is how the reload use-after-free of
 `c721f76` and the undefined shifts of `8b0c103` were found; leak checking is off unless
-`SAN_ASAN_OPTIONS` asks for it, and on Linux alone, LeakSanitizer being Linux only.  The reports are
+`SAN_ASAN_OPTIONS` asks for it, with `SAN_NO_PRIVSEP=yes` beside it, since the seccomp filter kills
+LeakSanitizer in the unprivileged half and the scenario passes, and on Linux alone, LeakSanitizer being Linux only.  The reports are
 read out of each daemon's own log, on the runtimes' default stderr and with no `log_path` set,
 because the unprivileged half is `chroot()`ed into a directory that is unwritable by design: a
 runtime told to write a path it cannot create prints `Can't open file` and dies *instead of* printing
@@ -519,7 +520,7 @@ that every `pimctl` request left a descriptor open in the unprivileged half (`ip
 printed and not judged: an eight hour run had the reloaded R2's unprivileged half grow 116K in
 steps on both systems, while Valgrind and LeakSanitizer over the same churn found nothing lost,
 so the number is the allocator's.  A leak verdict is theirs -- `SANITIZE=yes` with
-`SAN_ASAN_OPTIONS=detect_leaks=1` on Linux, where `check_sanitizer()` fails the run on a report,
+`SAN_ASAN_OPTIONS=detect_leaks=1 SAN_NO_PRIVSEP=yes` on Linux, where `check_sanitizer()` fails the run on a report,
 or `PIMD_SRC` at a tree whose `src/pimd` execs the real one under `valgrind --leak-check=full`.
 `jp-pack` is the only one where pimd builds a Join/Prune larger than one message holds: ED1 joins (\*,G) at R1
 with 90 sources pruned off the shared tree in one message -- which is why `pimsend` takes 128 `-X` -- and R1's

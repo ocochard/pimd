@@ -91,7 +91,9 @@ jobs:
         #
         # Leak checking stays off unless the run asks for it: what leaks in
         # a daemon being torn down is a hunt of its own, and a scheduled job
-        # that fails on one every week is a job nobody reads.
+        # that fails on one every week is a job nobody reads.  It takes
+        # SAN_NO_PRIVSEP too, the sandbox killing LeakSanitizer before it
+        # reports (test/lab.sh).
         env:
           LAB_SCENARIOS: ${{ inputs.scenarios || 'all' }}
           LAB_LEAKS: ${{ inputs.leaks }}
@@ -99,7 +101,7 @@ jobs:
           set -u
           knobs="SANITIZE=yes"
           if [ "$LAB_LEAKS" = "true" ]; then
-                  knobs="$knobs SAN_ASAN_OPTIONS=detect_leaks=1"
+                  knobs="$knobs SAN_ASAN_OPTIONS=detect_leaks=1 SAN_NO_PRIVSEP=yes"
           fi
 
           # -j only where there is something to run in parallel: lab.sh

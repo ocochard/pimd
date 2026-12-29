@@ -150,7 +150,10 @@ scenario that passed.  The chroot also keeps the runtime from running the
 symbolizer, so frames from that half come back as addresses;
 `SAN_NO_PRIVSEP=yes` trades the split for a readable trace.  Leak
 checking is off, ASan turning it on at exit on Linux: what leaks in a
-daemon being torn down is a hunt of its own.  `SAN_ASAN_OPTIONS=detect_leaks=1` asks for it anyway.
+daemon being torn down is a hunt of its own.
+`SAN_ASAN_OPTIONS=detect_leaks=1 SAN_NO_PRIVSEP=yes` asks for it anyway,
+both of them: the seccomp filter of the unprivileged half kills
+LeakSanitizer before it can report.
 
 Both sanitizers slow a router down, so a scenario measuring a timer can
 want a smaller `-j` than the same run without them.

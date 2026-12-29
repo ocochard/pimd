@@ -1189,8 +1189,8 @@ SOAK_RESTART_EVERY=${SOAK_RESTART_EVERY:-5}	# and R3 kill-and-restarts
 # steps on FreeBSD and Linux alike while Valgrind and LeakSanitizer, run
 # over the same churn with a reload every cycle, found nothing lost and 15
 # to 18 blocks held at exit.  A leak verdict is theirs: SANITIZE=yes with
-# SAN_ASAN_OPTIONS=detect_leaks=1 on Linux (check_sanitizer() then fails
-# the run on a report), or PIMD_SRC at a tree whose src/pimd runs the real
+# SAN_ASAN_OPTIONS=detect_leaks=1 and SAN_NO_PRIVSEP=yes on Linux
+# (check_sanitizer() then fails the run on a report), or PIMD_SRC at a tree whose src/pimd runs the real
 # one under valgrind --leak-check=full on FreeBSD.
 SOAK_AGEING_MAX_USEC=${SOAK_AGEING_MAX_USEC:-1000000}
 # Where the samples go: beside the work directory, which stop() removes
@@ -1246,12 +1246,16 @@ fi
 # SAN_ASAN_OPTIONS="detect_leaks=1" asks for it, and then "run" is the
 # command to use -- the daemons have to exit for a leak report to exist,
 # which "run" sees to before it looks and "check" on a running lab cannot.
+# Ask for SAN_NO_PRIVSEP=yes with it: LeakSanitizer stops its process from a
+# thread it clone()s, which the seccomp filter of the unprivileged half kills,
+# so a separated pimd has no leak report to give and the scenario passes.
 SANITIZE=${SANITIZE:-no}
 SAN_ASAN_OPTIONS=${SAN_ASAN_OPTIONS:-detect_leaks=0}
 SAN_UBSAN_OPTIONS=${SAN_UBSAN_OPTIONS:-print_stacktrace=1}
 # Run the scenarios unseparated, so that a report is symbolized as it is
 # printed.  Off by default: the split is how pimd ships, and a report from the
-# half that parses the wire is the one worth having.  See set_scenario().
+# half that parses the wire is the one worth having.  A leak check needs it,
+# see above.  See set_scenario().
 SAN_NO_PRIVSEP=${SAN_NO_PRIVSEP:-no}
 # Every shape of report the runtimes print, as one regular expression: the
 # banner each sanitizer announces itself with, and UBSan's per-finding line,
@@ -1289,11 +1293,8 @@ CRAFT_STEPS=${CRAFT_STEPS:-}
 # something.  The lab wraps every privileged command in sudo(8), which
 # strips the environment, so this is passed to each daemon through env(1)
 # rather than exported here; see box_daemon() in the backends.
+# set_scenario() fills it in, the sanitizer options depending on the scenario.
 PIMD_ENV=
-if [ "$SANITIZE" = yes ]; then
-	PIMD_ENV="ASAN_OPTIONS=$SAN_ASAN_OPTIONS"
-	PIMD_ENV="$PIMD_ENV UBSAN_OPTIONS=$SAN_UBSAN_OPTIONS"
-fi
 
 # How long the "pimd is alive" step of a scenario waits for a daemon to
 # answer on its socket.  start() waits for the first router itself, through
@@ -2638,6 +2639,15 @@ set_scenario() {
 		PIMD_ARGS="--no-privsep"
 	else
 		PIMD_ARGS=
+	fi
+
+	# And privsep, the one scenario always separated, never checks for
+	# leaks: the child would die of SIGSYS at exit, which its last step
+	# reads as a clean stop gone wrong.  The last value of an option wins.
+	if [ "$SANITIZE" = yes ]; then
+		PIMD_ENV="ASAN_OPTIONS=$SAN_ASAN_OPTIONS"
+		[ "$SCENARIO" != privsep ] || PIMD_ENV="$PIMD_ENV:detect_leaks=0"
+		PIMD_ENV="$PIMD_ENV UBSAN_OPTIONS=$SAN_UBSAN_OPTIONS"
 	fi
 
 	# gif-tunnel-staticrp copies the issue down to the addresses: the
@@ -15906,15 +15916,19 @@ stop() {
 # reports to exist at all the daemons have to be stopped before they are
 # looked for.  stop() does that too, but it takes the work directory with
 # it, reports and all.
+#
+# It is the process that is waited for and not its socket, which goes first:
+# a leak report is written after it, by an exit handler.
 stop_pimd() {
+	sp_pids=
 	for r in $SHARED_ROUTERS; do
 		[ -f "$WORKDIR/$r.pid" ] || continue
+		sp_pids="$sp_pids $(cat "$WORKDIR/$r.pid")"
 		${SUDO} pkill -F "$WORKDIR/$r.pid" 2>/dev/null || true
 	done
 
-	for r in $SHARED_ROUTERS; do
-		[ -f "$WORKDIR/$r.pid" ] || continue
-		wait_for 15 pimd_is_down "$r" || true
+	for sp_pid in $sp_pids; do
+		wait_for 15 pid_gone "$sp_pid" || true
 	done
 }
 
