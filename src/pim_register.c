@@ -54,19 +54,17 @@ static int build_null_register     (pim_addr_t source, pim_addr_t group);
 static pim_addr_t register_rp_address(pim_addr_t reg_src, pim_addr_t reg_dst, pim_addr_t group, int *copy)
 {
     static time_t last_misaddressed;
-    rpentry_t *rp;
+    pim_addr_t rp;
     time_t now;
 
     *copy = FALSE;
 
-    rp = rp_match(group);
-    if (!rp || addr_eq(rp->address, reg_dst) || !anycast_rp_configured(rp->address))
+    if (!rp_match(group, &rp) || addr_eq(rp, reg_dst) || !anycast_rp_configured(rp))
 	return reg_dst;
 
-    if (anycast_rp_member(rp->address, reg_src) && anycast_rp_member(rp->address, reg_dst) &&
-	i_am_rp(rp->address)) {
+    if (anycast_rp_member(rp, reg_src) && anycast_rp_member(rp, reg_dst) && i_am_rp(rp)) {
 	*copy = TRUE;
-	return rp->address;
+	return rp;
     }
 
     /* RFC 4610 sec. 3: "If the Register is not addressed to the Anycast-RP
@@ -77,7 +75,7 @@ static pim_addr_t register_rp_address(pim_addr_t reg_src, pim_addr_t reg_dst, pi
 	last_misaddressed = now;
 	logit(LOG_NOTICE, 0, "PIM Register from %s for group %s sent to %s, not to Anycast-RP %s",
 	      INET_FMT(reg_src), INET_FMT(group),
-	      INET_FMT(reg_dst), INET_FMT(rp->address));
+	      INET_FMT(reg_dst), INET_FMT(rp));
     }
 
     return reg_dst;
@@ -314,7 +312,8 @@ int receive_pim_register(pim_addr_t reg_src, pim_addr_t reg_dst, uint8_t ttl, ch
     int is_copy;
     int rc;
     mrtentry_t *mrtentry;
-    rpentry_t *rp;
+    pim_addr_t rp;
+    int has_rp;
     uint8_t oifs[MAXVIFS];
 
     /*
@@ -463,8 +462,8 @@ int receive_pim_register(pim_addr_t reg_src, pim_addr_t reg_dst, uint8_t ttl, ch
 
     /* Before anything below can return: the other members of an
      * Anycast-RP set are owed a copy however this router answers. */
-    rp = rp_match(inner_grp);
-    if (!is_copy && rp && addr_eq(rp->address, reg_dst) && i_am_rp(reg_dst) &&
+    has_rp = rp_match(inner_grp, &rp);
+    if (!is_copy && has_rp && addr_eq(rp, reg_dst) && i_am_rp(reg_dst) &&
 	anycast_rp_configured(reg_dst) && !anycast_rp_member(reg_dst, reg_src))
 	copy_register_to_set(reg_dst, reg_src, ttl, &reg);
 
@@ -482,8 +481,7 @@ int receive_pim_register(pim_addr_t reg_src, pim_addr_t reg_dst, uint8_t ttl, ch
 	 * entry, and its source and group entries, for every (S,G) it cares
 	 * to name, each for PIM_DATA_TIMEOUT seconds.
 	 */
-	rp = rp_match(inner_grp);
-	if (!i_am_rp(reg_dst) || !rp || !addr_eq(rp->address, rpaddr)) {
+	if (!i_am_rp(reg_dst) || !has_rp || !addr_eq(rp, rpaddr)) {
 	    IF_DEBUG(DEBUG_PIM_REGISTER)
 		logit(LOG_DEBUG, 0, "Not RP in address %s, no state for group %s source %s",
 		      INET_FMT(reg_dst), INET_FMT(inner_grp),
@@ -749,9 +747,9 @@ int send_pim_register(char *packet, size_t len)
     pim_reg_t   inner;
     pim_addr_t     source, group;
     vifi_t	vifi;
-    rpentry_t  *rpentry;
     mrtentry_t *mrtentry;
     mrtentry_t *mrtentry2;
+    pim_addr_t     rp;
     pim_addr_t     reg_src, reg_dst;
     int		pktlen;
     struct pim_writer w;
@@ -789,14 +787,13 @@ int send_pim_register(char *packet, size_t len)
     if (!(uvifs[vifi].uv_flags & VIFF_DR))
 	return FALSE;		/* I am not the DR for that subnet */
 
-    rpentry = rp_match(group);
-    if (!rpentry)
+    if (!rp_match(group, &rp))
 	return FALSE;		/* No RP for this group */
 
-    if (local_address(rpentry->address) != NO_VIF) {
+    if (local_address(rp) != NO_VIF) {
 	/* I am the RP for this group, and there is nobody to register to
 	 * unless it is an Anycast-RP set with other members in it */
-	if (!anycast_rp_peers(rpentry->address))
+	if (!anycast_rp_peers(rp))
 	    return FALSE;
 	anycast = TRUE;
     }
@@ -835,7 +832,7 @@ int send_pim_register(char *packet, size_t len)
 	 * Encapsulate the data and send to the RP.
 	 */
 	if (anycast) {
-	    register_to_set(rpentry->address, source, group, ip, inner.inner_tos, pktlen);
+	    register_to_set(rp, source, group, ip, inner.inner_tos, pktlen);
 	    return TRUE;
 	}
 

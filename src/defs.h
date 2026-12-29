@@ -859,7 +859,7 @@ extern void	delete_rp		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_ma
                                          pim_addr_t rp_addr);
 extern void	delete_rp_list		(cand_rp_t  **used_cand_rp_list, grp_mask_t **used_grp_mask_list);
 extern int	i_am_rp			(pim_addr_t rp_addr);
-extern rpentry_t *rp_match		(pim_addr_t group);
+extern int	rp_match		(pim_addr_t group, pim_addr_t *rp);
 extern rp_grp_entry_t *rp_grp_match	(pim_addr_t group);
 extern rpentry_t *rp_find		(pim_addr_t rp_address);
 extern int	remap_grpentry		(grpentry_t *grpentry_ptr);

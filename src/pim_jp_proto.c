@@ -533,7 +533,8 @@ int receive_pim_join_prune(pim_addr_t src, pim_addr_t dst __attribute__((unused)
     pim_addr_t s_mask;
     pim_addr_t g_mask;
     uint8_t s_flags;
-    rpentry_t *rpentry;
+    pim_addr_t rp;
+    int has_rp;
     mrtentry_t *mrt;
     mrtentry_t *mrt_srcs;
     grpentry_t *grp;
@@ -882,13 +883,13 @@ int receive_pim_join_prune(pim_addr_t src, pim_addr_t dst __attribute__((unused)
 	    continue;
 	}
 
-	/* May be NULL, and that is not a reason to drop the group set: only
+	/* There may be none, and that is not a reason to drop the group set: only
 	 * a (*,G) Join needs to agree with us on the RP.  Skipping the whole
 	 * set here threw away the (S,G) Joins and every Prune along with it,
 	 * so a router with no RP-map yet, or one whose map had just changed,
 	 * quietly stopped building downstream state at all.
 	 */
-	rpentry = rp_match(group);
+	has_rp = rp_match(group, &rp);
 
 	wc_join = FALSE;
 
@@ -909,7 +910,7 @@ int receive_pim_join_prune(pim_addr_t src, pim_addr_t dst __attribute__((unused)
 		break;
 
 	    if ((esrc.flags & USADDR_RP_BIT) && (esrc.flags & USADDR_WC_BIT)) {
-		if (!rpentry || !addr_eq(rpentry->address, esrc.addr))
+		if (!has_rp || !addr_eq(rp, esrc.addr))
 		    break;
 
 		/* "Receive Join(*,G)" of sec. 4.5.3: Prune and Prune-Pending
@@ -1114,7 +1115,7 @@ int receive_pim_join_prune(pim_addr_t src, pim_addr_t dst __attribute__((unused)
 		 * entries of the same group set are still processed, above
 		 * and below.
 		 */
-		if (!rpentry || !addr_eq(rpentry->address, source))
+		if (!has_rp || !addr_eq(rp, source))
 		    continue;
 
 		mrt = find_route(ADDR_ANY, group, MRTF_WC, CREATE);

@@ -1146,15 +1146,20 @@ int i_am_rp(pim_addr_t rp_addr)
 }
 
 
-rpentry_t *rp_match(pim_addr_t group)
+/*
+ * RP(G): TRUE, and the address of the RP in *rp, or FALSE and ADDR_ANY where
+ * the group has none.  An address and not an entry of the RP set, since what a
+ * Register or a Join/Prune names is only compared with it: the group is a
+ * stranger's to choose, and asking must leave no state behind.
+ */
+int rp_match(pim_addr_t group, pim_addr_t *rp)
 {
-    rp_grp_entry_t *ptr;
+    rp_grp_entry_t *entry;
 
-    ptr = rp_grp_match(group);
-    if (ptr)
-	return ptr->rp->rpentry;
+    entry = rp_grp_match(group);
+    *rp = entry ? entry->rp->rpentry->address : ADDR_ANY;
 
-    return NULL;
+    return entry != NULL;
 }
 
 /*
