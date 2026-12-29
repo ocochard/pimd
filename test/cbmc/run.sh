@@ -260,6 +260,25 @@ mutant regstop-no-length-check     "$h" "$s" proof_register_stop 0 1 's/pim_pars
 mutant regstop-family-ignored      "$h" "$s" proof_register_stop 0 1 '/^static int pim_parse_sg/,/^}/s/ega.addr_family != PIM_ADDRF || ega.encod_type != ADDRT_NATIVE ||/0 ||/'
 mutant assert-read-past-length     "$h" "$s" proof_assert       0 1 's/pim_parse_sg(msg, \&p, len, PIM_ASSERT_MINLEN, as)/pim_parse_sg(msg, \&p, len, PIM_REGISTER_STOP_MINLEN, as)/'
 
+if [ "$PIM_IPV" = 6 ]; then
+# The RP a group address carries, src/pim_addr.h.  Its loops are those of
+# addr_mask() and addr_and(), in ADDR_LOOPS.
+h="$here/embedded.c"
+s="$top/src/pim_addr.h"
+proof  embedded-rp                 "$h" "$s" proof_embedded     0 1
+mutant embedded-r-flag-ignored     "$h" "$s" proof_embedded     0 1 's/\& 0x70) != 0x70/\& 0x30) != 0x30/'
+mutant embedded-x-flag-read        "$h" "$s" proof_embedded     0 1 's/\& 0x70) != 0x70/\& 0xf0) != 0x70/'
+mutant embedded-plen-zero          "$h" "$s" proof_embedded     0 1 's/plen == 0 || plen > 64/plen > 64/'
+mutant embedded-plen-unbounded     "$h" "$s" proof_embedded     0 1 's/plen == 0 || plen > 64/plen == 0/'
+mutant embedded-prefix-unmasked    "$h" "$s" proof_embedded     0 1 's/addr = addr_and(addr, addr_mask(plen));/;/'
+mutant embedded-prefix-short       "$h" "$s" proof_embedded     0 1 's/&group.s6_addr\[4\], 8)/\&group.s6_addr[4], 7)/'
+mutant embedded-reserved-in-riid   "$h" "$s" proof_embedded     0 1 's/group.s6_addr\[2\] \& 0x0f/group.s6_addr[2]/'
+mutant embedded-riid-zero          "$h" "$s" proof_embedded     0 1 's/if (riid == 0 ||/if (0 ||/'
+mutant embedded-zero-prefix        "$h" "$s" proof_embedded     0 1 's/(addr.s6_addr\[0\] == 0 \&\& addr.s6_addr\[1\] == 0)/0/'
+mutant embedded-linklocal          "$h" "$s" proof_embedded     0 1 's/addr_is_linklocal(addr) || addr_is_mcast(addr)/addr_is_mcast(addr)/'
+mutant embedded-multicast          "$h" "$s" proof_embedded     0 1 's/addr_is_linklocal(addr) || addr_is_mcast(addr)/addr_is_linklocal(addr)/'
+fi
+
 # IGMPv3 reports, src/igmp_parse.c
 h="$here/igmp.c"
 s="$top/src/igmp_parse.c"

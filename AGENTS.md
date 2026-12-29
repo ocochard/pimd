@@ -28,6 +28,8 @@ relaxations for a network without BGP are.
 BFD is `rfc5880.txt` (the protocol), `rfc5881.txt` (single hop over IP) and `rfc5882.txt` (what a
 client like PIM does with a session), implemented in `src/bfd.c` for `phyint ... bfd`.
 MLD, for `pim6d`, is `rfc2710.txt` (MLDv1) and `rfc3810.txt` (MLDv2).
+An RP embedded in an IPv6 group address is `rfc3956.txt`, which `rfc7371.txt` updates: the first
+of the four flags is ignored, where RFC 3956 has it zero.
 Two are not about PIM: `rfc1122.txt` (sec. 3.2.1.3) and `rfc6890.txt` are the address rules behind
 `inet_valid_host()`, and neither says anything about an RP in particular.
 

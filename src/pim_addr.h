@@ -36,6 +36,13 @@
 #define PIM_IPV		4
 #endif
 
+/* What addr_embedded_rp() finds in a group address */
+enum {
+    EMBEDDED_RP_NONE,		/* No RP: whatever maps groups to RPs applies */
+    EMBEDDED_RP_OK,		/* The address of the group's only RP	      */
+    EMBEDDED_RP_REFUSED		/* One no router may use: the group has no RP */
+};
+
 #if PIM_IPV == 4
 
 typedef uint32_t	pim_addr_t;
@@ -172,6 +179,15 @@ static inline socklen_t addr_to_sa(struct sockaddr_storage *ss, pim_addr_t a, ui
     return sizeof(*sin);
 }
 
+/* An IPv4 group has no room for the address of its RP */
+static inline int addr_embedded_rp(pim_addr_t group, pim_addr_t *rp)
+{
+    (void)group;
+    *rp = ADDR_ANY;
+
+    return EMBEDDED_RP_NONE;
+}
+
 #elif PIM_IPV == 6
 
 typedef struct in6_addr	pim_addr_t;
@@ -294,6 +310,42 @@ static inline int addr_distance_log2(pim_addr_t a, pim_addr_t b)
     }
 
     return top;
+}
+
+/*
+ * The RP a group address carries, RFC 3956 sec. 4 as RFC 7371 sec. 4.2 updates
+ * it: the flags R, P and T set, the fourth one ignored, and a prefix length of
+ * 1 to 64.  The RP is that much of the prefix, zeros, and the RIID.  A group
+ * is whatever a host cares to join, hence the addresses refused.  *rp is
+ * ADDR_ANY unless the answer is EMBEDDED_RP_OK.
+ */
+static inline int addr_embedded_rp(pim_addr_t group, pim_addr_t *rp)
+{
+    uint8_t riid = group.s6_addr[2] & 0x0f;
+    uint8_t plen = group.s6_addr[3];
+    pim_addr_t addr = ADDR_ANY;
+
+    *rp = ADDR_ANY;
+
+    if (!addr_is_mcast(group) || (group.s6_addr[1] & 0x70) != 0x70)
+	return EMBEDDED_RP_NONE;
+    if (plen == 0 || plen > 64)
+	return EMBEDDED_RP_NONE;
+
+    memcpy(&addr.s6_addr[0], &group.s6_addr[4], 8);
+    addr = addr_and(addr, addr_mask(plen));
+    addr.s6_addr[15] = riid;
+
+    /* RIID 0 is the subnet-router anycast address, sec. 6.3, and ::/16,
+     * fe80::/10 and ff00::/8 are the ranges sec. 4 excludes */
+    if (riid == 0 ||
+	(addr.s6_addr[0] == 0 && addr.s6_addr[1] == 0) ||
+	addr_is_linklocal(addr) || addr_is_mcast(addr))
+	return EMBEDDED_RP_REFUSED;
+
+    *rp = addr;
+
+    return EMBEDDED_RP_OK;
 }
 
 /*
