@@ -36,6 +36,9 @@
 #   embedded-limit	the same with embedded-rp-limit 2 on r1 and r3, about five
 #		minutes: what is refused, and what gets the room once there is
 #		some
+#   too-big	the chain with r3 the RP: a packet too large for a Register is
+#		answered with an ICMPv6 Packet Too Big, on the MTU of the first
+#		link and on one learned from r2, which narrows the next
 #   privsep	the chain: who parses the wire, a reload through the parent, and
 #		--no-privsep as the control
 #   frr-rp	the chain with FRRouting's pim6d for R2: R1 the BSR, FRR the
@@ -76,7 +79,7 @@ SLOT=0
 FAILED=0
 
 ALL_SCENARIOS="chain shared-lan ssm mld anycast bfd renumber embedded-rp
-	       embedded-limit privsep
+	       embedded-limit too-big privsep
 	       frr-rp pim6d-rp frr-embedded"
 
 GROUP=ff0e::4:5:6
@@ -123,6 +126,7 @@ not() { ! "$@"; }
 #   linklocal BOX IF		the link-local address of an interface
 #   ll_set BOX IF ADDR		and one of our choosing in its place
 #   route_add BOX DEST GW, route_change BOX DEST GW
+#   if_mtu BOX IF MTU, pmtu_forget BOX	and what it has learned of paths
 #   mfc BOX			"SOURCE GROUP IIF OIF..." per kernel MFC entry
 
 if [ "$OS" = Linux ]; then
@@ -177,6 +181,8 @@ linklocal()    { ip -n "$NS$1" -6 -o addr show dev "$2" scope link | awk '{ sub(
 route_add()    { ip -n "$NS$1" -6 route add "$2" via "$3"; }
 route_change() { ip -n "$NS$1" -6 route replace "$2" via "$3"; }
 if_destroy()   { ip -n "$NS$1" link del "$2"; }
+if_mtu()       { ip -n "$NS$1" link set "$2" mtu "$3"; }
+pmtu_forget()  { ip -n "$NS$1" -6 route flush cache table all; }
 mfc() {
 	box_run "$1" ip -6 mroute show 2>/dev/null |
 		sed -n 's/^(\([^,]*\), *\([^)]*\)) *Iif: *\([^ ]*\) *Oifs*: *\(.*[^ ]\) *State.*/\1 \2 \3 \4/p'
@@ -250,6 +256,8 @@ ll_set()       {
 route_add()    { box_run "$1" route -q -6 add "$2" "$3" >/dev/null; }
 route_change() { box_run "$1" route -q -6 change "$2" "$3" >/dev/null; }
 if_destroy()   { box_run "$1" ifconfig "$2" destroy; }
+if_mtu()       { box_run "$1" ifconfig "$2" mtu "$3"; }
+pmtu_forget()  { box_run "$1" sysctl -q net.inet.tcp.hostcache.purgenow=1 >/dev/null; }
 
 # Two tables, the interfaces and the forwarding entries, and numbers in the
 # second for the names of the first
@@ -432,6 +440,17 @@ static_rp_chain() {
 }
 setup_renumber() { static_rp_chain; }
 setup_privsep()  { static_rp_chain; }
+
+# r3 stays on the shared tree, so r1 goes on sending it Registers
+setup_too_big() {
+	chain_links
+	for r in r1 r2 r3; do
+		config $r <<-EOF
+		rp-address 2001:db8:23::3 ff00::/8
+		spt-threshold infinity
+		EOF
+	done
+}
 
 # The RP is 2001:db8:12::2: interface ID 2, a /64, and that prefix
 EMB=ff7e:240:2001:db8:12:0:4
@@ -809,7 +828,7 @@ check_mld() {
 	print "7. One packet that fills the link, in a Register"
 	receiver big ed2 tor3 ff0e::7
 	assert 25 "the Join reached the RP" has_sg r2 ANY ff0e::7
-	tool ed1 send -i tor1 -c 1 -s 1452 ff0e::7
+	tool ed1 send -i tor1 -c 1 -s 1404 ff0e::7
 	wait_for 45 test -s "$WORKDIR/big.log"
 	assert 1 "ed2 has it" test "$(received big.log $SRC ff0e::7)" -eq 1
 }
@@ -903,6 +922,69 @@ check_renumber() {
 	addr_add ed2 tor3 2001:db8:3::10/64
 	assert 30 "r3 has it back" shows r3 "^toed2 +Up" interface
 	stream back ff0e::9:5 "ed2" 2001:db8:9::10
+}
+
+# too_big NAME: the MTUs the Packet Too Big messages for ed1 name, one a line
+too_big() { grep -o 'packet too big, mtu [0-9]*' "$WORKDIR/$1.log" | awk '{ print $NF }'; }
+
+# sends NAME LEN MTU ARRIVE WHAT: ed1 sends one IPv6 packet of LEN bytes, is
+# told of MTU, "" for nothing, and ARRIVE (1 or 0) of it reach ed2
+sends() {
+	box_daemon ed1 "ptb$1" timeout 15 tcpdump -l -v -n -i tor1 icmp6 and 'ip6[40] == 2'
+	receiver "rx$1" ed2 tor3 $GROUP -w 6
+	sleep 2
+	tool ed1 send -i tor1 -c 1 -s $(($2 - 48)) $GROUP
+	wait_for 10 pid_gone "$(pgrep -f "$WORKDIR/mcast6 recv .*-w 6" | head -1)"
+	sleep 1
+	sn_mtu=$(too_big "ptb$1")
+	sn_num=$(received "rx$1.log" $SRC $GROUP)
+	if [ "$sn_mtu" = "$3" ] && [ "$sn_num" -eq "$4" ]; then
+		ok "$5"
+	else
+		fail "$5: told '$sn_mtu', $sn_num arrived"
+	fi
+}
+
+check_too_big() {
+	chain_neighbors
+	receiver member ed2 tor3 $GROUP -w 400
+	assert 15 "r3 has a member" member r3 toed2 $GROUP ANY
+
+	print "1. What fits in the link to the RP once it is in a Register, and no more"
+	sends 1 1452 "" 1 "1452 bytes, the control, arrive"
+	sends 2 1453 1452 0 "one more does not, and ed1 is told 1452"
+	assert 1 "from r1's address there" grep -q "2001:db8:1::1 > $SRC" "$WORKDIR/ptb2.log"
+	sends 3 1500 "" 1 "ed1 has learned, a packet of 1500 arrives"
+
+	print "2. A narrower link, past the first router"
+	if_mtu r2 tor3 1400
+	if_mtu r3 tor2 1400
+	sends 4 1452 "" 0 "r2 tells r1, and the first Register is lost"
+	pmtu_forget ed1
+	sends 5 1452 1352 0 "the next one r1 does not send: ed1 is told 1352"
+	sends 6 1452 "" 1 "and what it sends then arrives"
+
+	print "3. A path narrower than an IPv6 link and a Register"
+	if_mtu r2 tor3 1300
+	if_mtu r3 tor2 1300
+	pmtu_forget ed1
+	sends 7 1352 "" 0 "r2 tells r1 again"
+	pmtu_forget ed1
+	sends 8 1352 1280 0 "ed1 is told 1280, no less"
+	pmtu_forget ed1
+	sends 9 1280 "" 1 "which arrives, in a Register of two fragments"
+
+	print "4. r1 an Anycast-RP with r3, registering to the other member"
+	addr_add r1 $LO $ANYCAST/128
+	reload r1 <<-EOF
+	rp-address $ANYCAST ff00::/8
+	anycast-rp $ANYCAST 2001:db8:12::1
+	anycast-rp $ANYCAST 2001:db8:23::3
+	spt-threshold infinity
+	EOF
+	assert 20 "r1 is the RP" has_rp r1 $ANYCAST
+	pmtu_forget ed1
+	sends 10 1400 1280 0 "ed1 is told 1280"
 }
 
 check_privsep() {

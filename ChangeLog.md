@@ -12,10 +12,15 @@ issue of this repository is written out in full.
   an address type of its own, and installed beside `pimd`, with
   `/etc/pim6d.conf`, a man page and a systemd unit.  Bootstrap, static and
   Anycast RPs, BFD, privilege separation and `pimctl` (`pimctl -i pim6d`)
-  are there; Auto-RP, mtrace and ICMPv6 Packet Too Big from a DR are not.
+  are there; Auto-RP and mtrace are not.
   Tested on Linux against itself and FRR's pim6d,
   see `test/lab6.sh`.  A FreeBSD kernel can panic when `pim6d` stops, unless
   `ip6_mroute` has been fixed: do not run it there without those fixes.
+- `pim6d` as the first hop router tells a source whose packets do not fit in a
+  Register, with an ICMPv6 Packet Too Big message, as RFC 7761 sec. 4.4.1
+  demands, instead of sending them to the RP in fragments.  The size is the
+  one of the whole path to the RP, 1452 bytes where every link takes 1500,
+  and never less than 1280.  The `too-big` scenario of `test/lab6.sh`.
 - `pim6d` uses the RP embedded in a group address of ff70::/12, RFC 3956, on
   by default.  It goes before any other RP, as the RFC demands: if such groups
   were served by an `rp-address` or a Bootstrap RP with an earlier build, they

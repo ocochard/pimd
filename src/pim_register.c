@@ -740,6 +740,59 @@ static void register_to_set(pim_addr_t anycast, pim_addr_t source, pim_addr_t gr
     }
 }
 
+#if PIM_IPV == 6
+/* The MTU of the path a Register for a group of @rp takes, of the narrowest of
+ * them where it goes to each member of an Anycast-RP set, or 0: not known */
+static size_t register_path_mtu(pim_addr_t rp, int anycast)
+{
+    pim_addr_t local, member;
+    size_t mtu, min = 0;
+
+    if (!anycast)
+	return path_mtu(rp);
+
+    local = anycast_rp_local(rp);
+    for (size_t i = 0; !addr_is_any(member = anycast_rp_member_at(rp, i)); i++) {
+	if (addr_eq(member, local))
+	    continue;
+
+	mtu = path_mtu(member);
+	if (mtu && (!min || mtu < min))
+	    min = mtu;
+    }
+
+    return min;
+}
+
+/*
+ * RFC 7761 sec. 4.4.1: a packet that does not fit in the Register Tunnel is
+ * not registered, and its source, on the link of @v, is told what does.  The
+ * tunnel is taken to be as wide as the smallest IPv6 link even where it is
+ * not, no source having to send less: the kernel fragments those Registers.
+ */
+static int register_too_big(const struct uvif *v, pim_addr_t rp, int anycast,
+			    pim_addr_t source, const uint8_t *packet, size_t len)
+{
+    const size_t overhead = IP_HDR_MINLEN + sizeof(pim_header_t) + sizeof(pim_register_t);
+    size_t mtu;
+
+    if (len <= IPV6_LINK_MTU_MIN)
+	return FALSE;
+
+    mtu = register_path_mtu(rp, anycast);
+    if (!mtu)
+	return FALSE;
+
+    mtu = mtu > IPV6_LINK_MTU_MIN + overhead ? mtu - overhead : IPV6_LINK_MTU_MIN;
+    if (len <= mtu)
+	return FALSE;
+
+    send_packet_too_big(v, source, packet, len, mtu);
+
+    return TRUE;
+}
+#endif /* PIM_IPV */
+
 
 int send_pim_register(char *packet, size_t len)
 {
@@ -834,6 +887,12 @@ int send_pim_register(char *packet, size_t len)
 	/* The Register-Suppression Timer is not running.
 	 * Encapsulate the data and send to the RP.
 	 */
+#if PIM_IPV == 6
+	if (register_too_big(&uvifs[vifi], anycast ? rp : mrtentry->group->rpaddr, anycast,
+			     source, ip, (size_t)pktlen))
+	    return TRUE;
+#endif
+
 	if (anycast) {
 	    register_to_set(rp, source, group, ip, inner.inner_tos, pktlen);
 	    return TRUE;

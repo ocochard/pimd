@@ -50,7 +50,7 @@ libpimd_a_SOURCES = $(common_sources) autorp.c autorp.h autorp_parse.c igmp.c	\
 # pim6d, the daemon for IPv6: the same files compiled with PIM_IPV set to 6,
 # which src/pim_addr.h turns into the type of an address, and in place of the
 # ones about IPv4 alone its own.
-libpim6d_a_SOURCES  = $(common_sources) kern6.c mld.c pim6.c
+libpim6d_a_SOURCES  = $(common_sources) icmp6.c kern6.c mld.c pim6.c
 libpim6d_a_CPPFLAGS = $(AM_CPPFLAGS) -DPIM_IPV=6
 
 # The lib/ replacements go into the archive rather than beside it, so that

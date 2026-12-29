@@ -392,6 +392,7 @@ which is not checked.  A scenario that fails keeps its work directory as
 | `bfd`        | A neighbor lost within seconds, over link-local addresses |
 | `embedded-rp` | An RP read off the group address alone (RFC 3956): over an `rp-address`, not for an address no router may use, and r2 not being the RP where its `rp-address` does not cover the group; reloads with such groups held, `accept-group` and `disable`; a Bootstrap taken beside them, sent to all and unicast to a router that comes up, and not carrying them |
 | `embedded-limit` | ~5m, `embedded-rp-limit`: the range past it refused at the last hop and at the DR, not at the RP, and served once another is free; an RP address that becomes the router's own |
+| `too-big`    | A packet too large for a Register: the ICMPv6 Packet Too Big its source gets, on the MTU of r1's own link, of one r1 learns about, and of an Anycast-RP member's path, and what is small enough arriving |
 | `renumber`   | The source's network, the links' addresses, a link-local address, and an interface that goes and comes back |
 | `privsep`    | Which user the unprivileged half runs as, a reload, and `--no-privsep` |
 | `frr-rp`, `pim6d-rp` | FRR as BSR and RP, then as first and last hop router, skipped where `/usr/lib/frr/pim6d` is not there |

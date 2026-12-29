@@ -1087,12 +1087,18 @@ the RP, and no packet may reach ED2 twice (43 arrived of 15 sent at a TTL of
 on FreeBSD only: on Linux its slow stream leaves the shared tree after one
 lap.*
 
-M62, open, `pim6d` only: sec. 4.4.1 has an IPv6 DR do Path MTU Discovery to the
+M62, fixed, `pim6d` only: sec. 4.4.1 has an IPv6 DR do Path MTU Discovery to the
 RP and answer a packet that does not fit in the tunnel with an ICMPv6 Packet
-Too Big.  `send_msg()` (`src/pim6.c`) leaves it to the kernel to fragment the
-Register, whatever the size, and tells the source nothing.  The packet arrives,
-at the cost of the fragments.  *Test: `mld` step 7 in `test/lab6.sh` sends one
-of 1500 bytes and reads that it arrives; none asks for the ICMPv6 message.*
+Too Big.  `send_msg()` (`src/pim6.c`) left it to the kernel to fragment the
+Register, whatever the size, and told the source nothing.  On Linux nothing
+learned the MTU of the path either: the kernel takes it from a Packet Too Big
+about a raw socket's packet only where such a socket asks for errors, so a
+link narrower than the DR's own dropped every large Register.
+`register_too_big()` (`src/pim_register.c`) decides now, on the MTU the kernel
+has for the RP, and `src/icmp6.c` sends the message and has Linux learn.  A
+packet of 1280 bytes or less is always registered, in fragments where the path
+needs them.  The copies of a Register between Anycast-RP members, RFC 4610, are
+no DR's and are fragmented.  *Test: `too-big` in `test/lab6.sh`.*
 
 M1 was the (S,G,rpt) state of sec. 4.5.3, 4.5.6 and 4.5.7, which pimd kept on
 the one (S,G) entry and its one `joined_oifs`/`pruned_oifs` pair.  A received

@@ -129,6 +129,15 @@ lists the ranges in use with the type
 and
 .Ic pimctl show status
 their number and the limit.
+.It Packets too large for a Register
+Between the first hop router and the RP a packet travels in a Register, 48
+bytes larger.
+Over IPv6 a packet that does not fit in the path that way is not sent to the
+RP in fragments: it is dropped and its source is told the size that fits, 1452
+bytes where every link takes 1500, with an ICMPv6 Packet Too Big message.
+A host that never sees the message, because a firewall drops it, does not get
+its large packets through until the RP has joined the source directly.
+Packets of 1280 bytes or less always go through.
 .It Not there
 Auto-RP and
 .Xr mtrace 8
@@ -175,13 +184,6 @@ an MLDv1 report never reaches
 it is sent to the group it reports, and the kernel drops ICMPv6 messages to a
 group the router has not joined itself.
 MLDv2 listeners are not affected.
-.Pp
-A packet that no longer fits in the link once it is in a Register goes to the
-RP in fragments.
-RFC 7761 sec. 4.4.1 asks for the source to be told instead, with an ICMPv6
-Packet Too Big message, which
-.Nm
-does not send.
 .Pp
 .Cm ttl-threshold
 has no effect: the IPv6 forwarding code of the supported kernels applies no

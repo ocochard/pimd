@@ -263,6 +263,32 @@ ssize_t k_send6(int socket, const void *buf, size_t len, pim_addr_t src, pim_add
     return sendmsg(socket, &msgh, 0);
 }
 
+/*
+ * The MTU of the path to @dst as this kernel knows it, from the route and from
+ * the Packet Too Big messages it has been sent, or 0 where it cannot say.
+ * RFC 3542 sec. 11.4 has it asked of a connected socket, and @socket is
+ * connected anew each time because the answer changes: a UDP one, which sends
+ * nothing for it.
+ */
+size_t k_path_mtu(int socket, pim_addr_t dst)
+{
+    struct sockaddr_storage ss;
+    struct ip6_mtuinfo info;
+    socklen_t len;
+
+    /* Any port, 0 being none on the BSDs */
+    len = addr_to_sa(&ss, dst, htons(9), 0);
+    if (connect(socket, (struct sockaddr *)&ss, len) < 0)
+	return 0;
+
+    memset(&info, 0, sizeof(info));
+    len = sizeof(info);
+    if (getsockopt(socket, IPPROTO_IPV6, IPV6_PATHMTU, &info, &len) < 0)
+	return 0;
+
+    return info.ip6m_mtu;
+}
+
 
 static void membership(int socket, int opt, pim_addr_t grp, struct uvif *v)
 {

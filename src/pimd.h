@@ -121,6 +121,10 @@
  */
 #define ANYCAST_RP_COPY_RATE           256
 #define ANYCAST_RP_DATA_COPY_RATE      64
+/* The ICMPv6 Packet Too Big messages a DR sends, per second over every source */
+#define PACKET_TOO_BIG_RATE            100
+/* RFC 8200 sec. 5: every IPv6 link takes this much */
+#define IPV6_LINK_MTU_MIN              1280
 /* RFC 7761 sec. 4.11 Override_Interval, the range t_override is drawn from.
  * This was RFC 2362's [Random-Delay-Join-Timeout], 4.5, a different quantity.
  */

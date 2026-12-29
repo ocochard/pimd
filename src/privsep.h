@@ -54,6 +54,9 @@ enum priv_sock {
     PRIV_SOCK_AUTORP_RELAY,	/* raw UDP, the Auto-RP listener's      */
     PRIV_SOCK_BFD,		/* UDP, bound to the BFD port 3784      */
     PRIV_SOCK_BFD_TX,		/* UDP, what BFD packets are sent from  */
+    PRIV_SOCK_ICMP6,		/* raw ICMPv6, to send Packet Too Big   */
+    PRIV_SOCK_PMTU,		/* UDP, asked for the MTU of a path     */
+    PRIV_SOCK_PMTU_LEARN,	/* raw PIM, by which Linux learns them  */
     PRIV_SOCK_NUM
 };
 

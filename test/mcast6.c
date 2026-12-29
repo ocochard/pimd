@@ -96,6 +96,11 @@ static int do_send(const char *group, unsigned int ifindex, int count, int msec,
 	set_opt(sd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &hops, sizeof(hops), "IPV6_MULTICAST_HOPS");
 	set_opt(sd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, &loop, sizeof(loop), "IPV6_MULTICAST_LOOP");
 
+#ifndef __linux__
+	/* The BSDs fragment multicast for a path of 1280 bytes otherwise */
+	set_opt(sd, IPPROTO_IPV6, IPV6_USE_MIN_MTU, &(int){ 0 }, sizeof(int), "IPV6_USE_MIN_MTU");
+#endif
+
 	to.sin6_family = AF_INET6;
 #ifdef __FreeBSD__
 	to.sin6_len    = sizeof(to);

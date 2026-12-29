@@ -512,6 +512,22 @@ extern int	mld_socket		(void);
 extern void	accept_mld		(int ifi, pim_addr_t src, pim_addr_t dst, int hops, ssize_t recvlen);
 extern void	send_mld_query		(struct uvif *v, pim_addr_t dst, pim_addr_t group, int code, int version);
 
+/* icmp6.c, pim6d's alone: over IPv4 a Register that does not fit is fragmented */
+#if PIM_IPV == 6
+extern int	icmp6_send_socket	(void);
+#ifdef __linux__
+extern int	pmtu_learn_socket	(void);
+#endif
+extern void	init_icmp6		(void);
+extern void	stop_icmp6		(void);
+extern size_t	path_mtu		(pim_addr_t dst);
+extern void	send_packet_too_big	(const struct uvif *v, pim_addr_t source, const uint8_t *packet,
+					 size_t len, size_t mtu);
+#else
+static inline void init_icmp6		(void) { }
+static inline void stop_icmp6		(void) { }
+#endif
+
 extern void	send_igmp_ttl		(char *buf, pim_addr_t src, pim_addr_t dst, int type, int code, pim_addr_t group,
 					 int datalen, uint8_t ttl);
 
@@ -659,6 +675,7 @@ extern ssize_t	k_recv6			(int socket, void *buf, size_t len, pim_addr_t *from, p
 					 int *ifindex, int *hops);
 extern ssize_t	k_send6			(int socket, const void *buf, size_t len, pim_addr_t src, pim_addr_t dst,
 					 uint16_t port, int ifindex, int hops, int tclass);
+extern size_t	k_path_mtu		(int socket, pim_addr_t dst);
 #endif
 extern void	k_set_ttl		(int socket, int t);
 #ifdef RAW_OUTPUT_IS_RAW

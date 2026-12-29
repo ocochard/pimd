@@ -454,6 +454,7 @@ int main(int argc, char *argv[])
     timer_init();
     init_igmp();
     init_pim();
+    init_icmp6();
     init_routesock();
     init_pim_mrt();
 
@@ -817,6 +818,7 @@ static void restart(int signo)
     k_stop_pim(igmp_socket);
     stop_autorp();
     stop_bfd();
+    stop_icmp6();
     ipc_exit();
 	
     nhandlers = 0;
@@ -852,6 +854,7 @@ static void restart(int signo)
 
     init_igmp();
     init_pim();
+    init_icmp6();
     init_routesock(); /* Both for Linux netlink and BSD routing socket */
     init_pim_mrt();
     init_vifs();

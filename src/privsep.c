@@ -873,9 +873,10 @@ void priv_log(int severity, int syserr, const char *msg)
  * returned an errno instead would let it keep trying.
  *
  * The list is what is left after the moves of priv_*(): no openat, no
- * socket, no execve, no connect, no unlink, no sysctl.  bind and
+ * socket, no execve, no unlink, no sysctl.  bind and
  * getsockname stay because netlink.c binds the descriptors the parent
- * hands it, and ioctl because SIOCGIFFLAGS and friends are reads on a
+ * hands it, connect because k_path_mtu() (kern6.c) asks its question of a
+ * connected one, and ioctl because SIOCGIFFLAGS and friends are reads on a
  * socket the child already holds.
  */
 #define SC_ALLOW(name)								\
@@ -904,6 +905,9 @@ static int sandbox_seccomp(void)
 	SC_ALLOW(getsockopt),
 	SC_ALLOW(getsockname),
 	SC_ALLOW(bind),
+#if PIM_IPV == 6
+	SC_ALLOW(connect),
+#endif
 	SC_ALLOW(ioctl),
 #ifdef __NR_accept
 	SC_ALLOW(accept),
@@ -1109,6 +1113,22 @@ static int parent_socket(uint32_t kind)
 	 * call, src/bfd.c opening these long after it was shut in. */
 	sd = bfd_socket(kind == PRIV_SOCK_BFD_TX);
 	break;
+
+#if PIM_IPV == 6
+    case PRIV_SOCK_ICMP6:
+	sd = icmp6_send_socket();
+	break;
+
+    case PRIV_SOCK_PMTU:
+	sd = socket(AF_INET6, SOCK_DGRAM, 0);
+	break;
+
+#ifdef __linux__
+    case PRIV_SOCK_PMTU_LEARN:
+	sd = pmtu_learn_socket();
+	break;
+#endif
+#endif
 
     case PRIV_SOCK_ROUTE:
     case PRIV_SOCK_IFEVENT:

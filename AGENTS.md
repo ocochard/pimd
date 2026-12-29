@@ -788,7 +788,7 @@ to audit or security-review C code here, instead of improvising a checklist.
 Apply its checklist to your own diff as well, unasked and whatever the task was called, whenever you
 write or edit:
 
-- `src/mld.c`, `src/pim6.c`, `src/kern6.c`, `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
+- `src/mld.c`, `src/pim6.c`, `src/icmp6.c`, `src/kern6.c`, `src/pim_proto.c`, `src/pim_register.c`, `src/pim_jp_proto.c`, `src/pim_assert_proto.c`,
   `src/pim_bsr.c`, `src/igmp_proto.c`, `src/trace.c`, `src/pim.c`, `src/igmp.c`, `src/autorp.c`,
   `src/bfd.c`, and the decoders `src/pim_parse.c`, `src/igmp_parse.c`, `src/autorp_parse.c`, `src/bfd_parse.c` — the files that
   walk attacker-supplied network buffers, and every `receive_*()` in them;
