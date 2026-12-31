@@ -656,11 +656,23 @@ int receive_pim_register(pim_addr_t reg_src, pim_addr_t reg_dst, uint8_t ttl, ch
 			  mrtentry->group->rpaddr);
 	    }
 
-	    /* Receivers here and a copy from another member: see the (S,G)
-	     * case above for why this joins the source tree, data or not.
-	     * The kernel entry above still forwards the packet this copy
+	    /* Receivers here: where the switch policy switches on the first
+	     * packet, sec. 4.4.2 starts KeepaliveTimer(S,G) with the Register
+	     * itself, so JoinDesired(S,G) is true and this router joins toward
+	     * the source.  It is not left to check_spt_threshold(), which needs
+	     * the packets of the register vif to be counted by the kernel: a
+	     * firewall that has no record of that interface drops every one of
+	     * them, as pf does on FreeBSD, where the interface is never
+	     * attached, and the receivers of a source whose Registers come here
+	     * then get nothing for as long as it sends.
+	     *
+	     * A copy from another member joins whatever the policy: see the
+	     * (S,G) case above for why, data or not.
+	     *
+	     * The kernel entry above still forwards the packet this Register
 	     * carried, and any that follow before the Join takes effect. */
-	    if (is_copy && register_sg_entry(inner_src, inner_grp))
+	    if ((is_copy || spt_switch_on_first_packet()) &&
+		register_sg_entry(inner_src, inner_grp))
 		switch_shortest_path(inner_src, inner_grp);
 
 	    return TRUE;

@@ -51,6 +51,11 @@ issue of this repository is written out in full.
   Arista EOS, and by the `bfd` scenario of `test/lab.sh`.
 
 ### Fixes
+- An RP whose switch policy is the first packet left the join toward the
+  source to the kernel's count of the packets in the Registers.  Where that
+  count stays at zero, as on FreeBSD with pf enabled, it never joined, and
+  receivers behind it got nothing.  It now joins on the Register itself, as
+  RFC 7761 sec. 4.4.2 has it.
 - An RP on the same link as a source, but not the DR of that link, sent the
   packets it took out of the DR's Registers back onto that link when the
   group was joined there.  The DR registered them again, so receivers got
