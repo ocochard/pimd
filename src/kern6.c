@@ -240,6 +240,19 @@ ssize_t k_send6(int socket, const void *buf, size_t len, pim_addr_t src, pim_add
     } cmbuf;
     struct iovec iov;
 
+#ifndef __linux__
+    /* FreeBSD's ip6_output() does not read the interface of IPV6_PKTINFO for a
+     * multicast packet: a group wider than the link goes by its route, if any.
+     * The option goes before the scope of a link-local one, so it is set for
+     * that too. */
+    if (ifindex && addr_is_mcast(dst)) {
+	unsigned int oif = (unsigned int)ifindex;
+
+	if (setsockopt(socket, IPPROTO_IPV6, IPV6_MULTICAST_IF, &oif, sizeof(oif)) < 0)
+	    return -1;
+    }
+#endif
+
     memset(&msgh, 0, sizeof(msgh));
     memset(&cmbuf, 0, sizeof(cmbuf));
     iov.iov_base        = (void *)(uintptr_t)buf;
