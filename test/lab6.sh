@@ -199,7 +199,7 @@ LO=lo0
 # icmp6_input() drops what is sent to a group the router has not joined, and
 # an MLDv1 report goes to the group it is about: pim6d never sees one
 MLDV1_REPORTS=no
-# netstat(1) cuts the group of an entry there, -W or not
+# A netstat(1) can cut the group of an entry there, even with -W
 MFC_GROUP_LEN=18
 # With use_allow a host leaves with BLOCK({}), which asks a router for nothing,
 # where RFC 3810 has TO_IN({}).  An interface takes the setting as it arrives
@@ -607,7 +607,7 @@ has_sg()   { ctl "$1" show mrt 2>/dev/null | awk -v s="$2" -v g="$3" '$1 == s &&
 # rp_of BOX GROUP RP|none: what the group has for its RP
 rp_of()    { ctl "$1" show mrt 2>/dev/null | awk -v g="$2" -v r="$3" '$2 == g && $3 == r { f = 1 } END { exit !f }'; }
 forwards() { mfc "$1" | awk -v s="$2" -v g="$3" -v l=$MFC_GROUP_LEN \
-			'$1 == s && $2 == substr(g, 1, l) { f = 1 } END { exit !f }'; }
+			'$1 == s && ($2 == g || $2 == substr(g, 1, l)) { f = 1 } END { exit !f }'; }
 tool()     { to_box=$1; shift; box_run "$to_box" "$WORKDIR/mcast6" "$@"; }
 
 # Packets of $1's count of group $3 from source $2 in the output of a receiver
