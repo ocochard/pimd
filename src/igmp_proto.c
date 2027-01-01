@@ -611,6 +611,36 @@ void accept_group_report(int ifi, pim_addr_t igmp_src, pim_addr_t ssm_src, pim_a
 }
 
 
+/* How long the other members of a link have to answer a leave */
+#define LEAVE_TIMEOUT (IGMP_LAST_MEMBER_QUERY_INTERVAL * (IGMP_LAST_MEMBER_QUERY_COUNT + 1))
+
+/*
+ * A host leaves @source of the SSM group @g, or every source of it where that
+ * is ADDR_ANY, as a TO_IN({}) has it.  Each goes when its timer runs out, which
+ * the report of another member, arm_membership_timer(), puts off.  Returns how
+ * many had not been left already.
+ */
+static int expire_sources(vifi_t vifi, struct listaddr *g, pim_addr_t source)
+{
+    struct listaddr *s;
+    int num = 0;
+
+    for (s = g->al_sources; s; s = s->al_next) {
+	if (!addr_is_any(source) && !addr_eq(source, s->al_addr))
+	    continue;
+	if (s->al_timer <= LEAVE_TIMEOUT)
+	    continue;
+
+	if (s->al_timerid)
+	    s->al_timerid = DeleteTimer(s->al_timerid);
+	s->al_timer = LEAVE_TIMEOUT;
+	s->al_timerid = SetTimer(vifi, g, s->al_addr, s->al_timer);
+	num++;
+    }
+
+    return num;
+}
+
 /* TODO: send PIM prune message if the last member? */
 void accept_leave_message(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t group)
 {
@@ -668,39 +698,12 @@ void accept_leave_message(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t gr
 	    if (g->al_pv == 1)
 		return;
 
+	    if (IN_PIM_SSM_RANGE(g->al_addr) && !expire_sources(vifi, g, dst))
+		return;
+
 	    /* still waiting for a reply to a query, ignore the leave */
 	    if (g->al_query)
 		return;
-
-	    /*
-	     * Remove source.  Ignore leave if there are more sources
-	     * left.  When processing TO_IN({}), remove all sources.
-	     */
-	    if (IN_PIM_SSM_RANGE(g->al_addr)) {
-		struct listaddr *curr, *prev = NULL;
-		int removed = 0;
-
-		for (curr = g->al_sources; curr; prev = curr, curr = curr->al_next) {
-		    if (!addr_is_any(dst) && !addr_eq(dst, curr->al_addr))
-			continue;
-
-		    if (!prev)
-			g->al_sources = curr->al_next; /* Remove from beginning */
-		    else
-			prev->al_next = curr->al_next;
-
-		    /* Stop this membership's own timers */
-		    timer_clear(curr->al_timerid);
-		    timer_clear(curr->al_versiontimer);
-		    free(curr);
-		    removed = 1;
-		    break;
-		}
-
-		/* still sources left, don't remove group */
-		if (removed && g->al_sources)
-		    return;
-	    }
 
 	    /** delete old timer set a timer for expiration **/
 	    if (g->al_timerid)
@@ -738,9 +741,11 @@ void accept_leave_message(int ifi, pim_addr_t src, pim_addr_t dst, pim_addr_t gr
 		send_query(v, g->al_addr, g->al_addr, code, datalen);
 	    }
 
-	    g->al_timer = IGMP_LAST_MEMBER_QUERY_INTERVAL * (IGMP_LAST_MEMBER_QUERY_COUNT + 1);
 	    g->al_query = SetQueryTimer(g, vifi, IGMP_LAST_MEMBER_QUERY_INTERVAL, code, datalen);
-	    g->al_timerid = SetTimer(vifi, g, dst, g->al_timer);
+	    if (!IN_PIM_SSM_RANGE(g->al_addr)) {
+		g->al_timer = LEAVE_TIMEOUT;
+		g->al_timerid = SetTimer(vifi, g, dst, g->al_timer);
+	    }
 	    break;
 	}
     }

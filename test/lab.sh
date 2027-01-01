@@ -1802,6 +1802,8 @@ SSM_UP_NBR=${SSM_UP_NBR:-10.0.23.2}
 # is refused by the cap rather than by anything this is about.
 SSM_SRC3=${SSM_SRC3:-10.0.1.12}
 SSM_GRP3=${SSM_GRP3:-232.1.1.3}
+# The group of the leaves at the end
+SSM_GRP4=${SSM_GRP4:-232.1.1.4}
 SSM_SRC1=${SSM_SRC1:-10.0.1.10}
 SSM_SRC2=${SSM_SRC2:-10.0.1.11}
 SSM_MAX_SOURCES=${SSM_MAX_SOURCES:-256}
@@ -12118,6 +12120,13 @@ check_ssm() {
 	else
 		fail "R3 holds $(ssm_sources | tr '\n' ' ')instead of both sources"
 	fi
+	for src in "$SSM_SRC1" "$SSM_SRC2"; do
+		if wait_for 15 route_oif_has r3 "$SSM_RCV_IF" "$src" "$GROUP"; then
+			ok "and forwards $src onto $SSM_RCV_IF"
+		else
+			fail "R3 does not forward ($src,$GROUP) onto $SSM_RCV_IF"
+		fi
+	done
 	[ "$FAILED" -eq 0 ] || return 1
 
 	print "3. Blocking one source leaves the other alone"
@@ -12126,6 +12135,16 @@ check_ssm() {
 		ok "R3 dropped $SSM_SRC2 and kept $SSM_SRC1"
 	else
 		fail "block left $(ssm_sources | tr '\n' ' ')behind"
+	fi
+	if wait_for 5 route_oif_gone r3 "$SSM_RCV_IF" "$SSM_SRC2" "$GROUP"; then
+		ok "and stopped forwarding $SSM_SRC2"
+	else
+		fail "R3 still forwards ($SSM_SRC2,$GROUP) onto $SSM_RCV_IF"
+	fi
+	if route_oif_has r3 "$SSM_RCV_IF" "$SSM_SRC1" "$GROUP"; then
+		ok "and still forwards $SSM_SRC1"
+	else
+		fail "R3 stopped forwarding ($SSM_SRC1,$GROUP) as well"
 	fi
 	[ "$FAILED" -eq 0 ] || return 1
 
@@ -12274,6 +12293,50 @@ check_ssm() {
 		     "was never offered to PIM again"
 	fi
 
+	# A group record of type TO_IN with no source at all, which is how a
+	# host leaves every source of a group at once, RFC 3376 sec. 5.1.
+	print "9. A TO_IN({}) leaves every source of the group"
+	group_report "$SSM_GRP4" -t allow "$SSM_SRC1" "$SSM_SRC2"
+	for src in "$SSM_SRC1" "$SSM_SRC2"; do
+		if ! wait_for 15 route_oif_has r3 "$SSM_RCV_IF" "$src" "$SSM_GRP4"; then
+			fail "R3 does not forward ($src,$SSM_GRP4) onto $SSM_RCV_IF"
+			return 1
+		fi
+	done
+	group_report "$SSM_GRP4" -t to_in
+	if wait_for 8 group_count_is "$SSM_GRP4" 0; then
+		ok "R3 holds no source of $SSM_GRP4"
+	else
+		fail "R3 still holds $(group_sources "$SSM_GRP4" | tr '\n' ' ')"
+	fi
+	for src in "$SSM_SRC1" "$SSM_SRC2"; do
+		if wait_for 3 route_oif_gone r3 "$SSM_RCV_IF" "$src" "$SSM_GRP4"; then
+			ok "and stopped forwarding $src"
+		else
+			fail "R3 still forwards ($src,$SSM_GRP4) onto $SSM_RCV_IF"
+		fi
+	done
+
+	# The report after the leave is the answer of another member to the
+	# query the leave makes, within the seconds R3 gives it, RFC 3376
+	# sec. 6.4.2.
+	for rec in "block $SSM_SRC1" "to_in"; do
+		print "10. Another member answers a $rec"
+		group_report "$SSM_GRP4" -t allow "$SSM_SRC1"
+		if ! wait_for 15 route_oif_has r3 "$SSM_RCV_IF" "$SSM_SRC1" "$SSM_GRP4"; then
+			fail "R3 does not forward ($SSM_SRC1,$SSM_GRP4) onto $SSM_RCV_IF"
+			return 1
+		fi
+		# shellcheck disable=SC2086
+		group_report "$SSM_GRP4" -t $rec
+		group_report "$SSM_GRP4" -t is_in "$SSM_SRC1"
+		if wait_for 7 ssm_not_forwarded "$SSM_SRC1" "$SSM_GRP4"; then
+			fail "R3 dropped ($SSM_SRC1,$SSM_GRP4), which still has a member"
+		else
+			ok "R3 kept ($SSM_SRC1,$SSM_GRP4)"
+		fi
+	done
+
 	result
 }
 
@@ -12384,6 +12447,11 @@ group_has_any() {
 ssm_nbr_gone() { ! has_neighbor r3 "$SSM_UP_NBR"; }
 ssm_held_unforwarded() {
 	group_sources "$2" | grep -qx "$1" && \
+	route_oif_gone r3 "$SSM_RCV_IF" "$1" "$2"
+}
+
+ssm_not_forwarded() {
+	! group_sources "$2" | grep -qx "$1" || \
 	route_oif_gone r3 "$SSM_RCV_IF" "$1" "$2"
 }
 

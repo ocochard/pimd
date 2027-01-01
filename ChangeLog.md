@@ -51,6 +51,13 @@ issue of this repository is written out in full.
   Arista EOS, and by the `bfd` scenario of `test/lab.sh`.
 
 ### Fixes
+- Hosts leaving the sources of an SSM group: a leave of all of them at once,
+  `TO_IN({})` in an IGMPv3 or MLDv2 report, dropped one source and went on
+  forwarding every one of them.  A leave of one source of several went on
+  forwarding that source, for as long as the group had a member.  And when
+  another host of the link still wanted the last source, and said so in time,
+  it was cut off until its next report.  Steps 3, 9 and 10 of `ssm` in
+  `test/lab.sh`.
 - An RP on the same link as a source, but not the DR of that link, sent the
   packets it took out of the DR's Registers back onto that link when the
   group was joined there.  The DR registered them again, so receivers got
