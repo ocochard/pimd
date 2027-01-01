@@ -386,7 +386,7 @@ which is not checked.  A scenario that fails keeps its work directory as
 |--------------|------------------|
 | `chain`      | Bootstrap, a membership, Registers and the switch to the source tree, and a source on the RP's own link |
 | `shared-lan` | Three routers on a LAN: DR and querier election, an Assert, and the winner dying |
-| `ssm`        | (S,G) state from an MLDv2 source list, the reports that make no sense for the range, and leaves, with and without another member |
+| `ssm`        | (S,G) state from an MLDv2 source list, the reports that make no sense for the range, leaves, with and without another member, and a router that stops removing its kernel entries |
 | `mld`        | Queries of both versions on the wire, joins and leaves of both, what is refused, `mld-accept-groups`, and a full size packet in a Register |
 | `anycast`    | An RFC 4610 set, with the two routers that do not know each other as its control |
 | `bfd`        | A neighbor lost within seconds, over link-local addresses |

@@ -1814,6 +1814,11 @@ static void delete_vif_from_mrtentry(mrtentry_t *mrt, vifi_t vifi)
     /* And the Assert election held on it, which clears asserted_oifs too */
     assert_vif_gone(mrt, vifi);
 
+    /* What the kernel forwards from a vif goes with the vif: FreeBSD's
+     * del_m6if_locked() deletes those entries itself */
+    if (mrt->incoming == vifi)
+	delete_mrtentry_all_kernel_cache(mrt);
+
     PIMD_VIFM_COPY(mrt->joined_oifs, new_joined);
     PIMD_VIFM_COPY(mrt->pruned_oifs, new_pruned);
     PIMD_VIFM_COPY(mrt->leaves, new_leaves);

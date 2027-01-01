@@ -810,6 +810,15 @@ check_ssm() {
 		tool ed2 mld -i tor3 -r $rec
 		stays 7 "and goes on after a report of type ${rec%% *}" leaf r3 $SRC ff3e::b
 	done
+
+	print "6. A router that stops takes its kernel entries with it"
+	tool ed2 mld -i tor3 -r 5 ff3e::c $SRC
+	assert 15 "r1 forwards the group" forwards r1 $SRC ff3e::c
+	stop_router r1
+	assert 1 "r1 removed the entry" grep -aq "Removed MFC entry .*ff3e::c" "$WORKDIR/r1.log"
+	assert 1 "and no removal failed" not grep -a "Failed removing MFC entry" "$WORKDIR/r1.log"
+	start_router r1
+	assert 15 "r1 is back" is_up r1
 }
 
 # The queries a tcpdump of box $1 saw, the lines of its -vv for one joined
