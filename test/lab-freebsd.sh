@@ -121,8 +121,9 @@ IFGROUP=pimd$(echo "$SLOT" | tr 0-9 a-j)
 backend_check_req() {
 	[ "$(sysctl -n kern.features.vimage 2>/dev/null || echo 0)" = "1" ] || \
 		die "kernel has no VIMAGE support, cannot create vnet jails"
-	# ip_mroute is a module on GENERIC and a jail may not kldload
-	${SUDO} kldload -n ip_mroute 2>/dev/null || \
+	# ip_mroute is a module on GENERIC and a jail may not kldload; with
+	# options MROUTING it is built in and there is no file to load
+	kldstat -q -m ip_mroute || ${SUDO} kldload ip_mroute 2>/dev/null || \
 		die "cannot load ip_mroute.ko, kernel has no multicast routing"
 	# Same for netlink: a pimd built --enable-netlink opens its routing
 	# socket in the jail, and the module has to be there before it does

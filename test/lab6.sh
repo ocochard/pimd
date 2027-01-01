@@ -132,6 +132,7 @@ not() { ! "$@"; }
 if [ "$OS" = Linux ]; then
 LO=lo
 MLDV1_REPORTS=yes
+MFC_GROUP_LEN=39
 box_create()  { ip netns add "$NS$1"; ip -n "$NS$1" link set lo up
 		box_run "$1" sysctl -qw net.ipv6.conf.all.accept_dad=0 net.ipv6.conf.default.accept_dad=0; }
 box_destroy() { ip netns pids "$NS$1" 2>/dev/null | xargs -r kill -9 2>/dev/null
@@ -198,9 +199,14 @@ LO=lo0
 # icmp6_input() drops what is sent to a group the router has not joined, and
 # an MLDv1 report goes to the group it is about: pim6d never sees one
 MLDV1_REPORTS=no
+# netstat(1) cuts the group of an entry there, -W or not
+MFC_GROUP_LEN=18
+# With use_allow a host leaves with BLOCK({}), which asks a router for nothing,
+# where RFC 3810 has TO_IN({}).  An interface takes the setting as it arrives
 box_create()  { jail -c name="$NS$1" host.hostname="$1" persist vnet >/dev/null
 		box_run "$1" ifconfig lo0 inet6 ::1/128 up
-		box_run "$1" sysctl -q net.inet6.ip6.dad_count=0 net.inet6.ip6.auto_linklocal=1 >/dev/null; }
+		box_run "$1" sysctl -q net.inet6.ip6.dad_count=0 net.inet6.ip6.auto_linklocal=1 \
+			net.inet6.mld.use_allow=0 >/dev/null; }
 # The links first: they come back to the host under the names they have here,
 # the same one for several of them
 box_destroy() {
@@ -293,7 +299,8 @@ host_restore() {
 }
 check_host() {
 	[ "$(sysctl -n kern.features.vimage 2>/dev/null)" = 1 ] || die "no VIMAGE in this kernel"
-	kldload -n ip6_mroute || die "cannot load ip6_mroute.ko"
+	# A kernel with options MROUTING has it built in, and no file to load
+	kldstat -q -m ip6_mroute || kldload ip6_mroute || die "cannot load ip6_mroute.ko"
 	kldload -n if_epair if_bridge netlink 2>/dev/null
 }
 fi
@@ -599,7 +606,8 @@ has_rp()   { ctl "$1" show rp 2>/dev/null | grep -qF "$2"; }
 has_sg()   { ctl "$1" show mrt 2>/dev/null | awk -v s="$2" -v g="$3" '$1 == s && $2 == g { f = 1 } END { exit !f }'; }
 # rp_of BOX GROUP RP|none: what the group has for its RP
 rp_of()    { ctl "$1" show mrt 2>/dev/null | awk -v g="$2" -v r="$3" '$2 == g && $3 == r { f = 1 } END { exit !f }'; }
-forwards() { mfc "$1" | awk -v s="$2" -v g="$3" '$1 == s && $2 == g { f = 1 } END { exit !f }'; }
+forwards() { mfc "$1" | awk -v s="$2" -v g="$3" -v l=$MFC_GROUP_LEN \
+			'$1 == s && $2 == substr(g, 1, l) { f = 1 } END { exit !f }'; }
 tool()     { to_box=$1; shift; box_run "$to_box" "$WORKDIR/mcast6" "$@"; }
 
 # Packets of $1's count of group $3 from source $2 in the output of a receiver
@@ -612,6 +620,20 @@ mld_ver()  { ctl "$1" show mld interface 2>/dev/null | awk -v i="$2" -v v="$3" '
 member()   { ctl "$1" show mld groups 2>/dev/null |
 		awk -v i="$2" -v g="$3" -v s="$4" -v v="${5:-}" \
 		    '$1 == i && $2 == g && $3 == s && (v == "" || $6 == v) { f = 1 } END { exit !f }'; }
+
+# leaf BOX SOURCE GROUP: an (S,G) a member on the router's own link keeps
+leaf()     { ctl "$1" show mrt detail 2>/dev/null | awk -v s="$2" -v g="$3" '
+		$1 == s && $2 == g { want = 1; next }
+		want && $1 == "Leaves" { f = $3 ~ /l/; exit }
+		END { exit !f }'; }
+
+# stays SECONDS WHAT CMD...: an assertion that CMD is true all along
+stays() {
+	as_secs=$1
+	as_what=$2
+	shift 2
+	if wait_for "$as_secs" not "$@"; then fail "$as_what"; else ok "$as_what"; fi
+}
 
 chain_neighbors() {
 	assert 20 "r1 and r2 are neighbors" neighbor r1 tor2 "$(linklocal r2 tor1)" &&
@@ -768,10 +790,31 @@ check_ssm() {
 	tool ed2 mld -i tor3 -r 6 ff3e::9 $SRC
 	assert 5 "a BLOCK takes its source" not member r3 toed2 ff3e::9 $SRC
 	assert 1 "and leaves the other" member r3 toed2 ff3e::9 2001:db8:1::11
+	assert 1 "r3 forwards that one alone" not leaf r3 $SRC ff3e::9
+	assert 1 "and does forward it" leaf r3 2001:db8:1::11 ff3e::9
+
+	print "4. A TO_IN({}) leaves every source"
+	tool ed2 mld -i tor3 -r 5 ff3e::a $SRC 2001:db8:1::11
+	assert 5 "r3 forwards the first" leaf r3 $SRC ff3e::a
+	assert 5 "and the second" leaf r3 2001:db8:1::11 ff3e::a
+	tool ed2 mld -i tor3 -r 3 ff3e::a
+	assert 8 "r3 has no member" not shows r3 ff3e::a mld groups
+	assert 1 "the first is gone" not leaf r3 $SRC ff3e::a
+	assert 1 "and the second" not leaf r3 2001:db8:1::11 ff3e::a
+
+	print "5. One of two receivers leaves, the other answers the query"
+	for rec in "6 ff3e::b $SRC" "3 ff3e::b"; do
+		receiver two ed2 tor3 ff3e::b -S $SRC
+		assert 15 "r3 forwards it" leaf r3 $SRC ff3e::b
+		sleep 3		# past the reports the join repeats
+		tool ed2 mld -i tor3 -r $rec
+		stays 7 "and goes on after a report of type ${rec%% *}" leaf r3 $SRC ff3e::b
+	done
 }
 
 # The queries a tcpdump of box $1 saw, the lines of its -vv for one joined
 queries() { tr '\n' ' ' <"$WORKDIR/$1.log" | sed 's/IP6 (/\n&/g' | grep 'multicast listener query'; }
+has_query() { [ -n "$(queries "$1")" ]; }
 
 check_mld() {
 	print "1. The static RP"
@@ -808,6 +851,14 @@ check_mld() {
 	tool ed2 mld -i tor3 -d ff0e::1
 	assert 8 "the MLDv2 one left" not member r3 toed2 ff0e::2 ANY
 	[ $MLDV1_REPORTS = no ] || assert 8 "the MLDv1 one left" not member r3 toed2 ff0e::1 ANY
+
+	receiver stay ed2 tor3 ff0e::6
+	box_daemon ed2 cap3 timeout 15 tcpdump -l -vv -n -i tor3 ip6 dst ff0e::6
+	assert 5 "another member" member r3 toed2 ff0e::6 ANY 2
+	sleep 3		# past the reports the join repeats
+	tool ed2 mld -i tor3 -r 3 ff0e::6
+	stays 7 "which answers when a host of its link leaves" member r3 toed2 ff0e::6 ANY
+	assert 10 "the query went to the group" has_query cap3
 
 	print "4. Messages from off the link"
 	tool ed2 mld -i tor3 -l 2 -r 4 ff0e::3
@@ -933,7 +984,7 @@ sends() {
 	box_daemon ed1 "ptb$1" timeout 15 tcpdump -l -v -n -i tor1 icmp6 and 'ip6[40] == 2'
 	receiver "rx$1" ed2 tor3 $GROUP -w 6
 	sleep 2
-	tool ed1 send -i tor1 -c 1 -s $(($2 - 48)) $GROUP
+	tool ed1 send -c 1 -s $(($2 - 48)) $GROUP
 	wait_for 10 pid_gone "$(pgrep -f "$WORKDIR/mcast6 recv .*-w 6" | head -1)"
 	sleep 1
 	sn_mtu=$(too_big "ptb$1")

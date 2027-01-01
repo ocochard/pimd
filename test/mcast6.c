@@ -2,18 +2,19 @@
  * IPv6 multicast, from a host: the three things the IPv6 scenarios of
  * test/lab6.sh want of one.
  *
- *	mcast6 send  -i IF [-c COUNT] [-t MSEC] [-h HOPS] [-s LEN] GROUP
+ *	mcast6 send  [-i IF] [-c COUNT] [-t MSEC] [-h HOPS] [-s LEN] GROUP
  *	mcast6 recv  -i IF [-S SOURCE] [-c COUNT] [-w SECONDS] GROUP...
  *	mcast6 mld   -i IF [-1 | -d] [-g] [-l HOPS] [-r TYPE] GROUP [SOURCE...]
  *
- * `send' sends UDP datagrams, `recv' joins with the kernel's MLD, prints the
- * number that arrived per group and source and exits 0 when that was COUNT or
- * more.  `mld' is no member of anything: it sends one MLD message built here
- * and exits, an MLDv2 report by default, with -1 an MLDv1 one and with -d an
- * MLDv1 Done, so that a router can be watched ageing a membership no kernel
- * goes on answering for.  -g sends it from a global address and -l with
- * another hop limit than 1, either of which RFC 3810 sec. 5.2.13 has a router
- * drop.
+ * `send' sends UDP datagrams, by the route to the group without -i, which is
+ * what FreeBSD wants before it heeds a Packet Too Big, `recv' joins with the
+ * kernel's MLD, prints the number that arrived per group and source and exits
+ * 0 when that was COUNT or more.  `mld' is no member of anything: it sends one
+ * MLD message built here and exits, an MLDv2 report by default, with -1 an
+ * MLDv1 one and with -d an MLDv1 Done, so that a router can be watched ageing
+ * a membership no kernel goes on answering for.  -g sends it from a global
+ * address and -l with another hop limit than 1, either of which RFC 3810 sec.
+ * 5.2.13 has a router drop.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE	/* struct in6_pktinfo, in glibc */
@@ -46,7 +47,7 @@
 static int usage(void)
 {
 	fprintf(stderr,
-		"usage: mcast6 send -i IF [-c COUNT] [-t MSEC] [-h HOPS] [-s LEN] GROUP\n"
+		"usage: mcast6 send [-i IF] [-c COUNT] [-t MSEC] [-h HOPS] [-s LEN] GROUP\n"
 		"       mcast6 recv -i IF [-S SOURCE] [-c COUNT] [-w SECONDS] GROUP...\n"
 		"       mcast6 mld  -i IF [-1 | -d] [-g] [-l HOPS] [-r TYPE] GROUP [SOURCE...]\n");
 	return 2;
@@ -348,7 +349,7 @@ int main(int argc, char *argv[])
 	int c, count = -1, msec = 100, hops = -1, seconds = 10, len = 64;
 	int type = MLD2_REPORT, rectype = 0, global = 0;
 	const char *ifname = NULL, *source = NULL, *mode;
-	unsigned int ifindex;
+	unsigned int ifindex = 0;
 
 	if (argc < 2)
 		return usage();
@@ -375,12 +376,14 @@ int main(int argc, char *argv[])
 	}
 	argv += optind;
 	argc -= optind;
-	if (!ifname || argc < 1)
+	if (argc < 1 || (!ifname && strcmp(mode, "send")))
 		return usage();
 
-	ifindex = if_nametoindex(ifname);
-	if (!ifindex)
-		err(1, "%s", ifname);
+	if (ifname) {
+		ifindex = if_nametoindex(ifname);
+		if (!ifindex)
+			err(1, "%s", ifname);
+	}
 
 	if (!strcmp(mode, "send"))
 		return do_send(argv[0], ifindex, count < 0 ? 10 : count, msec, hops < 0 ? 16 : hops, (size_t)len);
