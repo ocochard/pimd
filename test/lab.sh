@@ -10686,6 +10686,8 @@ decap_forwards_on() {
 	mfc_forwards_on r2 "$SRC_ADDR" "$1" "$(vif_index r2 "$2")"
 }
 decap_not_on() { ! decap_forwards_on "$@"; }
+# Onto $2 and not onto $3, which no kernel entry at all does not answer
+decap_only_on() { decap_forwards_on "$1" "$2" && decap_not_on "$1" "$3"; }
 
 craft_step_13f() {
 	# RFC 7761 sec. 4.4.2: the RP forwards a decapsulated Register to
@@ -10703,12 +10705,15 @@ craft_step_13f() {
 	# before anybody prunes is the control; the link to r1 has to leave
 	# the entry when its neighbour's Prune(S,G,rpt) completes, and stay out
 	# of it across a change of the (*,G), that neighbour's leaving and
-	# rejoining the shared tree with the source still pruned.  A second group is pruned before
-	# its stream starts, so that r2's first entry for it is the (S,G)'s own
-	# and right, the control; r2's switch to the source tree deletes that
-	# one, at its SPT-threshold poll, up to 100 seconds later, and the
-	# next decapsulated Register is the cache miss that installed the
-	# (*,G)'s list in CI.
+	# rejoining the shared tree with the source still pruned.
+	#
+	# A second group goes first.  It is pruned before its stream starts, so
+	# that r2's first entry for it is the (S,G)'s own and right, the
+	# control; r2's switch to the source tree deletes that one, at its
+	# SPT-threshold poll, up to 100 seconds later, and the next
+	# decapsulated Register is the cache miss that installed the (*,G)'s
+	# list in CI.  That order leaves the other group the 100 seconds to the
+	# next poll, whose switch would take its entry away under the checks.
 	print "13f. The RP forwards decapsulated Registers to inherited_olist(S,G,rpt)"
 
 	craft "$SRC_ADDR" hello -H 0
@@ -10726,49 +10731,6 @@ craft_step_13f() {
 		fail "the neighbours the step is built on never settled, it cannot be put"
 	else
 		box_route_change r2 "$CRAFT_ED1_NET" "$CRAFT_R2_ALT_NBR" >/dev/null
-		craft_on r2 "$CRAFT_R2_DOWN_ADDR" join -u "$CRAFT_R2_LINK23_ADDR" -g "$CRAFT_DECAP_GROUP" \
-			-w -r "$RP_ADDR" -H 65535
-		craft_on r2 "$SUPP_ADDR" join -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
-			-w -r "$RP_ADDR" -H 65535
-		box_daemon ed1 "$WORKDIR/msend-decap.pid" "$WORKDIR/msend-decap.log" \
-			"$MSEND" "$SRC_ADDR" "$CRAFT_DECAP_GROUP" 1
-
-		if ! wait_for 20 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EP}123a" ||
-		   ! wait_for 10 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EPU}112b"; then
-			fail "r2 is not forwarding the decapsulated stream onto both links, the step proves nothing"
-		else
-			ok "r2 forwards the decapsulated stream onto both links before anybody prunes it, the control"
-
-			craft_on r2 "$SUPP_ADDR" prune -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
-				-s "$SRC_ADDR" -R -H 65535
-			if wait_for 10 decap_not_on "$CRAFT_DECAP_GROUP" "${EPU}112b" && decap_forwards_on "$CRAFT_DECAP_GROUP" "${EP}123a"; then
-				ok "and takes ${EPU}112b out once its neighbour's Prune(S,G,rpt) completes"
-			else
-				fail "r2 still forwards the decapsulated stream onto ${EPU}112b 10s after its neighbour pruned it off the shared tree"
-			fi
-
-			# A change of the (*,G): the pruning neighbour leaves the
-			# shared tree and comes back, past the override interval
-			# each way, its Join(*,G) carrying the Prune(S,G,rpt) again.
-			# Not the other receiver: with ${EP}123a gone, even for the
-			# two seconds before it rejoins, inherited_olist(S,G) is
-			# empty, sec. 4.4.2 has r2 answer the next Register with a
-			# Register-Stop, and the stream waits out r1's
-			# Register_Suppression_Time, the join toward ED1 going to a
-			# router that is not there -- right, and a flake on Linux.
-			craft_on r2 "$SUPP_ADDR" prune -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
-				-w -r "$RP_ADDR"
-			sleep 5
-			craft_on r2 "$SUPP_ADDR" join -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
-				-w -r "$RP_ADDR" -X "$SRC_ADDR" -H 65535
-			if wait_for 10 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EP}123a" && decap_not_on "$CRAFT_DECAP_GROUP" "${EPU}112b"; then
-				ok "and keeps it out when a change of the (*,G) pushes the entry again"
-			else
-				fail "a change of the (*,G) left r2 forwarding onto ${EPU}112b, or not onto ${EP}123a"
-			fi
-		fi
-		${SUDO} pkill -F "$WORKDIR/msend-decap.pid" 2>/dev/null || true
-
 		craft_on r2 "$SUPP_ADDR" join -u "$RP_ADDR" -g "$CRAFT_DECAP_MISS_GROUP" \
 			-w -r "$RP_ADDR" -X "$SRC_ADDR" -H 65535
 		craft_on r2 "$CRAFT_R2_DOWN_ADDR" join -u "$CRAFT_R2_LINK23_ADDR" -g "$CRAFT_DECAP_MISS_GROUP" \
@@ -10794,6 +10756,55 @@ craft_step_13f() {
 			fi
 		fi
 		${SUDO} pkill -F "$WORKDIR/msend-decap2.pid" 2>/dev/null || true
+
+		# The wait for the poll takes most of the Hellos' holdtime, and
+		# without these neighbours r2 joins toward ED1 through r1
+		craft_on r2 "$CRAFT_R2_DOWN_ADDR" hello -H 105
+		craft_on r2 "$SUPP_ADDR" hello -H 105
+		craft_on r1 "$CRAFT_R2_ALT_NBR" hello -H 105
+
+		craft_on r2 "$CRAFT_R2_DOWN_ADDR" join -u "$CRAFT_R2_LINK23_ADDR" -g "$CRAFT_DECAP_GROUP" \
+			-w -r "$RP_ADDR" -H 65535
+		craft_on r2 "$SUPP_ADDR" join -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
+			-w -r "$RP_ADDR" -H 65535
+		box_daemon ed1 "$WORKDIR/msend-decap.pid" "$WORKDIR/msend-decap.log" \
+			"$MSEND" "$SRC_ADDR" "$CRAFT_DECAP_GROUP" 1
+
+		if ! wait_for 20 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EP}123a" ||
+		   ! wait_for 10 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EPU}112b"; then
+			fail "r2 is not forwarding the decapsulated stream onto both links, the step proves nothing"
+		else
+			ok "r2 forwards the decapsulated stream onto both links before anybody prunes it, the control"
+
+			craft_on r2 "$SUPP_ADDR" prune -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
+				-s "$SRC_ADDR" -R -H 65535
+			if wait_for 10 decap_only_on "$CRAFT_DECAP_GROUP" "${EP}123a" "${EPU}112b"; then
+				ok "and takes ${EPU}112b out once its neighbour's Prune(S,G,rpt) completes"
+			else
+				fail "10s after its neighbour on ${EPU}112b pruned the decapsulated stream off the shared tree, r2 still forwards it there, or not onto ${EP}123a"
+			fi
+
+			# A change of the (*,G): the pruning neighbour leaves the
+			# shared tree and comes back, past the override interval
+			# each way, its Join(*,G) carrying the Prune(S,G,rpt) again.
+			# Not the other receiver: with ${EP}123a gone, even for the
+			# two seconds before it rejoins, inherited_olist(S,G) is
+			# empty, sec. 4.4.2 has r2 answer the next Register with a
+			# Register-Stop, and the stream waits out r1's
+			# Register_Suppression_Time, the join toward ED1 going to a
+			# router that is not there -- right, and a flake on Linux.
+			craft_on r2 "$SUPP_ADDR" prune -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
+				-w -r "$RP_ADDR"
+			sleep 5
+			craft_on r2 "$SUPP_ADDR" join -u "$RP_ADDR" -g "$CRAFT_DECAP_GROUP" \
+				-w -r "$RP_ADDR" -X "$SRC_ADDR" -H 65535
+			if wait_for 10 decap_forwards_on "$CRAFT_DECAP_GROUP" "${EP}123a" && decap_not_on "$CRAFT_DECAP_GROUP" "${EPU}112b"; then
+				ok "and keeps it out when a change of the (*,G) pushes the entry again"
+			else
+				fail "a change of the (*,G) left r2 forwarding onto ${EPU}112b, or not onto ${EP}123a"
+			fi
+		fi
+		${SUDO} pkill -F "$WORKDIR/msend-decap.pid" 2>/dev/null || true
 		for g in "$CRAFT_DECAP_GROUP" "$CRAFT_DECAP_MISS_GROUP"; do
 			craft_on r2 "$SUPP_ADDR" prune -u "$RP_ADDR" -g "$g" -w -r "$RP_ADDR"
 			craft_on r2 "$CRAFT_R2_DOWN_ADDR" prune -u "$CRAFT_R2_LINK23_ADDR" -g "$g" \
